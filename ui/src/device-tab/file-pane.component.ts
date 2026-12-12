@@ -104,7 +104,7 @@ type View = 'form' | 'toml' | 'changes' | 'history';
           }
         </ol>
         @if (result()?.kind === 'pending') {
-          <p class="text-muted small m-t-8 m-b-0">{{ 'Runs when the gateway connects.' | translate }}</p>
+          <p class="text-muted small m-t-8 m-b-0">{{ pendingNote() | translate }}</p>
         }
       </div>
     }
@@ -409,6 +409,12 @@ export class FilePaneComponent {
     return gettext('Installed');
   });
   readonly visibleSteps = computed(() => this.steps().filter(s => !(s.id === 'libraries' && s.state === 'skipped')));
+  /** A pending send runs when the gateway connects; a pending library's leaves the file unsent. */
+  readonly pendingNote = computed(() =>
+    this.steps().some(s => s.id === 'libraries' && s.state === 'pending')
+      ? gettext('Install again once the gateway has the libraries.')
+      : gettext('Runs when the gateway connects.')
+  );
   readonly canInstall = computed(() => {
     const f = this.file();
     return (

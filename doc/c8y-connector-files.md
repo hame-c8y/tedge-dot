@@ -322,7 +322,9 @@ the gateway's Control tab:
 Install asks once before it changes anything. It shows the entries a new file adds to the
 gateway's list, measurements that a changed connector file renames or removes compared with the
 gateway's file (they start new series in Cumulocity), and warnings. A send the gateway hasn't
-picked up yet shows as pending, not as failed, and leaving the tab doesn't stop it. A failed send
+picked up yet shows as pending, not as failed, and leaving the tab doesn't stop it. While a
+library's send is pending, the file itself waits: **Install** again once the gateway has the
+library, and the install follows that send instead of repeating it. A failed send
 shows the gateway's reason, and the change stays for **Retry** or **Edit**. The tab installs one
 file at a time: select another file meanwhile, and the install keeps its steps with its own file.
 A change you make while a file installs stays as a change. A reload or another browser shows a

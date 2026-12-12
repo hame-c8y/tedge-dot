@@ -102,7 +102,9 @@ reports each step's state and operation id to the pane:
 5. **Send**: an unchanged repository entry goes with its own binary URL, as Device Management
    sends it; otherwise the text is uploaded (below). The step follows the operation to SUCCESSFUL
    or FAILED. When the gateway hasn't picked it up within the wait, the step stays PENDING and the
-   pane says the gateway runs it when it connects: a timeout is never a failure.
+   pane says the gateway runs it when it connects: a timeout is never a failure. A library's send
+   that stays pending stops the install before the file's send, and the pane says to install
+   again once the gateway has the library.
 6. **Read back**: a snapshot request right after the send, and its file in the pane.
 
 The send's status is the result. After SUCCESSFUL the status is "Written" with a link to the

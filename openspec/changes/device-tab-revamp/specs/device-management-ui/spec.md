@@ -263,8 +263,9 @@ status SHALL be Install failed, the step SHALL show the failure reason as the op
 and the change SHALL stay for Retry or Edit. A file SHALL have one install at a time, and the tab
 SHALL run one install at a time. An install's steps, result and confirmation SHALL stay with its
 file when another file is selected. An operation the gateway hasn't picked up SHALL show as
-pending, not as failed, and leaving the tab SHALL not stop it. When Cumulocity reports the gateway
-as unavailable, the pane SHALL say since when.
+pending, not as failed, and leaving the tab SHALL not stop it. While a library's send is pending,
+the file SHALL not be sent, and the pane SHALL say to install again once the gateway has the
+library. When Cumulocity reports the gateway as unavailable, the pane SHALL say since when.
 
 #### Scenario: Changed measurement
 - **WHEN** a user installs the change of Pump01's `flow` to `flowRate` in `opcua-pump.toml`
@@ -289,6 +290,10 @@ as unavailable, the pane SHALL say since when.
 #### Scenario: Retry after a failed library
 - **WHEN** Install declared the library `tedge-dot-points.modbus.acme-meter` with `line2-press.toml`, the library's send failed, and the user chooses Retry
 - **THEN** the library is sent again before `line2-press.toml`, without declaring it again
+
+#### Scenario: Library pending
+- **WHEN** the gateway doesn't pick up the send of a library that Install declared with `line2-press.toml` while the tab waits
+- **THEN** `line2-press.toml` isn't sent, the pane says to install again once the gateway has the library, and the next Install follows that send instead of repeating it
 
 #### Scenario: Edit during an install
 - **WHEN** a user changes `opcua-pump.toml` again while its install runs, and the install succeeds

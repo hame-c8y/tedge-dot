@@ -62,3 +62,4 @@
 - [x] 8.8 An operation that ended, polled or from realtime, updates the gateway, snapshots and texts once
 - [x] 8.9 Times compared as times (`isAfter`), also in History's order; tests
 - [x] 8.10 A newer snapshot replaces a sent file that can't be read; the pane says Not read instead of Loading
+- [x] 8.11 A pending library send says to install again once the gateway has the library, as the file isn't sent yet
