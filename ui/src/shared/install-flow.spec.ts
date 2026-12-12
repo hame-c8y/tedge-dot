@@ -6,13 +6,25 @@ const METER = libraryFile('modbus', 'acme-meter');
 const instant = { intervalMs: 1, timeoutMs: 50, sleep: () => Promise.resolve() };
 
 /** A gateway whose operations finish as `outcomes` says, by operation id. */
-function fakeSteps(options: { supported?: string[]; outcomes?: Record<string, { status: string; failureReason?: string }>; confirm?: boolean; libraries?: boolean } = {}) {
+function fakeSteps(
+  options: {
+    supported?: string[];
+    outcomes?: Record<string, { status: string; failureReason?: string }>;
+    confirm?: boolean;
+    libraries?: boolean;
+    /** The library's send that is still running, if one is. */
+    runningLibrary?: string;
+  } = {}
+) {
   const calls: string[] = [];
   let next = 0;
   const supported = new Set(options.supported ?? [PUMP.type]);
   const steps: InstallSteps = {
     missingTypes: async types => types.filter(t => !supported.has(t)),
-    missingLibraries: async () => (options.libraries ? [{ file: METER, entry: { id: '7', name: 'Acme meter', url: '/inventory/binaries/700' } }] : []),
+    missingLibraries: async () =>
+      options.libraries
+        ? [{ file: METER, entry: { id: '7', name: 'Acme meter', url: '/inventory/binaries/700' }, ...(options.runningLibrary ? { running: options.runningLibrary } : {}) }]
+        : [],
     declare: async (files, confirm) => {
       calls.push(`declare ${files.map(f => f.type).join(',')}`);
       await confirm('[[files]]');
@@ -88,6 +100,32 @@ describe('install', () => {
       'upload opcua-pump',
     ]);
     expect(stateOf(last, 'libraries')).toBe('done');
+  });
+
+  it('installs a library declared before but not on the gateway, without declaring it again', async () => {
+    // A Retry after the library's send failed: the gateway supports its type, but lacks its file.
+    const { steps, calls } = fakeSteps({ libraries: true, supported: [PUMP.type, METER.type] });
+    const { result, last } = await run(steps, input());
+    expect(result).toEqual({ kind: 'written' });
+    expect(calls.slice(0, 2)).toEqual(['send acme-meter /inventory/binaries/700 send-1', 'upload opcua-pump']);
+    expect(calls.some(c => c.startsWith('declare'))).toBe(false);
+    expect(stateOf(last, 'libraries')).toBe('done');
+  });
+
+  it("follows a library's send that is still running instead of sending it again", async () => {
+    const { steps, calls } = fakeSteps({ libraries: true, supported: [PUMP.type, METER.type], runningLibrary: 'lib-9' });
+    const { result, last } = await run(steps, input());
+    expect(result).toEqual({ kind: 'written' });
+    expect(calls.some(c => c.startsWith('send acme-meter'))).toBe(false);
+    expect(last.find(s => s.id === 'libraries')).toEqual({ id: 'libraries', state: 'done', detail: 'acme-meter' });
+  });
+
+  it("stops before the connector file while a library's send is pending", async () => {
+    const { steps, calls } = fakeSteps({ libraries: true, supported: [PUMP.type, METER.type], runningLibrary: 'lib-9', outcomes: { 'lib-9': { status: 'PENDING' } } });
+    const { result, last } = await run(steps, input());
+    expect(result).toEqual({ kind: 'pending' });
+    expect(last.find(s => s.id === 'libraries')).toEqual({ id: 'libraries', state: 'pending', detail: 'acme-meter', operationId: 'lib-9' });
+    expect(calls).not.toContain('upload opcua-pump');
   });
 
   it("sends an unchanged repository entry with its own binary", async () => {

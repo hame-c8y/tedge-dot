@@ -266,8 +266,8 @@ The list holds the files the gateway manages, connector files first, then point 
 shows its status:
 
 - **Written** and a time: the last install succeeded, and the file is the one Cumulocity sent.
-- **Read** and a time: the newest snapshot, when no send is newer or the gateway's file differs
-  from what was sent.
+- **Read** and a time: the newest snapshot, when no send is newer, or the gateway's file differs
+  from what was sent, or the file Cumulocity sent can't be read any more.
 - **Reading** or **Installing** while a snapshot request or an install runs.
 - **Install failed** after a failed send, until the next one.
 - **Not on gateway**: the file is declared, but the gateway has no file at its path.
@@ -277,14 +277,16 @@ shows its status:
 Selecting a file opens it in the pane, in the editor's **Form** and **TOML** views with the
 editor's checks. Above them, the pane shows the file's status, path and service, and where its
 content came from, such as a repository entry. **Check data** opens the gateway's child devices,
-and **Sync from gateway** reads the file again. **Changes** compares your changes with the
-gateway's file. **History** lists the file's snapshots: select one to see it, and **Load** it as a
-change.
+and **Sync from gateway** reads the file again; when a read fails, the pane shows the gateway's
+reason. **Changes** compares your changes with the gateway's file. **History** lists the
+file's snapshots: select one to see it, and **Load** it as a change.
 
 There is no *Get snapshot* step: the tab shows what Cumulocity already has, the file of the last
 successful send or the newest snapshot. It asks the gateway for a snapshot only for a selected
 file it has no content for, right after an install, and on *Sync from gateway*. Each request is an
-operation in your name.
+operation in your name. When the file of the last install can't be read any more, for example
+because its repository entry was deleted, the pane says **Not read**, and *Sync from gateway*
+reads the gateway's file.
 
 Changes stay in your browser until you install or discard them, also over a reload. They are kept
 per tenant, user, gateway and file, and the pane says when the gateway's file changed since your
@@ -309,18 +311,22 @@ the gateway's Control tab:
    needs ([Declaring a file on a gateway](#declaring-a-file-on-a-gateway)). *Already declared*
    when it is.
 3. **Libraries**: point libraries the connector file references and the gateway lacks are sent
-   first.
+   first: those it doesn't manage yet, and those it manages without a send or snapshot showing
+   them there, as after a failed library send. A send of one that is still running is followed,
+   not repeated.
 4. **Send**: one `c8y_DownloadConfigFile` operation. A repository entry you didn't change is sent
    with its own file. Anything else is uploaded first, as a binary of type `tedge-dot-install`.
 5. **Read back**: a snapshot of the file, also after a failed send, so the pane shows what the
    gateway has.
 
 Install asks once before it changes anything. It shows the entries a new file adds to the
-gateway's list, measurements that a changed connector file renames or removes (they start new
-series in Cumulocity), and warnings. A send the gateway hasn't picked up yet shows as pending, not
-as failed, and leaving the tab doesn't stop it. A failed send shows the gateway's reason, and the
-change stays for **Retry** or **Edit**. A file has one install at a time, and a reload or another
-browser shows a running one as Installing.
+gateway's list, measurements that a changed connector file renames or removes compared with the
+gateway's file (they start new series in Cumulocity), and warnings. A send the gateway hasn't
+picked up yet shows as pending, not as failed, and leaving the tab doesn't stop it. A failed send
+shows the gateway's reason, and the change stays for **Retry** or **Edit**. The tab installs one
+file at a time: select another file meanwhile, and the install keeps its steps with its own file.
+A change you make while a file installs stays as a change. A reload or another browser shows a
+running install as Installing.
 
 When a send succeeds or fails, the tab deletes the `tedge-dot-install` binaries of the file's
 earlier sends. It keeps the one the last successful send used, which Cumulocity links to as the
@@ -354,6 +360,8 @@ Besides the editor's checks, the tab knows the gateway's other files and softwar
   `tedge-dot-<name>`: two connectors with one service name keep knocking each other off the
   broker.
 - A device name another connector file of the gateway uses is a warning.
+- Install loads the newest content of the other connector files first. One it can't read is a
+  warning, as the checks couldn't cover it; files Not on gateway are left out.
 - Point libraries count as known when tedge-dot ships them, the repository holds them or the
   gateway manages them. Another name is a warning, as the gateway may have the file anyway.
 - tedge-dot before 0.0.13 applies a changed file only after a restart, and thin-edge.io before

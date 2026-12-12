@@ -117,14 +117,17 @@ SHALL not prefill the device type.
 ### Requirement: Status of a file on the gateway
 The tab SHALL show, for each file, where its content comes from and when: Written with the time of
 the last successful send, from the gateway's `c8y_Configuration_<type>`, or Read with the time of
-the newest snapshot, when no send is newer or a snapshot taken after the send holds other content.
-It SHALL show Reading while a snapshot request runs, Installing while an install runs, Install
-failed after a failed send until the next one, the number of unsent changes, and Not on gateway as
-"Registered file missing on the gateway" describes. The pane SHALL show the content the status
-names, with the file's path and service. The tab SHALL request a snapshot of a file only when the
+the newest snapshot, when no send is newer, or a snapshot taken after the send holds other content
+or the sent file can't be read. It SHALL compare times as times. It SHALL show Reading while a
+snapshot request runs, Installing while an install runs, Install failed after a failed send until
+the next one, the number of unsent changes, and Not on gateway as "Registered file missing on the
+gateway" describes. The pane SHALL show the content the status names, with the file's path and
+service, and SHALL show the gateway's reason when the newest operation of the file is a snapshot
+request that failed for another reason. The tab SHALL request a snapshot of a file only when the
 file is selected and the tab has no content for it, right after each install, and on Sync from
-gateway. It SHALL update the statuses when the gateway's operations change, and SHALL show an
-install that ran or still runs while the tab was closed when it opens again.
+gateway. It SHALL update the statuses when the gateway's operations change, also when a realtime
+message is missed, and SHALL show an install that ran or still runs while the tab was closed when
+it opens again.
 
 #### Scenario: Last install
 - **WHEN** `opcua-pump.toml` was sent successfully at 10:33 and read back right after
@@ -141,6 +144,14 @@ install that ran or still runs while the tab was closed when it opens again.
 #### Scenario: Changed on the gateway
 - **WHEN** a snapshot that Sync from gateway took after the last send holds other content
 - **THEN** the list shows Read with that snapshot's time, and the pane shows the snapshot
+
+#### Scenario: Sent file gone
+- **WHEN** the binary of the last send of `modbus-press.toml` was deleted with its repository entry, and Sync from gateway reads the file
+- **THEN** the list shows Read with the snapshot's time, and the pane shows the snapshot
+
+#### Scenario: Read failed
+- **WHEN** a snapshot request for `opcua-pump.toml` fails with `Config plugin 'nosuch' error: Plugin not found`
+- **THEN** the pane stops showing Reading and shows that reason
 
 ### Requirement: Editing a file on the tab
 The pane SHALL show the selected file in the editor's form and TOML views, with the editor's checks
@@ -182,6 +193,10 @@ a change to the file.
 #### Scenario: Source of the file
 - **WHEN** `c8y_Configuration_tedge-dot-modbus-press` links to the binary of the entry "Press controller, hall 2"
 - **THEN** the pane says "From entry Press controller, hall 2"
+
+#### Scenario: Points from a namespace scan
+- **WHEN** a user adds points to Pump01 from a namespace scan in the pane of `opcua-pump.toml` and chooses Open in editor
+- **THEN** the tab shows `opcua-pump.toml` with the points in the editor, and Install sends them
 
 ### Requirement: History of a file
 The History view SHALL list the file's snapshots on this gateway, newest first, with their times,
@@ -231,18 +246,25 @@ operation:
 - declare the file when the gateway doesn't support its type, as "Registering a file on a gateway"
   describes, together with the repository libraries the file references and the gateway doesn't
   support, which are then installed first, as "Sending with libraries" describes;
-- ask once to confirm, naming them, when the change renames or removes measurements;
+- install first, also, a referenced repository library the gateway supports but that neither a
+  send nor a snapshot shows on it, or that is Not on gateway, such as after a failed library send,
+  following a send of it that hasn't finished instead of sending it again;
+- ask once to confirm, naming them, when the change renames or removes measurements, compared with
+  the gateway's current content;
 - send the file as a `c8y_DownloadConfigFile` operation, with the binary of a repository entry when
   the content is that entry's unchanged, otherwise with an upload of the content, and follow the
   operation through PENDING, EXECUTING, and SUCCESSFUL or FAILED with the gateway's failure reason;
 - request a snapshot of the file right after the send.
 
 The send's status SHALL be the install's result. After SUCCESSFUL the status SHALL be Written, with
-a link to check the data on the gateway's devices, and the change SHALL be done. After FAILED the
+a link to check the data on the gateway's devices, and the installed change SHALL be done; an edit
+made while the install ran SHALL stay as a change to the installed content. After FAILED the
 status SHALL be Install failed, the step SHALL show the failure reason as the operation reports it,
-and the change SHALL stay for Retry or Edit. A file SHALL have one install at a time. An operation
-the gateway hasn't picked up SHALL show as pending, not as failed, and leaving the tab SHALL not
-stop it. When Cumulocity reports the gateway as unavailable, the pane SHALL say since when.
+and the change SHALL stay for Retry or Edit. A file SHALL have one install at a time, and the tab
+SHALL run one install at a time. An install's steps, result and confirmation SHALL stay with its
+file when another file is selected. An operation the gateway hasn't picked up SHALL show as
+pending, not as failed, and leaving the tab SHALL not stop it. When Cumulocity reports the gateway
+as unavailable, the pane SHALL say since when.
 
 #### Scenario: Changed measurement
 - **WHEN** a user installs the change of Pump01's `flow` to `flowRate` in `opcua-pump.toml`
@@ -264,6 +286,18 @@ stop it. When Cumulocity reports the gateway as unavailable, the pane SHALL say 
 - **WHEN** the gateway doesn't pick up the send while the tab waits
 - **THEN** the step stays PENDING, and after a reload the list still shows Installing
 
+#### Scenario: Retry after a failed library
+- **WHEN** Install declared the library `tedge-dot-points.modbus.acme-meter` with `line2-press.toml`, the library's send failed, and the user chooses Retry
+- **THEN** the library is sent again before `line2-press.toml`, without declaring it again
+
+#### Scenario: Edit during an install
+- **WHEN** a user changes `opcua-pump.toml` again while its install runs, and the install succeeds
+- **THEN** the list shows the newer edit as a change against the installed file
+
+#### Scenario: Another file selected during an install
+- **WHEN** a user selects `modbus-press.toml` while `opcua-pump.toml` installs
+- **THEN** the pane of `modbus-press.toml` shows no install steps and keeps Install disabled until that install ends, and `opcua-pump.toml` shows its steps when selected again
+
 ### Requirement: Uploads of installed files
 An upload for an install SHALL be a binary of type `tedge-dot-install`. When a send is SUCCESSFUL or
 FAILED, the tab SHALL delete the `tedge-dot-install` binaries that the gateway's earlier sends of
@@ -283,9 +317,11 @@ nothing when it only stops waiting, and SHALL never delete a binary of another t
 - **THEN** that binary stays
 
 ### Requirement: Checks against the gateway
-Before Install, the tab SHALL compare a connector file with the gateway's other connector files,
-from their newest content in Cumulocity. A service name another one uses SHALL stop the install,
-and the tab SHALL offer `tedge-dot-<file name>`. A device name another one uses SHALL be a warning.
+Install SHALL first load the newest content in Cumulocity of the gateway's other connector files,
+leaving out those Not on gateway, and SHALL then compare the file with them. A service name
+another one uses SHALL stop the install, and the tab SHALL offer `tedge-dot-<file name>`. A device
+name another one uses SHALL be a warning, and so SHALL another file whose content can't be loaded,
+naming it.
 The pane SHALL warn when the gateway's software list shows tedge-dot older than 0.0.13, which
 applies a changed file only after a restart, and when Install would declare the first point library
 of a protocol on a gateway whose thin-edge.io is older than 2.1, which doesn't create the library's
@@ -293,7 +329,11 @@ folder.
 
 #### Scenario: Service name in use
 - **WHEN** `line2-press.toml` has the service name `tedge-dot-modbus-press`, which the gateway's `modbus-press.toml` uses
-- **THEN** Install stops, names `modbus-press.toml`, and offers `tedge-dot-line2-press`
+- **THEN** Install stops, names `modbus-press.toml`, and offers `tedge-dot-line2-press`, also when the user chose Install before the content of `modbus-press.toml` was loaded
+
+#### Scenario: Other file not readable
+- **WHEN** the content of the gateway's `modbus-press.toml` can't be loaded
+- **THEN** Install warns that it didn't check `line2-press.toml` against `modbus-press.toml`, and asks to confirm
 
 #### Scenario: Old tedge-dot
 - **WHEN** the gateway's software list shows tedge-dot 0.0.12

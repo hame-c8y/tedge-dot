@@ -42,6 +42,8 @@ export interface EntryRef {
 export interface LibraryToSend {
   file: ManagedFile;
   entry: EntryRef;
+  /** A send of the library that hasn't finished: the flow follows it instead of sending again. */
+  running?: string;
 }
 
 export interface InstallInput {
@@ -69,7 +71,11 @@ export interface Confirmation {
 export interface InstallSteps {
   /** The types among `types` the gateway doesn't support now. */
   missingTypes(types: readonly string[]): Promise<string[]>;
-  /** The repository libraries `text` references that the gateway doesn't support. */
+  /**
+   * The repository libraries `text` references that the gateway doesn't have: those it doesn't
+   * support, and those it supports without a file Cumulocity knows of, such as after a declaration
+   * whose send failed.
+   */
   missingLibraries(text: string): Promise<LibraryToSend[]>;
   /**
    * Declares `files` in the gateway's tedge-configuration-plugin.toml and waits until the gateway
@@ -155,11 +161,11 @@ export async function install(
       set('declare', { state: 'skipped', detail: input.file.type });
     }
 
-    // Libraries the file needs go first, from the repository.
+    // Libraries the file needs go first, from the repository; one already on its way is followed.
     if (libraries.length) {
       for (const library of libraries) {
         set('libraries', { state: 'running', detail: library.file.name });
-        const id = await steps.send(library.file, library.entry.url, library.entry.name);
+        const id = library.running ?? (await steps.send(library.file, library.entry.url, library.entry.name));
         const done = await follow(steps, id, options.sendWait, status => set('libraries', { state: 'running', detail: `${library.file.name}: ${status}`, operationId: id }));
         if (!done) {
           set('libraries', { state: 'pending', detail: library.file.name, operationId: id });

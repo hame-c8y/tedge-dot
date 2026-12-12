@@ -16,17 +16,40 @@ import { RepositoryService } from '@c8y/ngx-components/repository/shared';
 import { parseToml } from '../generated/config-builder';
 import { ConnectorOperationsService, type Progress } from '../shared/connector-operations.service';
 import { type Draft, DraftStore } from '../shared/drafts';
-import { type ConfigOp, type ContentSource, type GatewayFile, type Snapshot, gatewayFiles, lastSend } from '../shared/gateway-files';
-import type { InstallSteps, LibraryToSend } from '../shared/install-flow';
+import type { OtherFile } from '../shared/gateway-checks';
+import {
+  type ConfigOp,
+  type ContentSource,
+  type GatewayFile,
+  type Snapshot,
+  gatewayFiles,
+  isAfter,
+  lastSend,
+  libraryNeed,
+  timeOf,
+} from '../shared/gateway-files';
+import type { InstallResult, InstallSteps, LibraryToSend, Step } from '../shared/install-flow';
 import { type KnownLibrary, LibraryCatalog, referencedLibraryFiles } from '../shared/libraries';
 import { type ManagedFile, REGISTRATION_TYPE, fileOfType, isConnectorType, isLibraryType } from '../shared/naming';
 import { INSTALL_BINARY_TYPE, type SendRecord, binaryIdOf, uploadsToDelete } from '../shared/uploads';
+import { waitFor } from '../shared/wait';
 
 /** A snapshot of a file, for the History view. */
 export interface HistoryEntry {
   id: string;
   time: string;
 }
+
+/** An install started on the tab: its steps as they change, and its result once it ended. */
+export interface InstallRun {
+  /** When it started, as an ISO time. */
+  started: string;
+  steps: Step[];
+  running: boolean;
+  result?: InstallResult;
+}
+
+const FINISHED = new Set(['SUCCESSFUL', 'FAILED']);
 
 /** How far back a finished send still gets its uploads cleaned up when the tab sees it. */
 const CLEAN_UP_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -57,6 +80,12 @@ export class GatewayFilesService {
   readonly sameAsSent = signal<ReadonlyMap<string, boolean>>(new Map());
   /** Loaded texts, by content key (see keyOf). */
   readonly texts = signal<ReadonlyMap<string, string>>(new Map());
+  /** Content keys whose text could not be loaded, such as a sent file whose binary is gone. */
+  readonly unreadable = signal<ReadonlySet<string>>(new Set());
+  /** The installs started on the tab, by type: each keeps its steps while another file is selected. */
+  readonly installs = signal<ReadonlyMap<string, InstallRun>>(new Map());
+  /** The type whose install runs: the tab installs one file at a time, as declaring edits one list. */
+  readonly installing = computed(() => [...this.installs()].find(([, run]) => run.running)?.[0]);
   /** The repository's and the packaged libraries. */
   private readonly baseCatalog = signal<LibraryCatalog | undefined>(undefined);
   readonly loaded = signal(false);
@@ -98,6 +127,8 @@ export class GatewayFilesService {
   private readonly cleaned = new Set<string>();
   /** Snapshot and send pairs already compared, as `<type> <snapshot id> <send url>`. */
   private readonly compared = new Set<string>();
+  /** The update for each operation that ended, by id (see onOperation). */
+  private readonly ended = new Map<string, Promise<void>>();
   private loadingTexts = new Map<string, Promise<string | undefined>>();
 
   /** Starts with `device` and follows its operations until the tab goes away. */
@@ -110,7 +141,7 @@ export class GatewayFilesService {
     this.realtime
       ?.onAll$(device.id)
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(({ data }) => void this.onOperation(data as IOperation));
+      .subscribe(({ data }) => void this.onOperation(data as IOperation).catch(() => undefined));
     void this.ops.catalog().then(
       catalog => this.baseCatalog.set(catalog),
       () => this.baseCatalog.set(new LibraryCatalog([]))
@@ -157,9 +188,13 @@ export class GatewayFilesService {
       loading = this.download(source).then(
         text => {
           this.texts.update(m => new Map(m).set(key, text));
+          this.markUnreadable(key, false);
           return text;
         },
-        () => undefined
+        () => {
+          this.markUnreadable(key, true);
+          return undefined;
+        }
       );
       this.loadingTexts.set(key, loading);
       void loading.finally(() => this.loadingTexts.delete(key));
@@ -177,7 +212,7 @@ export class GatewayFilesService {
     const { data } = await this.events.list({ source: this.device().id, type, pageSize: 50 });
     return (data as IEvent[])
       .map(e => ({ id: String(e.id), time: String(e.time ?? e['creationTime'] ?? '') }))
-      .sort((a, b) => b.time.localeCompare(a.time));
+      .sort((a, b) => timeOf(b.time) - timeOf(a.time));
   }
 
   /** Asks the gateway for a snapshot of `file`; resolves with the operation id. */
@@ -186,6 +221,35 @@ export class GatewayFilesService {
     const { data } = await this.operationService.create(request);
     this.upsert(data as ConfigOp);
     return String(data.id);
+  }
+
+  /**
+   * Asks the gateway for a snapshot of `file`, resolving once the request exists, and follows it
+   * for a minute, so that its end shows also when a realtime message is missed.
+   */
+  async read(file: ManagedFile): Promise<void> {
+    const id = await this.requestSnapshot(file);
+    void waitFor(
+      async () => {
+        const op = await this.poll(id);
+        return FINISHED.has(op.status ?? '') ? op : undefined;
+      },
+      'the snapshot',
+      { timeoutMs: 60 * 1000 }
+    ).catch(() => undefined);
+  }
+
+  /** Changes the tab's install of `type`; undefined forgets it. */
+  updateInstall(type: string, change: Partial<InstallRun> | undefined): void {
+    this.installs.update(m => {
+      const next = new Map(m);
+      if (change === undefined) {
+        next.delete(type);
+      } else {
+        next.set(type, { started: new Date().toISOString(), steps: [], running: false, ...m.get(type), ...change });
+      }
+      return next;
+    });
   }
 
   draft(type: string): Draft | undefined {
@@ -202,11 +266,18 @@ export class GatewayFilesService {
     this.drafts.set(this.store?.all(String(this.device().id)) ?? new Map());
   }
 
-  /** The newest content of the gateway's other connector files, for the checks against them. */
-  async otherConnectorFiles(except: string): Promise<{ name: string; text: string }[]> {
-    const others = this.files().filter(f => f.file.kind === 'connector' && f.file.type !== except && f.source && f.status.kind !== 'new');
-    const texts = await Promise.all(others.map(f => this.loadText(f.source!)));
-    return others.flatMap((f, i) => (texts[i] === undefined ? [] : [{ name: f.file.name, text: texts[i]! }]));
+  /**
+   * The gateway's other connector files with their newest content, loaded first, for the checks
+   * against them; `unread` names those without content to check. Files the gateway doesn't have,
+   * new or Not on gateway, are left out.
+   */
+  async otherConnectorFiles(except: string): Promise<{ files: OtherFile[]; unread: string[] }> {
+    const others = this.files().filter(f => f.file.kind === 'connector' && f.file.type !== except && isOnGateway(f));
+    const texts = await Promise.all(others.map(f => (f.source ? this.loadText(f.source) : Promise.resolve(undefined))));
+    return {
+      files: others.flatMap((f, i) => (texts[i] === undefined ? [] : [{ name: f.file.name, text: texts[i]! }])),
+      unread: others.filter((_, i) => texts[i] === undefined).map(f => f.file.name),
+    };
   }
 
   /** The platform calls of an install on this gateway; `confirm` asks the user. */
@@ -239,9 +310,8 @@ export class GatewayFilesService {
         return String(data.id);
       },
       operation: async id => {
-        const { data } = await this.operationService.detail(id);
-        this.upsert(data as ConfigOp);
-        return { status: data.status === undefined ? undefined : String(data.status), failureReason: data['failureReason'] };
+        const op = await this.poll(id);
+        return { status: op.status === undefined ? undefined : String(op.status), failureReason: op.failureReason };
       },
       requestSnapshot: file => this.requestSnapshot(file),
       cleanUp: file => this.cleanUp(file.type),
@@ -281,12 +351,38 @@ export class GatewayFilesService {
     }
     const entries = await this.ops.libraryEntries();
     const byType = new Map(entries.map(e => [String(e['configurationType']), e]));
-    return referencedLibraryFiles(config, byType.keys())
-      .filter(file => !this.ops.offers(this.device(), file.type))
-      .map(file => {
-        const entry = byType.get(file.type)!;
-        return { file, entry: { id: String(entry.id), name: String(entry['name'] ?? file.name), url: String(entry['url']) } };
+    // A declared library counts only once Cumulocity knows its file is there (see libraryNeed).
+    const onTab = new Map(this.files().map(f => [f.file.type, f]));
+    return referencedLibraryFiles(config, byType.keys()).flatMap(file => {
+      const need = libraryNeed(this.ops.offers(this.device(), file.type) ? onTab.get(file.type) : undefined, this.operations());
+      if (need.kind === 'has') {
+        return [];
+      }
+      const entry = byType.get(file.type)!;
+      const ref = { id: String(entry.id), name: String(entry['name'] ?? file.name), url: String(entry['url']) };
+      return [{ file, entry: ref, ...(need.kind === 'follow' ? { running: need.operationId } : {}) }];
+    });
+  }
+
+  /** An operation as Cumulocity has it now; one that ended updates the tab as a realtime message does. */
+  private async poll(id: string): Promise<ConfigOp> {
+    const { data } = await this.operationService.detail(id);
+    await this.onOperation(data).catch(() => undefined);
+    return data as ConfigOp;
+  }
+
+  private markUnreadable(key: string, unreadable: boolean): void {
+    if (this.unreadable().has(key) !== unreadable) {
+      this.unreadable.update(set => {
+        const next = new Set(set);
+        if (unreadable) {
+          next.add(key);
+        } else {
+          next.delete(key);
+        }
+        return next;
       });
+    }
   }
 
   /** The gateway's newest configuration operations: 50 of each fragment, as the API can't filter by type. */
@@ -305,17 +401,36 @@ export class GatewayFilesService {
     return Array.isArray(types) ? types.filter(t => isConnectorType(t) || isLibraryType(t)) : [];
   }
 
-  /** An operation of the gateway changed: update the list, and what it changes. */
-  private async onOperation(operation: IOperation): Promise<void> {
+  /**
+   * An operation of the gateway changed: update the list, and once it ended, what it changes. The
+   * end is applied once, whether realtime or polling sees it first; both wait for the same update.
+   */
+  private onOperation(operation: IOperation): Promise<void> {
     const op = operation as ConfigOp;
     if (!op.c8y_UploadConfigFile && !op.c8y_DownloadConfigFile) {
-      return;
+      return Promise.resolve();
     }
     this.upsert(op);
-    const type = op.c8y_UploadConfigFile?.type ?? op.c8y_DownloadConfigFile?.type;
-    if (op.status !== 'SUCCESSFUL' && op.status !== 'FAILED') {
-      return;
+    if (!FINISHED.has(op.status ?? '')) {
+      return Promise.resolve();
     }
+    const id = op.id === undefined ? undefined : String(op.id);
+    const known = id === undefined ? undefined : this.ended.get(id);
+    if (known) {
+      return known;
+    }
+    const applied = this.applyEnd(op);
+    if (id !== undefined) {
+      this.ended.set(id, applied);
+      // A failed update is tried again the next time the operation is seen.
+      applied.catch(() => this.ended.delete(id));
+    }
+    return applied;
+  }
+
+  /** What an operation that ended changes: the gateway's types, a file's snapshot or send, the texts. */
+  private async applyEnd(op: ConfigOp): Promise<void> {
+    const type = op.c8y_UploadConfigFile?.type ?? op.c8y_DownloadConfigFile?.type;
     if (type === REGISTRATION_TYPE) {
       // A new list of managed files changes the gateway's types.
       const { data } = await this.inventory.detail(this.device().id);
@@ -337,7 +452,7 @@ export class GatewayFilesService {
       // Also for sends this tab didn't start, such as one still pending at a reload.
       void this.cleanUp(type).catch(() => undefined);
     }
-    void this.loadAllTexts();
+    await this.loadAllTexts();
   }
 
   private upsert(op: ConfigOp): void {
@@ -361,13 +476,17 @@ export class GatewayFilesService {
         const snapshot = this.snapshots().get(f.file.type);
         const sent = lastSend({ device: this.device(), operations: this.operations() }, f.file.type);
         const pair = `${f.file.type} ${snapshot?.id} ${sent?.url}`;
-        if (snapshot && sent && snapshot.time > sent.time && !this.compared.has(pair)) {
+        if (snapshot && sent && isAfter(snapshot.time, sent.time) && !this.compared.has(pair)) {
           this.compared.add(pair);
           const [a, b] = await Promise.all([
             this.loadText({ kind: 'snapshot', id: snapshot.id, time: snapshot.time }),
             this.loadText({ kind: 'sent', url: sent.url, time: sent.time }),
           ]);
-          if (a !== undefined && b !== undefined) {
+          if (a === undefined) {
+            // Compared again next time.
+            this.compared.delete(pair);
+          } else {
+            // A sent file that can't be read, such as a deleted entry's, gives way to the snapshot.
             this.sameAsSent.update(m => new Map(m).set(f.file.type, a === b));
           }
         }
@@ -410,6 +529,11 @@ export class GatewayFilesService {
     }
     return this.repository.getBinaryText(source.url, { allowExternal: false });
   }
+}
+
+/** Whether the gateway has the file, as far as the tab knows: it is neither new nor Not on gateway. */
+function isOnGateway(f: GatewayFile): boolean {
+  return f.status.kind !== 'new' && f.status.kind !== 'missing';
 }
 
 /** The key of a content source's text: an upload or entry by URL, a snapshot by event id. */

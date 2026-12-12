@@ -1,7 +1,8 @@
 /**
  * Whether a gateway lists a file that is not there. thin-edge.io fails a snapshot request for a
  * registered path without a file with "Config file not found: <path>". The newest configuration
- * operation of the type decides, so a send or a snapshot that worked afterwards clears it.
+ * operation of the type decides, so a send or a snapshot that worked afterwards clears it. A
+ * snapshot request that failed for another reason is a read failure, with the gateway's reason.
  *
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
@@ -23,8 +24,8 @@ function time(operation: ConfigOperation): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** Whether the newest operation of `type` is a snapshot request that failed for a missing file. */
-export function missingOnGateway(operations: readonly ConfigOperation[], type: string): boolean {
+/** The newest snapshot request or send of `type`. */
+function newestOf(operations: readonly ConfigOperation[], type: string): ConfigOperation | undefined {
   let newest: ConfigOperation | undefined;
   for (const operation of operations) {
     if (operation.c8y_UploadConfigFile?.type !== type && operation.c8y_DownloadConfigFile?.type !== type) {
@@ -34,7 +35,25 @@ export function missingOnGateway(operations: readonly ConfigOperation[], type: s
       newest = operation;
     }
   }
+  return newest;
+}
+
+/** Whether the newest operation of `type` is a snapshot request that failed for a missing file. */
+export function missingOnGateway(operations: readonly ConfigOperation[], type: string): boolean {
+  const newest = newestOf(operations, type);
   return (
     !!newest?.c8y_UploadConfigFile && newest.status === 'FAILED' && NOT_FOUND.test(newest.failureReason ?? '')
   );
+}
+
+/**
+ * The gateway's reason when the newest operation of `type` is a snapshot request that failed for
+ * another reason than a missing file, such as an unknown plugin; '' when it gave none.
+ */
+export function readFailure(operations: readonly ConfigOperation[], type: string): string | undefined {
+  const newest = newestOf(operations, type);
+  if (!newest?.c8y_UploadConfigFile || newest.status !== 'FAILED' || NOT_FOUND.test(newest.failureReason ?? '')) {
+    return undefined;
+  }
+  return newest.failureReason ?? '';
 }

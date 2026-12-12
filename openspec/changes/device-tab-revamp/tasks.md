@@ -49,3 +49,16 @@
 - [x] 7.1 `tsc --noEmit`, `jest` and `ng build` pass
 - [x] 7.2 Try the tab on the demo gateway: edit and install a change, add a file, History, Changes, Sync from gateway (a failed install needs a change on the gateway, so it is in `TESTING.md`)
 - [x] 7.3 `TESTING.md` lists what only a person can test
+
+## 8. Review fixes
+
+- [x] 8.1 Install waits for the other connector files' content before the service-name and device-name checks; a file it can't read is a warning, and files Not on gateway are left out
+- [x] 8.2 An edit made while an install runs stays, as a change to the installed content
+- [x] 8.3 A declared library that no send or snapshot shows on the gateway, or that is Not on gateway, is sent again before the connector file, and a running send of it is followed (`libraryNeed`); tests
+- [x] 8.4 Reading ends with the snapshot request; a read that fails for another reason than a missing file shows the gateway's reason (`readFailure`); Sync from gateway polls its operation; tests
+- [x] 8.5 The editor follows a draft changed outside it, such as points handed back from a namespace scan
+- [x] 8.6 Measurement changes compare the edit with the gateway's current content, as the Changes view does
+- [x] 8.7 Install steps, result and confirmation stay with their file (`GatewayFilesService.installs`); the tab runs one install at a time
+- [x] 8.8 An operation that ended, polled or from realtime, updates the gateway, snapshots and texts once
+- [x] 8.9 Times compared as times (`isAfter`), also in History's order; tests
+- [x] 8.10 A newer snapshot replaces a sent file that can't be read; the pane says Not read instead of Loading

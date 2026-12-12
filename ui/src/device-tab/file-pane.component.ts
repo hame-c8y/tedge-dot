@@ -15,6 +15,8 @@ import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash
 import type { GatewayFile } from '../shared/gateway-files';
 import { type Confirmation, type InstallResult, type Step, install } from '../shared/install-flow';
 import { measurementChanges } from '../shared/measurement-changes';
+import { readFailure } from '../shared/missing-file';
+import { fileOfType } from '../shared/naming';
 import { PickerContextService } from '../shared/picker-context.service';
 import { serviceNameOf, setServiceName } from '../shared/service-name';
 import { canAddEntries } from '../shared/permissions';
@@ -23,7 +25,7 @@ import { AddFileComponent } from './add-file.component';
 import { ConfirmInstallComponent } from './confirm-install.component';
 import { ReplaceEntryComponent } from './replace-entry.component';
 import { DiffViewComponent } from './diff-view.component';
-import { GatewayFilesService, type HistoryEntry } from './gateway-files.service';
+import { GatewayFilesService, type HistoryEntry, keyOf } from './gateway-files.service';
 import { fullTime, stepLabel, statusLabel } from './labels';
 
 type View = 'form' | 'toml' | 'changes' | 'history';
@@ -77,7 +79,7 @@ type View = 'form' | 'toml' | 'changes' | 'history';
           }
           <div class="m-l-auto">
             @if (result()?.kind === 'failed' || result()?.kind === 'stopped') {
-              <button type="button" class="btn btn-default btn-sm" (click)="install()">{{ 'Retry' | translate }}</button>
+              <button type="button" class="btn btn-default btn-sm" [disabled]="!canInstall()" (click)="install()">{{ 'Retry' | translate }}</button>
               <button type="button" class="btn btn-default btn-sm" (click)="closeSteps()">{{ 'Edit' | translate }}</button>
             } @else if (!running()) {
               <button type="button" class="btn btn-clean btn-sm" [attr.aria-label]="'Close' | translate" (click)="closeSteps()"><i c8yIcon="times"></i></button>
@@ -161,14 +163,17 @@ type View = 'form' | 'toml' | 'changes' | 'history';
       @if (movedOn()) {
         <div class="alert alert-warning" role="status">{{ 'The gateway file changed since this edit started.' | translate }}</div>
       }
+      @if (readFailed() !== undefined) {
+        <div class="alert alert-warning" role="status">{{ 'Read failed' | translate }}{{ readFailed() ? ': ' + readFailed() : '' }}</div>
+      }
 
       @if (editable()) {
         @switch (view()) {
           @case ('changes') {
-            @if ((gatewayText() ?? base()) === text()) {
+            @if (before() === text()) {
               <p class="text-muted">{{ 'No changes' | translate }}</p>
             } @else {
-              <tdot-diff-view [before]="gatewayText() ?? base()" [after]="text()" />
+              <tdot-diff-view [before]="before()" [after]="text()" />
             }
           }
           @case ('history') {
@@ -232,6 +237,9 @@ type View = 'form' | 'toml' | 'changes' | 'history';
         <span>{{ f.changes }} {{ (f.changes === 1 ? 'change' : 'changes') | translate }}</span>
       }
       <div class="m-l-auto">
+        @if (otherInstall(); as other) {
+          <span class="text-muted small m-r-8">{{ 'Installing' | translate }} {{ other }}.toml</span>
+        }
         <button class="btn btn-default" type="button" [disabled]="!f.draft || running()" (click)="discard()">{{ 'Discard' | translate }}</button>
         <button class="btn btn-primary" type="button" [class.btn-pending]="running()" [disabled]="!canInstall()" (click)="install()">{{ 'Install' | translate }}</button>
       </div>
@@ -306,19 +314,37 @@ export class FilePaneComponent {
 
   readonly view = signal<View>('form');
   readonly text = signal('');
-  readonly steps = signal<Step[]>([]);
-  readonly result = signal<InstallResult | undefined>(undefined);
-  readonly running = signal(false);
-  readonly startedAt = signal<string | undefined>(undefined);
-  readonly requested = signal(false);
+  /** This file's install from the tab, kept by the service while another file is selected. */
+  private readonly installRun = computed(() => this.files.installs().get(this.file().file.type));
+  readonly steps = computed<Step[]>(() => this.installRun()?.steps ?? []);
+  readonly result = computed<InstallResult | undefined>(() => this.installRun()?.result);
+  readonly running = computed(() => !!this.installRun()?.running);
+  readonly startedAt = computed(() => {
+    const started = this.installRun()?.started;
+    return started ? fullTime(started) : undefined;
+  });
+  /** The name of another file whose install runs: the tab installs one file at a time. */
+  readonly otherInstall = computed(() => {
+    const type = this.files.installing();
+    return type && type !== this.file().file.type ? fileOfType(type)?.name : undefined;
+  });
+  /** The type whose snapshot request is being created; then the file's status says Reading. */
+  readonly requested = signal<string | undefined>(undefined);
+  /** The gateway's content can't be loaded, such as a sent file whose binary is gone. */
+  readonly unreadable = computed(() => {
+    const source = this.file().source;
+    return !!source && this.files.unreadable().has(keyOf(source));
+  });
   /** What the pane says while it has no content to show. */
   readonly emptyTitle = computed(() => {
     const kind = this.file().status.kind;
-    if (kind === 'reading' || this.requested()) {
+    if (kind === 'reading' || this.requested() === this.file().file.type) {
       return gettext('Reading');
     }
-    return kind === 'unknown' ? gettext('Not read') : gettext('Loading');
+    return kind === 'unknown' || this.unreadable() ? gettext('Not read') : gettext('Loading');
   });
+  /** The gateway's reason when the newest operation of the file is a read that failed. */
+  readonly readFailed = computed(() => readFailure(this.files.operations(), this.file().file.type));
   readonly history = signal<HistoryEntry[] | undefined>(undefined);
   readonly historyPick = signal<HistoryEntry | undefined>(undefined);
   readonly historyText = signal<string | undefined>(undefined);
@@ -328,6 +354,8 @@ export class FilePaneComponent {
   readonly gatewayText = computed(() => this.files.textOf(this.file().source));
   /** What the change started from: the draft's base, else the gateway's content. */
   readonly base = computed(() => this.file().draft?.base ?? this.gatewayText() ?? '');
+  /** What Changes and Install compare the change with: the gateway's content now, else the base. */
+  readonly before = computed(() => this.gatewayText() ?? this.base());
   /** Whether there is something to edit: a draft, or the gateway's content. */
   readonly editable = computed(() => !!this.file().draft || this.gatewayText() !== undefined);
   readonly movedOn = computed(() => {
@@ -348,7 +376,7 @@ export class FilePaneComponent {
   private readonly others = computed(() =>
     this.files
       .files()
-      .filter(o => o.file.kind === 'connector' && o.file.type !== this.file().file.type && o.status.kind !== 'new')
+      .filter(o => o.file.kind === 'connector' && o.file.type !== this.file().file.type && o.status.kind !== 'new' && o.status.kind !== 'missing')
       .flatMap(o => {
         const text = this.files.textOf(o.source);
         return text === undefined ? [] : [{ name: o.file.name, text }];
@@ -384,7 +412,7 @@ export class FilePaneComponent {
   readonly canInstall = computed(() => {
     const f = this.file();
     return (
-      !this.running() &&
+      !this.files.installing() &&
       !!f.draft &&
       f.status.kind !== 'installing' &&
       !this.checks().syntax &&
@@ -406,11 +434,9 @@ export class FilePaneComponent {
         if (f.file.type !== this.lastType) {
           this.lastType = f.file.type;
           this.view.set('form');
-          this.steps.set([]);
-          this.result.set(undefined);
           this.history.set(undefined);
           this.historyPick.set(undefined);
-          this.requested.set(false);
+          this.requested.set(undefined);
           this.sentEntry.set(undefined);
           this.text.set(f.draft?.text ?? current ?? '');
           this.lastSentUrl = sentUrlOf(f);
@@ -425,6 +451,9 @@ export class FilePaneComponent {
           }
           if (!f.draft) {
             this.text.set(current ?? '');
+          } else if (f.draft.text !== this.text()) {
+            // A change made outside the editor, such as points handed back from a namespace scan.
+            this.text.set(f.draft.text);
           }
         }
         // A change that is on the gateway now is done.
@@ -493,48 +522,60 @@ export class FilePaneComponent {
   }
 
   sync(): void {
-    this.requested.set(true);
-    this.files.requestSnapshot(this.file().file).catch(e => this.alert.addServerFailure(e));
+    this.read(this.file().file, e => this.alert.addServerFailure(e));
   }
 
   closeSteps(): void {
-    this.steps.set([]);
-    this.result.set(undefined);
+    this.files.updateInstall(this.file().file.type, undefined);
   }
 
   async install(): Promise<void> {
+    // Everything the install needs from the pane, taken now: another file may be selected while it runs.
     const f = this.file();
+    const type = f.file.type;
+    const fileName = `${f.file.name}.toml`;
     const text = this.text();
     const checks = this.checks();
-    this.running.set(true);
-    this.result.set(undefined);
-    this.startedAt.set(fullTime(new Date().toISOString()));
+    const versionNotes = this.versionNotes();
+    const before = this.before();
+    const source = f.draft?.source;
+    this.files.updateInstall(type, { started: new Date().toISOString(), steps: [], running: true, result: undefined });
+    let result: InstallResult | undefined;
     try {
+      // Renamed or removed measurements, against what the gateway has now.
+      const changes = f.draft?.isNew ? [] : measurementChanges(f.file, before, text, this.files.catalog());
+      // The checks against the other connector files wait for their content.
+      const others = f.file.kind === 'connector' ? await this.files.otherConnectorFiles(type) : { files: [], unread: [] };
+      const clash = f.file.kind === 'connector' ? serviceNameClash(effectiveServiceName(text), others.files) : undefined;
       const problems = [
         ...(checks.syntax ? [`Line ${checks.syntax.line}: ${checks.syntax.message}`] : []),
         ...checks.fields.map(p => `${p.label}: ${p.message}`),
-        ...(this.serviceClash() ? [`Service name used by ${this.serviceClash()}.toml`] : []),
+        ...(clash ? [`Service name used by ${clash}.toml`] : []),
       ];
       const warnings = [
         ...checks.warnings.map(p => `${p.label}: ${p.message}`),
-        ...(f.file.kind === 'connector' ? deviceNameClashes(text, this.others()).map(c => `Device ${c.device} is also in ${c.file}.toml`) : []),
-        ...this.versionNotes(),
+        ...deviceNameClashes(text, others.files).map(c => `Device ${c.device} is also in ${c.file}.toml`),
+        ...others.unread.map(name => `Not checked against ${name}.toml`),
+        ...versionNotes,
       ];
-      const changes = f.draft?.isNew ? [] : measurementChanges(f.file, this.base(), text, this.files.catalog());
-      const entry = await this.unchangedEntry(text);
-      const steps = this.files.installSteps(q => this.confirm(q), () => undefined);
-      const result = await install(steps, { file: f.file, text, problems, warnings, measurementChanges: changes, entry }, s => this.steps.set(s));
-      this.result.set(result);
-      if (result.kind === 'cancelled') {
-        this.steps.set([]);
-      }
+      const entry = await this.unchangedEntry(source, text);
+      const steps = this.files.installSteps(q => this.confirm(fileName, q), () => undefined);
+      result = await install(steps, { file: f.file, text, problems, warnings, measurementChanges: changes, entry }, s =>
+        this.files.updateInstall(type, { steps: s })
+      );
       if (result.kind === 'written') {
-        this.files.dropDraft(f.file.type);
+        const now = this.files.draft(type);
+        if (now && now.text !== text) {
+          // Edited while it ran: the newer edit stays, as a change to what was installed.
+          this.files.saveDraft(type, { ...now, base: text, isNew: undefined });
+        } else {
+          this.files.dropDraft(type);
+        }
       }
     } catch (e) {
       this.alert.addServerFailure(e);
     } finally {
-      this.running.set(false);
+      this.files.updateInstall(type, result && result.kind !== 'cancelled' ? { running: false, result } : undefined);
     }
   }
 
@@ -666,11 +707,11 @@ export class FilePaneComponent {
     void this.router.navigate(['/ot-connectors', 'namespace'], { queryParams: { from: 'editor' } });
   }
 
-  /** The one question of an install. */
-  private confirm(question: Confirmation): Promise<boolean> {
+  /** The one question of the install of `fileName`. */
+  private confirm(fileName: string, question: Confirmation): Promise<boolean> {
     return new Promise(resolve => {
       const ref = this.bsModal.show(ConfirmInstallComponent, {
-        initialState: { fileName: `${this.file().file.name}.toml`, question, answer: resolve },
+        initialState: { fileName, question, answer: resolve },
         class: 'modal-lg',
         ignoreBackdropClick: true,
       });
@@ -678,19 +719,32 @@ export class FilePaneComponent {
     });
   }
 
-  /** A file never read: one snapshot request, so the pane has something to show. */
-  /** Read on selection, quietly: when it is refused, the file stays Not read and Sync from gateway says why. */
+  /**
+   * A file never read: one snapshot request on selection, so the pane has something to show. It
+   * is quiet: when it is refused, the file stays Not read and Sync from gateway says why.
+   */
   private readIfUnknown(): void {
     const f = this.file();
     if (f.status.kind === 'unknown' && !f.source && !f.draft) {
-      this.requested.set(true);
-      this.files.requestSnapshot(f.file).catch(() => this.requested.set(false));
+      this.read(f.file, () => undefined);
     }
   }
 
+  /** Requests a snapshot of `file`; Reading shows until the request exists, then the status does. */
+  private read(file: GatewayFile['file'], onError: (e: unknown) => void): void {
+    this.requested.set(file.type);
+    this.files
+      .read(file)
+      .catch(onError)
+      .finally(() => {
+        if (this.requested() === file.type) {
+          this.requested.set(undefined);
+        }
+      });
+  }
+
   /** The draft's repository entry, when the text is still that entry's: it is sent as it is. */
-  private async unchangedEntry(text: string): Promise<{ id: string; name: string; url: string } | undefined> {
-    const source = this.file().draft?.source;
+  private async unchangedEntry(source: Draft['source'], text: string): Promise<{ id: string; name: string; url: string } | undefined> {
     if (!source) {
       return undefined;
     }

@@ -1,4 +1,4 @@
-import { type ConfigOperation, missingOnGateway } from './missing-file';
+import { type ConfigOperation, missingOnGateway, readFailure } from './missing-file';
 
 const TYPE = 'tedge-dot-opcua2';
 const upload = (creationTime: string, status: string, failureReason?: string, type = TYPE): ConfigOperation => ({
@@ -45,5 +45,29 @@ describe('missingOnGateway', () => {
   it('compares times, not their spelling', () => {
     const failed = upload('2026-11-26T10:00:00.000+01:00', 'FAILED', NOT_FOUND);
     expect(missingOnGateway([failed, download('2026-11-26T09:30:00.000Z', 'SUCCESSFUL')], TYPE)).toBe(false);
+  });
+});
+
+describe('readFailure', () => {
+  const PLUGIN = "Config plugin 'nosuch' error: Plugin not found";
+
+  it("gives the gateway's reason when the newest operation of the type is a snapshot that failed for another reason", () => {
+    expect(readFailure([upload('2026-11-26T09:00:00.000Z', 'FAILED', PLUGIN)], TYPE)).toBe(PLUGIN);
+    expect(readFailure([upload('2026-11-26T09:00:00.000Z', 'FAILED')], TYPE)).toBe('');
+  });
+
+  it('leaves a missing file, a running or successful request, and a failed send to the status', () => {
+    expect(readFailure([upload('2026-11-26T09:00:00.000Z', 'FAILED', NOT_FOUND)], TYPE)).toBeUndefined();
+    expect(readFailure([upload('2026-11-26T09:00:00.000Z', 'EXECUTING')], TYPE)).toBeUndefined();
+    expect(readFailure([upload('2026-11-26T09:00:00.000Z', 'SUCCESSFUL')], TYPE)).toBeUndefined();
+    expect(readFailure([download('2026-11-26T09:00:00.000Z', 'FAILED')], TYPE)).toBeUndefined();
+    expect(readFailure([], TYPE)).toBeUndefined();
+  });
+
+  it('is cleared by a newer operation of the type', () => {
+    const failed = upload('2026-11-26T09:00:00.000Z', 'FAILED', PLUGIN);
+    expect(readFailure([failed, upload('2026-11-26T09:05:00.000Z', 'SUCCESSFUL')], TYPE)).toBeUndefined();
+    expect(readFailure([download('2026-11-26T09:05:00.000Z', 'SUCCESSFUL'), failed], TYPE)).toBeUndefined();
+    expect(readFailure([download('2026-11-26T08:00:00.000Z', 'SUCCESSFUL'), failed], TYPE)).toBe(PLUGIN);
   });
 });

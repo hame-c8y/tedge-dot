@@ -55,15 +55,19 @@ the newest configuration operations of the gateway (the API can't filter by type
 50 of each fragment, as the missing-file check does today), and whether the browser holds a draft:
 
 - Written, with the send's time: the last successful send, unless a snapshot taken after it holds
-  other content, which shows as Read with its time.
+  other content, or the sent file can't be read any more, which shows as Read with its time.
 - Read: the newest snapshot, when no send is newer.
 - Reading, Installing (with PENDING or EXECUTING), Install failed, `<n>` changes, Not on gateway
   ("Config file not found", as `missing-file.ts` decides today).
 
 The pane shows the content the status names: the file behind `c8y_Configuration_<type>`'s URL, or
-the snapshot's file. Operations update the list through `OperationRealtimeService`. Because the
-state lives in Cumulocity, a reload or another browser shows a running install. A send that
-finished while the tab was closed shows Written with the sent file; Sync from gateway reads it back.
+the snapshot's file. Operations update the list through `OperationRealtimeService`. An install
+and Sync from gateway also poll their own operations, so a missed realtime message changes
+nothing; an operation that ended updates the tab once, whichever sees it first. Times are compared
+as times, not as text. Because the state lives in Cumulocity, a reload or another browser shows a
+running install. A send that finished while the tab was closed shows Written with the sent file;
+Sync from gateway reads it back. A read that fails for another reason than a missing file shows
+the gateway's reason in the pane.
 
 The tab requests a snapshot only for the selected file when it has no content, right after an
 install, and on Sync from gateway. Each request is an operation in the viewer's name, so the tab
@@ -73,10 +77,11 @@ doesn't read files nobody looks at.
 
 Unsent changes are kept in `localStorage`, per tenant, user, gateway and type, with the content the
 edit started from. They survive a reload and are dropped by Discard or a successful install, not by
-a failed one. When the gateway's current content is no longer the one a draft started from (an
-install from elsewhere), the pane says so and the Changes view compares the draft with the current
-file. Points from a namespace scan write the draft and return to the tab with the file selected,
-so the picker no longer needs the editor page for a gateway's file.
+a failed one. An edit made while an install runs stays, as a change to what was installed. When
+the gateway's current content is no longer the one a draft started from (an install from
+elsewhere), the pane says so and the Changes view compares the draft with the current file. Points
+from a namespace scan write the draft and return to the tab with the file selected, and the editor
+follows the draft, so the picker no longer needs the editor page for a gateway's file.
 
 ### Install is a tested flow
 
@@ -86,11 +91,14 @@ reports each step's state and operation id to the pane:
 1. **Check**: the editor's result; errors stop. The gateway checks (below) run here too.
 2. **Declare** a new type with `ConnectorOperationsService.register`; its confirmation shows the
    `[[files]]` entry, as today.
-3. **Libraries**: repository libraries the file references and the gateway doesn't support,
-   declared in the same edit and sent first (as the send dialog does today).
+3. **Libraries**: repository libraries the file references and the gateway doesn't have, sent
+   first. Those it doesn't support are declared in the same edit, as the send dialog does. A
+   declared one counts only once a send or a snapshot shows it on the gateway, so a Retry after a
+   failed or interrupted library send sends it again; a send of it still running is followed
+   instead of repeated (`libraryNeed` in `gateway-files.ts`).
 4. **Confirm** renamed or removed measurements, computed by `measurement-changes.ts` from the
-   starting content and the edit. A new file has nothing to rename, so an install asks at most
-   once.
+   gateway's current content, as the Changes view shows it, and the edit. A new file has nothing
+   to rename, so an install asks at most once.
 5. **Send**: an unchanged repository entry goes with its own binary URL, as Device Management
    sends it; otherwise the text is uploaded (below). The step follows the operation to SUCCESSFUL
    or FAILED. When the gateway hasn't picked it up within the wait, the step stays PENDING and the
@@ -100,7 +108,9 @@ reports each step's state and operation id to the pane:
 The send's status is the result. After SUCCESSFUL the status is "Written" with a link to the
 gateway's child devices to check the data; after FAILED the step shows the operation's
 `failureReason` word for word, the read-back shows what the gateway kept, and Retry or Edit keep
-the change. One install per file runs at a time. Each step links to the gateway's Control tab.
+the change. The tab runs one install at a time, because declaring edits one list. Each install's
+steps, result and confirmation stay with its file when another file is selected. Each step links
+to the gateway's Control tab.
 
 ### Uploads
 
@@ -155,10 +165,11 @@ it starts as `tedge-dot-<protocol>` or `tedge-dot-<source file name>`, and is ke
 
 ### Checks against the gateway
 
-Before Install, the tab loads the newest content of the gateway's other connector files (their
-snapshot events or sends; no operations). A service name one of them uses stops the install and
-offers `tedge-dot-<file name>`: two connectors with one service name keep knocking each other off
-the broker. A device name another file uses is a warning. The library catalog adds the gateway's
+Install first loads the newest content of the gateway's other connector files (their snapshot
+events or sends; no operations), leaving out files Not on gateway, and waits for it. A service name
+one of them uses stops the install and offers `tedge-dot-<file name>`: two connectors with one
+service name keep knocking each other off the broker. A device name another file uses is a
+warning, and so is a file whose content can't be loaded, as the checks couldn't cover it. The library catalog adds the gateway's
 managed libraries, with the points of their newest snapshot; a library none of the catalog knows
 is a warning that Install asks to confirm, since a package can install libraries
 (`/usr/share/tedge-dot/points.d`) that the plugin doesn't know.
@@ -190,8 +201,9 @@ URL context, which namespace scans still use.
 - Drafts live in one browser. Another browser shows the gateway's file, not the draft.
 - Declaring needs the gateway online. A tab closed between declaring and sending leaves a managed
   file that isn't there yet: the list shows Not on gateway, and the kept draft installs it.
-- `c8y_Configuration_<type>` is written after a successful send; the tab falls back to snapshots
-  when it is missing or its file is gone.
+- `c8y_Configuration_<type>` is written after a successful send; the tab falls back to a newer
+  snapshot when it is missing or its file is gone, and otherwise says Not read until Sync from
+  gateway reads the file.
 - Software lists differ between gateways; without a readable version, the pane shows no version
   warning.
 - Every edit-and-Install uploads a file, which needs the roles to create binaries; an unchanged

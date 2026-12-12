@@ -39,7 +39,7 @@ export interface GatewayInputs {
   drafts: ReadonlyMap<string, Draft>;
   /**
    * For a type whose newest snapshot is newer than its last send: whether both hold the same
-   * text. Absent while it is not known.
+   * text, false also when the sent file can't be read. Absent while it is not known.
    */
   sameAsSent?: ReadonlyMap<string, boolean>;
 }
@@ -68,9 +68,18 @@ export interface GatewayFile {
 
 const RUNNING = new Set(['PENDING', 'EXECUTING']);
 
-function time(value: string | undefined): number {
+/** An ISO time in milliseconds, 0 for a missing or unreadable one. */
+export function timeOf(value: string | undefined): number {
   const t = Date.parse(value ?? '');
   return Number.isNaN(t) ? 0 : t;
+}
+
+/**
+ * Whether the time `a` is after `b`. ISO times are compared as times, not as text: `10:33:36.500Z`
+ * is after `10:33:36Z`, and `11:00:00+01:00` is before `10:30:00Z`.
+ */
+export function isAfter(a: string | undefined, b: string | undefined): boolean {
+  return timeOf(a) > timeOf(b);
 }
 
 /** The newest of `operations`; for equal times, the one with the higher id. */
@@ -79,8 +88,8 @@ function newest(operations: Iterable<ConfigOp>): ConfigOp | undefined {
   for (const op of operations) {
     if (
       !found ||
-      time(op.creationTime) > time(found.creationTime) ||
-      (time(op.creationTime) === time(found.creationTime) && (Number(op.id) || 0) > (Number(found.id) || 0))
+      timeOf(op.creationTime) > timeOf(found.creationTime) ||
+      (timeOf(op.creationTime) === timeOf(found.creationTime) && (Number(op.id) || 0) > (Number(found.id) || 0))
     ) {
       found = op;
     }
@@ -121,7 +130,7 @@ function sourceOf(
   snapshot: Snapshot | undefined,
   sameAsSent: boolean | undefined
 ): ContentSource | undefined {
-  if (send && (!snapshot || time(snapshot.time) <= time(send.time) || sameAsSent !== false)) {
+  if (send && (!snapshot || !isAfter(snapshot.time, send.time) || sameAsSent !== false)) {
     return { kind: 'sent', url: send.url, time: send.time };
   }
   return snapshot ? { kind: 'snapshot', id: snapshot.id, time: snapshot.time } : undefined;
@@ -146,7 +155,7 @@ function statusOf(
     return { kind: 'missing' };
   }
   const finished = newest(typeSends.filter(op => op.status === 'SUCCESSFUL' || op.status === 'FAILED'));
-  if (finished?.status === 'FAILED' && (!send || time(finished.creationTime) > time(send.time))) {
+  if (finished?.status === 'FAILED' && (!send || isAfter(finished.creationTime, send.time))) {
     return { kind: 'failed', time: finished.creationTime ?? '', reason: finished.failureReason ?? '' };
   }
   if (source?.kind === 'sent') {
@@ -198,4 +207,25 @@ export function gatewayFiles(inputs: GatewayInputs): GatewayFile[] {
     const status = statusOf(file.type, inputs.operations, send, source);
     return { file, status, ...(source ? { source } : {}), changes, ...(draft ? { draft } : {}) };
   });
+}
+
+/** What an install does about a repository library the file references. */
+export type LibraryNeed = { kind: 'has' } | { kind: 'send' } | { kind: 'follow'; operationId: string };
+
+/**
+ * Whether the gateway has a library an install needs, as far as Cumulocity knows, from the tab's
+ * file of its type (undefined when the gateway doesn't support the type). It has it when a send or
+ * a snapshot holds its content and the gateway hasn't reported it missing since. Otherwise, such as
+ * after a declaration whose send failed or never ran, it needs a send, or a send of it that hasn't
+ * finished is followed instead of repeated.
+ */
+export function libraryNeed(file: GatewayFile | undefined, operations: readonly ConfigOp[]): LibraryNeed {
+  if (!file || file.status.kind === 'new' || file.status.kind === 'missing') {
+    return { kind: 'send' };
+  }
+  if (file.source) {
+    return { kind: 'has' };
+  }
+  const running = newest(sends(operations, file.file.type));
+  return running?.id && RUNNING.has(running.status ?? '') ? { kind: 'follow', operationId: String(running.id) } : { kind: 'send' };
 }

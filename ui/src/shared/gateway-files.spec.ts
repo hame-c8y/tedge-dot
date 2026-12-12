@@ -1,5 +1,5 @@
 import type { Draft } from './drafts';
-import { type ConfigOp, type GatewayInputs, type Snapshot, gatewayFiles, lastSend } from './gateway-files';
+import { type ConfigOp, type GatewayInputs, type Snapshot, gatewayFiles, isAfter, lastSend, libraryNeed } from './gateway-files';
 
 const PUMP = 'tedge-dot-opcua-pump';
 const HOST = 'https://t1.example.com';
@@ -107,6 +107,11 @@ describe('gatewayFiles', () => {
       const older = new Map<string, Snapshot>([[PUMP, { id: 'e0', time: '2026-12-11T10:00:00Z' }]]);
       expect(pump({ operations, snapshots: older, sameAsSent: new Map([[PUMP, false]]) }).status.kind).toBe('written');
     });
+
+    it('takes a snapshot half a second after the send as newer, whatever the precision of the times', () => {
+      const newer = new Map<string, Snapshot>([[PUMP, { id: 'e3', time: '2026-12-11T10:33:36.500Z' }]]);
+      expect(pump({ operations, snapshots: newer, sameAsSent: new Map([[PUMP, false]]) }).status).toEqual({ kind: 'read', time: '2026-12-11T10:33:36.500Z' });
+    });
   });
 
   describe('status precedence', () => {
@@ -213,5 +218,59 @@ describe('lastSend', () => {
 
   it('is undefined without a send', () => {
     expect(lastSend({ device: device(), operations: [] }, PUMP)).toBeUndefined();
+  });
+});
+
+describe('isAfter', () => {
+  it('compares ISO times as times, not as text', () => {
+    // As text, "36.500Z" sorts before "36Z".
+    expect(isAfter('2026-12-11T10:33:36.500Z', '2026-12-11T10:33:36Z')).toBe(true);
+    expect(isAfter('2026-12-11T10:33:36Z', '2026-12-11T10:33:36.500Z')).toBe(false);
+    expect(isAfter('2026-12-11T11:00:00+01:00', '2026-12-11T10:30:00Z')).toBe(false);
+    expect(isAfter('2026-12-11T10:00:00Z', '2026-12-11T10:00:00.000Z')).toBe(false);
+  });
+
+  it('takes a missing or unreadable time as the oldest', () => {
+    expect(isAfter('2026-12-11T10:00:00Z', undefined)).toBe(true);
+    expect(isAfter('', '2026-12-11T10:00:00Z')).toBe(false);
+  });
+});
+
+describe('libraryNeed', () => {
+  const METER = 'tedge-dot-points.modbus.energy-meter';
+  const meter = (over: Partial<GatewayInputs> = {}) => gatewayFiles(inputs(over)).find(f => f.file.type === METER)!;
+  const libSend = (id: string, creationTime: string, status: string) => sendOp(id, creationTime, status, binary(`l${id}`), undefined, METER);
+
+  it('sends a library the gateway does not support, or only as a new draft', () => {
+    expect(libraryNeed(undefined, [])).toEqual({ kind: 'send' });
+    const drafts = new Map([['tedge-dot-points.opcua.valves', draft('[library]\n', '', { isNew: true, kind: 'library', protocol: 'opcua' })]]);
+    const valves = gatewayFiles(inputs({ drafts })).find(f => f.file.type === 'tedge-dot-points.opcua.valves')!;
+    expect(libraryNeed(valves, [])).toEqual({ kind: 'send' });
+  });
+
+  it('sends nothing for a library sent or read before', () => {
+    const sent = [libSend('1', '2026-12-10T08:00:00Z', 'SUCCESSFUL')];
+    expect(libraryNeed(meter({ operations: sent }), sent)).toEqual({ kind: 'has' });
+    const snapshots = new Map<string, Snapshot>([[METER, { id: 'e1', time: '2026-12-12T09:12:00Z' }]]);
+    expect(libraryNeed(meter({ snapshots }), [])).toEqual({ kind: 'has' });
+    // A failed send after a good one leaves the good one on the gateway.
+    const failedLater = [...sent, libSend('2', '2026-12-11T08:00:00Z', 'FAILED')];
+    expect(libraryNeed(meter({ operations: failedLater }), failedLater)).toEqual({ kind: 'has' });
+  });
+
+  it('sends a declared library that no send or snapshot shows on the gateway', () => {
+    // Declared, then its send failed: Retry sends it again before the connector file.
+    const failed = [libSend('1', '2026-12-12T10:00:00Z', 'FAILED')];
+    expect(libraryNeed(meter({ operations: failed }), failed)).toEqual({ kind: 'send' });
+    // Declared, and the install stopped before the send.
+    expect(libraryNeed(meter(), [])).toEqual({ kind: 'send' });
+    // Reported missing, even after an earlier send.
+    const missing = [libSend('1', '2026-12-10T08:00:00Z', 'SUCCESSFUL'), requestOp('2', '2026-12-12T10:00:00Z', 'FAILED', 'Config file not found: x', METER)];
+    expect(libraryNeed(meter({ operations: missing }), missing)).toEqual({ kind: 'send' });
+  });
+
+  it('follows a first send of the library that has not finished', () => {
+    const running = [libSend('7', '2026-12-12T10:00:00Z', 'PENDING')];
+    expect(libraryNeed(meter({ operations: running }), running)).toEqual({ kind: 'follow', operationId: '7' });
   });
 });
