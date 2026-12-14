@@ -15,6 +15,7 @@ import {
   commentLines,
   displayValue,
   extraKeys,
+  isPushed,
   labelOf,
   pointSummary,
   removeDevice,
@@ -235,6 +236,31 @@ describe('small helpers', () => {
     expect(pointSummary(opcua, opcua.device[0], opcua.device[0].point[0])).toBe('float64 · subscribed');
     const modbus = newConfig('modbus');
     expect(pointSummary(modbus, { poll_interval: '5s' }, { datatype: 'uint16', report: {} })).toBe('uint16 · polled 5s · own report');
+  });
+});
+
+describe('isPushed', () => {
+  it('counts an OPC UA point as pushed unless it says subscribe = false', () => {
+    expect(isPushed('opcua', { id: 'flow' })).toBe(true);
+    expect(isPushed('opcua', { id: 'flow', subscribe: true })).toBe(true);
+    expect(isPushed('opcua', { id: 'flow', subscribe: false })).toBe(false);
+  });
+
+  it('counts SNMP trap and varbind points as pushed, and polls object points', () => {
+    expect(isPushed('snmp', { id: 'linkDown', datatype: 'string', address: { trap: '1.3.6.1.6.3.1.1.5.3' } })).toBe(true);
+    expect(isPushed('snmp', { id: 'linkUpOrDown', address: { trap: ['1.3.6.1.6.3.1.1.5.3', '1.3.6.1.6.3.1.1.5.4'] } })).toBe(true);
+    expect(isPushed('snmp', { id: 'ifIndex', address: { trap: '1.3.6.1.6.3.1.1.5.3', oid: '1.3.6.1.2.1.2.2.1.1' } })).toBe(true);
+    expect(isPushed('snmp', { id: 'uptime', address: { oid: '1.3.6.1.2.1.1.3.0' } })).toBe(false);
+    expect(isPushed('snmp', { id: 'uptime' })).toBe(false);
+  });
+
+  it('counts every CAN bus point as pushed, in its frame', () => {
+    expect(isPushed('canbus', { id: 'rpm', address: { message_name: 'ENGINE_STATUS', signal_name: 'RPM' } })).toBe(true);
+  });
+
+  it('polls the points of other protocols', () => {
+    expect(isPushed('modbus', { id: 'level', address: { table: 'holding', address: 7, count: 2 } })).toBe(false);
+    expect(isPushed('modbus', { id: 'level', subscribe: true })).toBe(false);
   });
 });
 

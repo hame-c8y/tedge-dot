@@ -18,15 +18,15 @@ concerns, keeping the file's comments and layout, and Apply in a drawer SHALL be
 When an edit cannot be written that way, the editor SHALL ask before it rewrites the whole file in
 the config builder's layout. Files SHALL open in the form unless the form cannot read them. The
 form SHALL be the same on a gateway's OT connectors tab and in the editor under Management, except
-for what needs a gateway: last values, device states, Test and scans.
+for what needs a gateway: last values, device states and scans.
 
 For OPC UA, a device's security SHALL be one choice of policy and mode together, in Device
 settings, and the default for all devices one such choice in Connector settings: *Not set* first,
-then the pairs both connector builds accept, with the deprecated policies last and marked, or,
-after a connection test, the pairs the server offers. A pair the file holds that the list does not
-offer SHALL stay selectable. The hint SHALL say which policy and mode apply when the choice is not
-set. Choosing a pair SHALL write both `security_policy` and `security_mode`, and *Not set* SHALL
-remove both. An error about either key SHALL be shown at the security choice.
+then the pairs both connector builds accept, with the deprecated policies last and marked. A pair
+the file holds that is not in the list SHALL stay selectable. The hint SHALL say which policy and
+mode apply when the choice is not set. Choosing a pair SHALL write both `security_policy` and
+`security_mode`, and *Not set* SHALL remove both. An error about either key SHALL be shown at the
+security choice.
 
 #### Scenario: Editing a field
 - **WHEN** a user changes a Modbus device's port to `5020` in Device settings and chooses Apply
@@ -55,10 +55,10 @@ remove both. An error about either key SHALL be shown at the security choice.
 
 #### Scenario: Same editor under Management
 - **WHEN** a user edits the repository entry of `opcua-pump.toml` under Management
-- **THEN** the form shows the devices, the points table, the point panel and the settings drawers as on the OT connectors tab, without the Last value column, device states or Test
+- **THEN** the form shows the devices, the points table, the point panel and the settings drawers as on the OT connectors tab, without the Last value column or device states
 
 #### Scenario: Security choice
-- **WHEN** a user opens the security of an OPC UA device in Device settings, without a connection test
+- **WHEN** a user opens the security of an OPC UA device in Device settings
 - **THEN** the choices are *Not set*, `None`, then `Basic256Sha256`, `Aes128_Sha256_RsaOaep` and
   `Aes256_Sha256_RsaPss` each with Sign and with Sign and encrypt, then `Basic128Rsa15` and
   `Basic256` with each mode, marked as deprecated, and the hint says which policy and mode apply
@@ -380,9 +380,9 @@ changes every device and point.
 ### Requirement: Device settings
 Device settings SHALL open from Edit on the device's line in a bottom drawer laid out like Connector
 settings, with the sections Connection, Device, Data reporting and Advanced:
-- **Connection**: the protocol's address. For OPC UA, the endpoint with Test, the security as one
-  choice, and the sign-in as one of Anonymous, User and password, or Certificate, showing only
-  the chosen one's fields. For Modbus, the transport, then only its fields: the host and port for
+- **Connection**: the protocol's address. For OPC UA, the endpoint, the security as one choice,
+  and the sign-in as one of Anonymous, User and password, or Certificate, showing only the chosen
+  one's fields. For Modbus, the transport, then only its fields: the host and port for
   TCP, the serial port and its settings for RTU, and the unit id.
 - **Device**: the name, unique in the file; the type, with the type the device inherits from its
   first library as placeholder; the point libraries; and in grouped output the measurement type,
@@ -408,32 +408,11 @@ a transport SHALL remove the keys of the other choices on Apply.
 - **WHEN** a user chooses Delete device for Pump02 and confirms
 - **THEN** the file holds no section for Pump02, and the form shows Pump01
 
-### Requirement: Connection test in the editor
-When the editor knows the gateway and the gateway supports `c8y_TestConnection`, the OPC UA
-endpoint in Device settings and in Add device SHALL offer Test. Test SHALL send
-`c8y_TestConnection` with the endpoint, SHALL show the operation's state, and SHALL then show the
-server's name; the security choice SHALL then list the pairs the server offers, and the sign-in the
-types it accepts. A failed test SHALL show the gateway's reason and leave the choices as they were.
-Test SHALL change nothing in the file or on the gateway. Without a gateway or its support, Test
-SHALL not be offered.
-
-#### Scenario: Server reachable
-- **WHEN** a user tests `opc.tcp://10.0.4.21:4840`, and the server offers `None` and `Basic256Sha256` with Sign and encrypt, with user and password
-- **THEN** the drawer says Connected with the server's name, the security choice lists `None` and `Basic256Sha256` with Sign and encrypt, and the sign-in offers Anonymous and User and password
-
-#### Scenario: Test failed
-- **WHEN** the test of `opc.tcp://10.0.4.21:4841` fails because the connection is refused
-- **THEN** the drawer shows the gateway's reason, and the security choice still lists every pair
-
-#### Scenario: No gateway
-- **WHEN** a user opens Device settings in the editor under Management, without a gateway
-- **THEN** the endpoint has no Test
-
 ### Requirement: Adding a device
 Add device SHALL open a bottom drawer with three steps, Connect, Points and Review, with Back and
 Next in its footer, and Next disabled until the step's required fields are set. Connect SHALL ask
 for the protocol, as tiles with the preview protocols under More; the device's name, unique in the
-target file; its connection, as Device settings ask for it, with Test; and the target: the open
+target file; its connection, as Device settings ask for it; and the target: the open
 file when it has that protocol, on the OT connectors tab also another connector file of the
 gateway with that protocol, or a new file, named as Add file names one. Under Management, the
 protocol SHALL be the file's and the target the open file. Points SHALL be as "Points for a new
@@ -457,12 +436,10 @@ the repository until Save, except Save as library.
 ### Requirement: Points for a new device
 The Points step SHALL offer three sources: Browse server (OPC UA), Library and Paste a list.
 - **Browse server** SHALL show as a tree the newest namespace file whose endpoint is the device's,
-  and SHALL let the user pick another namespace file. On the OT connectors tab, when the gateway
-  supports it, Scan SHALL scan the new device before it is installed: the editor uploads a
-  connector file with the target file's connection settings and only the new device, sends
-  `c8y_ScanAddressSpace` with `file`, shows the operation's state, deletes the upload when the
-  operation ends if the gateway hasn't, and opens the namespace file it produced. Variables and
-  methods SHALL be ticked in the tree and listed with the point each gives.
+  and SHALL let the user pick another namespace file. Without a matching file, the step SHALL say
+  so and SHALL offer the other namespace files, Library and Paste a list. Variables and methods
+  SHALL be ticked in the tree and listed with the point each gives. Add device SHALL send no
+  operation to the gateway.
 - **Library** SHALL reference a library of the protocol, as Device settings do, and SHALL show its
   points.
 - **Paste a list** SHALL take points as "Point lists" describes.
@@ -479,9 +456,9 @@ instead of holding the points.
 - **WHEN** a user picks Browse server for `Pump02`, whose endpoint matches the newest namespace file, and ticks 9 variables
 - **THEN** the step lists 9 points with their In Cumulocity suggestions, and Review shows them
 
-#### Scenario: Scan before install
-- **WHEN** a user chooses Scan for `Pump02`, which no connector file of `gw-1` defines yet
-- **THEN** `gw-1` gets a `c8y_ScanAddressSpace` operation with `device = "Pump02"` and `file`, the step shows the namespace file it produced, and the uploaded connector file is gone afterwards
+#### Scenario: No namespace file for the endpoint
+- **WHEN** a user picks Browse server for `Pump02`, whose endpoint `opc.tcp://10.0.4.22:4840` no namespace file has
+- **THEN** the step says that no namespace file matches, offers the other namespace files, Library and Paste a list, and `gw-1` gets no operation
 
 #### Scenario: Suggestions
 - **WHEN** a user ticks the nodes `Flow` (Double), `Running` (Boolean), `PumpFault` (Boolean), `Mode` (String), `SpeedSetpoint` (Double, writable) and the method `startPump`

@@ -82,31 +82,196 @@ files first, point libraries in a second list (see [Point libraries](#point-libr
 ### Form and TOML
 
 The editor shows a file as a **form** or as **TOML**, switched above the editing area. Both edit
-the same file.
+the same file. The form shows a connector file points first: its devices, the points of the
+selected device in a table, and the open point in a panel beside the table. The settings that
+apply to a whole device or file are in bottom drawers.
 
-The form has the sections of the docs site's config builder: `[connector]` with its reporting,
-grouping and measurement settings, `[mqtt]`, `[connection]`, and each device with its settings,
-`protocol_address` and points. Each field has a help text, and a schema error shows under the
-field it concerns.
+#### Devices
 
-A device starts with its name, poll interval and point libraries, then its **Protocol address**,
-which is always shown. The device's heading repeats where it connects, such as its OPC UA
-endpoint or its Modbus host and port. The collapsed **Device settings** hold the type, the default
-mode, the requests in flight and, for OPC UA, the address options most devices leave alone: the
-password file, the user certificate and key, and the switches for plaintext passwords,
-deprecated security and trusting any server certificate. Device settings open by themselves when
-one of their fields has an error.
+Up to five devices show as tabs, each with its number of points. From six devices on, a list on
+the left replaces the tabs: filter it by name or address. Each entry shows where the device
+connects and, on a gateway's tab, its state: the time of its newest data, *No data since* and a
+time when Cumulocity marks it unavailable, or *No device yet* when the gateway hasn't registered
+it. **Add device** is the last tab or entry.
 
-For OPC UA, **Security policy** and **Security mode** are dropdowns in `[connection]` and in each
-device's protocol address. *Not set* is the first choice, and the hint under the field says what
-then applies: the connection's setting, or the policy's default mode. The deprecated policies
-`Basic128Rsa15` and `Basic256` come last and are marked. Choosing the policy `None` sets a mode
-of `sign` or `sign_and_encrypt` next to it to `none`. *Add device*, *Add point* and the remove buttons start from the protocol's
-templates, and switching the protocol gives every device and point the new protocol's address
-fields while keeping policies. Device names and point ids that are still the old protocol's
-defaults become the new protocol's: from OPC UA to SNMP, `opc1` becomes `switch1` and
-`temperature_2` becomes `uptime_2`. Names you chose stay. Keys the form has no field for stay in
-the file and are listed as "Also set, kept as is".
+Under the tabs, the device's line says where it connects, such as its OPC UA endpoint or its Modbus
+host and port, with its security and sign-in for OPC UA and the device type in force. **Edit**
+opens Device settings. **Connector settings**, above the devices, opens the file's settings.
+
+#### The points table
+
+The table lists the device's points: its own points and the points it inherits from its point
+libraries, marked with the library. Its columns are:
+
+- **Point**: the id, with the data type and unit below it.
+- **Address**: where the point is read, in short: `holding 7`, `ns=2;s=Flow`, `1.3.6.1.2.1.1.3.0`.
+- **In Cumulocity**: what the point becomes: a measurement with its fragment and series, an alarm
+  with its type and severity, an event, a parameter or a method.
+- **Data reporting**: how the value is read (*Subscription*, *Cyclic read* and the interval, or
+  *Received* for a pushed value) and what is sent (*Every reading*, *On change*, *Deadband 0.5 or
+  every 5 min*, *Mean, min, max per 10 s*).
+- **Last value**, on a gateway's tab: see [Last values](#last-values).
+
+The filters above the table count the points of each kind: Measurements, Alarms, Events,
+Parameters, Methods, and *Not sent* for points that become nothing. Search finds points by id,
+name and address. Select points to delete them: Delete asks first and removes them in one edit.
+Inherited points can't be selected; Override (in the panel) makes them the device's own.
+
+**Add points** adds an empty point, or, for OPC UA, points from a namespace scan (see
+[Points from a namespace scan](#points-from-a-namespace-scan)). **Export** saves the points as a
+list (see [Point lists](#point-lists)).
+
+Select a row, or press Enter on it, to open its point in the panel; the table narrows to the id and
+In Cumulocity while the panel is open. The up and down arrows move to the previous and next point,
+and Escape closes the panel.
+
+#### The point panel
+
+The panel's header shows the point's id, its device and address, arrows to the previous and next
+point, and Close. Its sections:
+
+- **On the device**: the id, the address fields of the protocol, the data type, the unit and the
+  access. For OPC UA, **Browse** picks a node in a namespace file of the device's server, in a
+  bottom drawer: the newest file of the device's endpoint first, others on request. It sets the
+  point's address and data type, the unit when the point has none, and shows the type the server
+  reports next to the data type. Without a namespace file, Browse offers to upload one and, on the
+  tab of a gateway that can scan, to scan the device.
+- **In Cumulocity**: one card for each thing the point can become, with a switch. Each card writes
+  the point's `meta` as the flows read it ([flows/README.md](../flows/README.md)), changing only
+  the keys it sets:
+  - *Measurement*: off writes `meta.measurement = false`; type, fragment and series write
+    `meta.measurement = { type, fragment, series }`. Text points can't be measurements.
+  - *Alarm*: `meta.alarm`, one table for one alarm and a list for more. *When* is while the
+    value is true (no `when`), above or below a limit with a hysteresis, equal or not equal to
+    values. Severity, text and type are optional; empty ones use the flows' defaults.
+  - *Event*: `meta.event`, raised on every change of the value, when it becomes true, or when it
+    is above, below, equal or not equal; *Every sample* writes `every = true`.
+  - *Parameter*: `meta.parameter`, a setting Cumulocity shows and can change, with its set, group,
+    key and fragment.
+  - A method point (`access = "call_method"`) has only the *Method* card: Cumulocity calls it
+    with a `c8y_CallMethod` operation.
+- **Data reporting**, for points with a value: *Read by* (Subscription or Cyclic read for OPC UA,
+  the poll interval for the other protocols) with its interval, and *Transmit*: Every reading,
+  On change (with a deadband, a minimum interval, a debounce and a heartbeat), or, in grouped
+  output, Every interval with the aggregates mean, min, max and last. The panel estimates how many
+  values a day that sends.
+- **Advanced**: the name, the description, enabled, scaling (multiplier and offset), the Modbus
+  byte and word order, and the keys the form has no field for, listed as "Also set, kept as is".
+
+An inherited point's panel is read-only and says which library it comes from. **Override** adds a
+point with the same id to the device, which patches the library's point: the fields you then set
+are the device's own, the others stay the library's.
+
+#### Values in force
+
+An empty field shows the value that applies instead, with where it comes from: *From the point*,
+*From pump-v2* (a library), *From the device*, *From the connector*, or *Default: 2 s*. The values
+resolve as the connectors resolve them (contract §5.3 and §5.5). A folded section opens by itself
+when a value inside it is set or has a problem, and stays open until you close the panel or
+drawer.
+
+A problem shows under its field, and is marked at the point's row, the device's tab or list entry,
+and the button that opens the drawer where the field is.
+
+#### Drawers
+
+**Connector settings**, **Device settings** and **Library settings** open as bottom drawers, with
+each section's title on the left of its fields:
+
+- *Connector settings*: the service (protocol, service name, log level), the data reporting
+  defaults, the protocol's `[connection]` settings (for OPC UA the client, with the default
+  security as one choice), and Advanced: the output, requests in flight, the MQTT broker,
+  timeouts, the point library path, and the measurement names of grouped output.
+- *Device settings*: the connection (for OPC UA the endpoint, the security as one choice of policy
+  and mode, and the sign-in: anonymous, user and password, or certificate; for Modbus the
+  transport and only its fields), the device's name, type and point libraries in order, its data
+  reporting, and Advanced. **Delete device** at the end asks first. Apply removes the keys of the
+  sign-in or transport not chosen.
+- *Library settings*: the protocol, device type, version, description and, for OPC UA, the
+  namespace table.
+
+A drawer edits a copy and checks it as you type. **Apply** writes the changes as one edit, Cancel
+drops them, and Escape asks first when changes are not applied. A click outside doesn't close a
+drawer.
+
+The editor's dialogs that confirm something, such as deleting points, stay dialogs.
+
+#### Add device
+
+**Add device** opens a bottom drawer with three steps, **Connect**, **Points** and **Review**:
+
+- **Connect**: the protocol (the preview protocols under *More*; under Management, the file's
+  protocol), the device's name, unique in the file it goes to, and its connection, as Device
+  settings ask for it. On a gateway's tab, the device can go to the open file when it has the
+  protocol, another connector file of the gateway with the protocol, or a new file. Under
+  Management it goes to the open file.
+- **Points**: from the server, a library or a list.
+  - *Browse server* (OPC UA) shows the newest namespace file of the device's endpoint as a tree;
+    choose another file, such as one scanned from a device of the same model. Tick variables and
+    methods. Add device sends nothing to the gateway, so a device no namespace file covers takes
+    its points from a library or a list, or is scanned from the tab after Install.
+  - *Library* references a point library of the protocol, as Device settings do.
+  - *Paste a list* takes rows from a spreadsheet (see [Point lists](#point-lists)).
+
+  For points from the server, and list rows without an In Cumulocity cell, the step suggests what
+  each becomes in Cumulocity, by rules: a method a Method, a writable value a Parameter without a
+  measurement, a boolean whose name has a word starting with *alarm*, *fault*, *error* or *trip*
+  an Alarm, another number or boolean a Measurement, and a text an Event. Change a server point's
+  suggestion in its row; a list sets it in its In Cumulocity column. Users who may add
+  repository entries can tick **Save as library**: Add then creates the library
+  `tedge-dot-points.<protocol>.<name>` in the repository first, and the device references it
+  instead of holding the points. If the library can't be saved, nothing is added.
+- **Review** shows the connection, the points with what each becomes, and the file.
+
+**Add** writes the device at the end of the file as one edit and opens it. On another file of the
+gateway, that file opens with the device as a change; a new file becomes a new file on the tab.
+Nothing changes on the gateway until Install, and nothing in the repository until Save, except the
+library Save as library creates.
+
+#### Point lists
+
+Paste a list and Export use the same columns: **Point**, **Address**, **Type**, **Unit**,
+**Scale**, **In Cumulocity** and **Access**. Point and Address are needed; the other columns are
+optional and may come in any order, with headers in any case. Cells are separated by tabs, as a
+spreadsheet copies them, or the file is CSV with `,` or `;`. Lists work for Modbus, OPC UA and
+SNMP.
+
+```text
+Point,Address,Type,Unit,Scale,In Cumulocity,Access
+flow,40001,uint16,l/min,0.1,Measurement,read
+pumpFault,10003,,,,Alarm,read
+speedSetpoint,holding 10,float32,rpm,,Parameter,read_write
+```
+
+For Modbus, an address is a table and a 0-based address (`holding 10`, `coil 3`), or a register
+number of five or six digits: `0xxxx` are coils, `1xxxx` discrete inputs, `3xxxx` input registers
+and `4xxxx` holding registers, each minus 1, so `40001` is `holding 0`. A register row without a
+type reads a `uint16` and says so; coils and discrete inputs are `bool`. Scale becomes
+`transform.multiplier`. Without an Access, a point is read, or read and written when it is a
+parameter the connector can write.
+
+The preview checks every row and says why a row is left out, such as a missing type for OPC UA
+and SNMP, writing to an input register, or an id used twice. **Download template** gives the
+header and an example row for the protocol. **Export** writes the device's points with a comma, so
+a list goes to a spreadsheet and back unchanged; points a list can't hold, such as methods,
+Modbus bit fields and SNMP traps, are left out.
+
+#### Last values
+
+On a gateway's OT connectors tab, the points table shows each point's last value as Cumulocity
+holds it, and the panel shows it under In Cumulocity: a measurement's value and time, an alarm
+that stands with its severity and since when, the newest event, a parameter's value and a
+method's newest call. The values come from the child device thin-edge.io registers for each
+device, with the external ID `<gateway's c8y_Serial>:device:<device name>`, and follow the
+point's names in force. The shown device's values update as Cumulocity gets new data; the other
+devices are read once for their states.
+
+The latest measurements come from the device's managed object where the tenant provides them,
+else from the device's measurements of the last 10 minutes. Last values need read access to the
+inventory, measurements, alarms, events and device control. Under Management, the editor has no
+gateway, so it shows no last values or device states.
+
+#### Writes and passwords
 
 A form edit changes only the lines it concerns, so the file keeps its comments and layout. New
 devices and points are added at the end of their device's section in the config builder's
@@ -175,14 +340,16 @@ as connector files: **Add point library**, **Upload point library**, **Edit**, *
 reference names those entries first, because they cannot be saved again while the reference
 stays.
 
-In the editor, a library has a library name instead of a file name. Its form shows the protocol,
-the `[library]` settings (device type, version, description, and for OPC UA the namespaces) and
-the points, with the same point fields as a device. The protocol and the name are fixed once the
-library is saved, because its type and its folder on gateways name them.
+In the editor, a library has a library name instead of a file name. Its form shows its points in
+the points table and the point panel, as a connector file shows a device's, without devices, a
+connection line or last values. **Library settings**, a bottom drawer, hold the protocol and the
+`[library]` settings: device type, version, description, and for OPC UA the namespaces. The
+protocol and the name are fixed once the library is saved, because its type and its folder on
+gateways name them.
 
-In a connector file, each device's **Point libraries** field is an ordered list: add a library
-from the ones available for the protocol, move it up or down, or remove it. Below it, *From point
-libraries* lists the points the device inherits, read-only, with the library each comes from.
+In a connector file, Device settings list each device's **Point libraries** in order: add a
+library from the ones available for the protocol, move it up or down, or remove it. The points
+table shows the points the device inherits, marked with their library; their panel is read-only.
 *Override* adds a point with the same id to the device, which patches the library's point; the
 device's own points that override one are marked. A device without its own type shows the type it
 inherits from its first library that declares one.
@@ -248,12 +415,14 @@ any other entry, then send it to the gateway.
 When a scan's connector file and device are in the repository, the picker starts with that device
 as the target, so a scan made from a gateway lands in the right file without choosing it.
 
-You can also start from the file: in the editor of an OPC UA connector file, each device has
-**Add points from namespace** next to *Add point*; an OPC UA library has it too. The picker opens
-with the device's scan (one made from the same connector file first, then the newest; choose
-another at the top) and the file you are editing as the target, unsaved changes included. If the
-device has no scan yet, scan it or upload a file from there. **Open in editor** brings you back
-with the points added; **Back to the editor** brings you back unchanged.
+You can also start from the file: in the editor of an OPC UA connector file, **Add points** above
+the points table has **From namespace**; an OPC UA library has it too. The picker opens with the
+device's scan (one made from the same connector file first, then the newest; choose another at the
+top) and the file you are editing as the target, unsaved changes included. If the device has no
+scan yet, scan it or upload a file from there. **Open in editor** brings you back with the points
+added; **Back to the editor** brings you back unchanged. To set the address of a single point,
+use **Browse** in its panel; to add a device with points from a scan, use
+[Add device](#add-device).
 
 ## The OT connectors tab
 

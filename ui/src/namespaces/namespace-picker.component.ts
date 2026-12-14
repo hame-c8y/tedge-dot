@@ -7,7 +7,7 @@ import { AlertService, CoreModule } from '@c8y/ngx-components';
 import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 
 import { type Config, parseToml, protocolInfo } from '../generated/config-builder';
-import { FormHelpComponent } from '../connectors/connector-form.component';
+import { FormHelpComponent } from '../connectors/form-parts';
 import { HELP } from '../generated/help';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import { packagedLibraries } from '../shared/libraries';

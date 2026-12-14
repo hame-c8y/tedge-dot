@@ -3,17 +3,19 @@ import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { EditorComponent, loadMonacoEditor } from '@c8y/ngx-components/editor';
 import type * as Monaco from 'monaco-editor';
+import type { IManagedObject } from '@c8y/client';
 
 import { emitToml, type Config } from '../generated/config-builder';
-import type { FileChecks } from '../shared/file-checks';
+import type { FileCheckOptions, FileChecks } from '../shared/file-checks';
 import { commentLines } from '../shared/form-model';
-import type { LibraryCatalog } from '../shared/libraries';
+import type { KnownLibrary, LibraryCatalog } from '../shared/libraries';
 import { type FileKind, isValidConnectorName, normalizeName } from '../shared/naming';
 import { packagedClash, serviceNameOf, setServiceName } from '../shared/service-name';
 import { secretRanges } from '../shared/secrets';
 import { emitLibraryToml, writeKeepingLayout } from '../shared/toml-write';
 import { TOML_LANGUAGE_ID, tomlLanguage } from '../shared/toml-language';
-import { ConnectorFormComponent } from './connector-form.component';
+import { ConnectorFormComponent, type DeviceForFile } from './connector-form.component';
+import type { GatewayFileChoice } from './drawers/add-device.drawer';
 import { LibraryFormComponent } from './library-form.component';
 
 const MARKER_OWNER = 'tedge-dot';
@@ -49,14 +51,36 @@ export interface FormEdit {
               {{ 'This file has no [library] table, so the form cannot show it. Edit it in the TOML view.' | translate }}
             </div>
           } @else {
-            <tdot-library-form [config]="r.config!" [errors]="r.fields" [protocolFixed]="protocolFixed()" (configChange)="onFormChange($event)" (pointsFromNamespace)="pointsFromNamespace.emit(undefined)" />
+            <tdot-library-form
+              [config]="r.config!"
+              [errors]="r.fields"
+              [protocolFixed]="protocolFixed()"
+              [fileName]="fileName()"
+              [checkOptions]="checkOptions()"
+              (configChange)="onFormChange($event)"
+              (pointsFromNamespace)="pointsFromNamespace.emit(undefined)"
+            />
           }
         } @else if (!r.config?.['connector']) {
           <div class="alert alert-info" role="status">
             {{ 'This file has no [connector] table, so the form cannot show it. Edit it in the TOML view.' | translate }}
           </div>
         } @else {
-          <tdot-connector-form [config]="r.config!" [errors]="r.fields" [catalog]="catalog()" (configChange)="onFormChange($event)" (pointsFromNamespace)="pointsFromNamespace.emit($event)" />
+          <tdot-connector-form
+            [config]="r.config!"
+            [errors]="r.fields"
+            [catalog]="catalog()"
+            [gateway]="gateway()"
+            [fileName]="fileName()"
+            [checkOptions]="checkOptions()"
+            [gatewayFiles]="gatewayFiles()"
+            [canAddEntries]="canAddEntries()"
+            [openDevice]="openDevice()"
+            (configChange)="onFormChange($event)"
+            (pointsFromNamespace)="pointsFromNamespace.emit($event)"
+            (deviceForFile)="deviceForFile.emit($event)"
+            (libraryCreated)="libraryCreated.emit($event)"
+          />
         }
       }
     } @else {
@@ -152,6 +176,16 @@ export class FileEditorComponent {
   readonly protocolFixed = input(false);
   /** The file name as entered, for the packaged service-name warning. */
   readonly fileName = input('');
+  /** How the host checks the file: the drawers check their working copy the same way. */
+  readonly checkOptions = input<FileCheckOptions>();
+  /** The gateway, when the host knows it (its OT connectors tab): last values and device states need it. */
+  readonly gateway = input<IManagedObject>();
+  /** On a gateway's tab: its connector files, which Add device can add a device to. */
+  readonly gatewayFiles = input<readonly GatewayFileChoice[]>([]);
+  /** Whether the user may add repository entries, for Add device's Save as library. */
+  readonly canAddEntries = input(false);
+  /** The device the form opens with, by name. */
+  readonly openDevice = input<string>();
   readonly view = model<'form' | 'toml'>('form');
   /** The TOML view's element id, for its label. */
   readonly editorId = input('tdot-toml');
@@ -162,6 +196,10 @@ export class FileEditorComponent {
   readonly serviceNameSet = output<string>();
   /** Add points from a namespace scan: for a connector file, to the device with this index. */
   readonly pointsFromNamespace = output<number | undefined>();
+  /** Add device chose another file of the gateway, or a new file: the host opens it with the device. */
+  readonly deviceForFile = output<DeviceForFile>();
+  /** Add device's Save as library created this library in the repository. */
+  readonly libraryCreated = output<KnownLibrary>();
 
   readonly editorOptions: Monaco.editor.IStandaloneEditorConstructionOptions = {
     language: TOML_LANGUAGE_ID,

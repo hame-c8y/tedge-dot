@@ -18,7 +18,7 @@ A UX review on 12 to 14 December 2026 turned the editor around: points first, se
 way, a guided flow only for the first minutes with a new device, and TOML one click away. It
 checked the concept against the Codex and other products, and took the decisions this change
 specifies. The first review of this change moved the settings from modals into the Codex's bottom
-drawers.
+drawers and kept the change in the plugin: nothing changes on the gateway.
 
 ## What Changes
 
@@ -44,9 +44,6 @@ drawers.
   becomes in Cumulocity is suggested by rules and can be changed; Save as library keeps the points
   for the next device of the type. The device then opens in the editor, and nothing changes on the
   gateway until Install.
-- **Test** in Add device and Device settings asks the gateway to connect to an OPC UA endpoint and
-  report what the server offers, so the security choice lists only what works. *Scan*, in Browse
-  server, scans a new device before it is installed.
 - **Last value** of each point, from Cumulocity: a few requests when a device opens, then realtime
   updates while it stays open. Nothing is read on the gateway.
 - **The same editor** on the gateway's OT connectors tab and under Management, in one pull request
@@ -60,23 +57,22 @@ Not part of this change:
 - Points from a document, and points from a pasted list for a device that exists (paste stays in
   Add device).
 - Changing several points at once, other than deleting them.
-- Test for protocols other than OPC UA.
+- **Test and a scan before install.** Asking the gateway to test an OPC UA endpoint, and scanning a
+  device that the gateway's files don't define yet, need new operations on the gateway. Both come
+  in a later change, with their parts of the editor.
+- Any change on the gateway: no operation, command, script or package changes.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `connection-test`: the `c8y_TestConnection` operation, with which a gateway connects to an OPC
-  UA endpoint without credentials and reports the server and the endpoints it offers.
+None.
 
 ### Modified Capabilities
 
 - `device-management-ui`: the form becomes devices and a points table with a point panel, settings
   drawers, a device list and Add device; new requirements for what a point becomes in Cumulocity,
-  its data reporting and last value, pasted point lists and the connection test.
-- `namespace-scan` (from the open change `opcua-namespace-browser`): a scan can take its device from
-  an uploaded connector file, for a device that the gateway's files don't define yet; the scan
-  operation and its connection settings say so.
+  its data reporting and last value, and pasted point lists.
 
 ## Impact
 
@@ -85,8 +81,7 @@ Not part of this change:
   tested modules for the points, what they become in Cumulocity, data reporting, last values,
   suggestions and pasted lists. The text-preserving writes, the checks, the TOML view, the device
   tab's pane and the install flow stay.
-- `operations/` and both builds: the `c8y_TestConnection` operation, run by a new
-  `tedge-dot endpoints` command in the C and the Rust build, and the `file` parameter of
-  `c8y_ScanAddressSpace`.
+- The gateway: nothing changes. The editor uses the operations gateways support today, and Install
+  works as before.
 - Docs: the form sections of `doc/c8y-connector-files.md`, which the docs site publishes, and the
   site's guides where they describe the editor; a release highlight.

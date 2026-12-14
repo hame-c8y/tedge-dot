@@ -8,9 +8,10 @@ import { BsDropdownModule } from 'ngx-bootstrap/dropdown';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
 import { FileEditorComponent } from '../connectors/file-editor.component';
+import type { DeviceForFile } from '../connectors/connector-form.component';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import type { Draft } from '../shared/drafts';
-import { checkFile } from '../shared/file-checks';
+import { type FileCheckOptions, checkFile } from '../shared/file-checks';
 import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash, versionWarnings } from '../shared/gateway-checks';
 import type { GatewayFile } from '../shared/gateway-files';
 import { type Confirmation, type InstallResult, type Step, install } from '../shared/install-flow';
@@ -210,7 +211,14 @@ type View = 'form' | 'toml' | 'changes' | 'history';
               [view]="view() === 'toml' ? 'toml' : 'form'"
               (viewChange)="view.set($event)"
               [editorId]="'tdot-pane-toml'"
+              [checkOptions]="checkOptions()"
+              [gateway]="device().id ? device() : undefined"
+              [gatewayFiles]="connectorFiles()"
+              [canAddEntries]="canAdd"
               (pointsFromNamespace)="fromNamespace($event)"
+              [openDevice]="openDevice()"
+              (deviceForFile)="deviceForFile.emit($event)"
+              (libraryCreated)="files.addLibrary($event)"
             />
           }
         }
@@ -301,6 +309,8 @@ export class FilePaneComponent {
   readonly handedNote = input<string | undefined>(undefined);
   /** The file was discarded and is gone from the list. */
   readonly removed = output<void>();
+  /** Add device chose another file of the gateway, or a new file. */
+  readonly deviceForFile = output<DeviceForFile>();
 
   readonly views: { id: View; label: string }[] = [
     { id: 'form', label: gettext('Form') },
@@ -364,13 +374,23 @@ export class FilePaneComponent {
     // Not for this pane's own install, and not once the gateway has the change.
     return !!draft && !draft.isNew && !this.running() && current !== undefined && current !== draft.base && current !== draft.text;
   });
-  readonly checks = computed(() =>
-    checkFile(this.file().file.kind, this.text(), {
-      catalog: this.files.catalog(),
-      protocol: this.file().file.protocol,
-      unknownLibrariesAsWarnings: true,
-    })
+  readonly checkOptions = computed<FileCheckOptions>(() => ({
+    catalog: this.files.catalog(),
+    protocol: this.file().file.protocol,
+    unknownLibrariesAsWarnings: true,
+  }));
+  readonly checks = computed(() => checkFile(this.file().file.kind, this.text(), this.checkOptions()));
+  /** The gateway's connector files, which Add device can add a device to. */
+  readonly connectorFiles = computed(() =>
+    this.files
+      .files()
+      .flatMap(f => (f.file.kind === 'connector' ? [{ name: f.file.name, protocol: this.files.protocolOfFile(f), devices: this.files.devicesOfFile(f) }] : []))
   );
+  /** The device the form opens with, once: Add device put it in this file from another one. */
+  readonly openDevice = computed(() => {
+    const open = this.files.openDevice();
+    return open?.type === this.file().file.type ? open.name : undefined;
+  });
   readonly serviceName = computed(() => (this.file().file.kind === 'connector' ? effectiveServiceName(this.text()) : undefined));
   readonly ownServiceName = computed(() => serviceNameOf(this.file().file.name));
   private readonly others = computed(() =>

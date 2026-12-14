@@ -329,9 +329,20 @@ export function switchProtocol(config: Config, protocol: string): Config {
   return next;
 }
 
-/** Whether a point is pushed by the server rather than polled. */
+/**
+ * Whether a point's value is pushed to the connector rather than polled: an OPC UA point it
+ * subscribes to (`subscribe` not false), an SNMP trap or varbind point (`address.trap` set, SNMP
+ * connector spec §3.3) and every CAN bus point, whose value arrives in its frame (CAN bus spec §5).
+ */
 export function isPushed(protocol: string, point: Config): boolean {
-  return protocol === 'opcua' && point?.subscribe !== false;
+  if (protocol === 'opcua') {
+    return point?.subscribe !== false;
+  }
+  if (protocol === 'snmp') {
+    const trap = point?.address?.trap;
+    return trap !== undefined && trap !== null && trap !== '';
+  }
+  return protocol === 'canbus';
 }
 
 /** A collapsed point at a glance: datatype, unit, how it is read, and the policies it sets itself. */

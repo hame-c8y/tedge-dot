@@ -5,14 +5,14 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { BsModalService } from 'ngx-bootstrap/modal';
 import { combineLatest, take } from 'rxjs';
 import { IManagedObject, InventoryService } from '@c8y/client';
-import { AlertService, CoreModule } from '@c8y/ngx-components';
+import { AlertService, CoreModule, Permissions } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { RepositoryService, RepositoryType, SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 
 import { PROTOCOL_IDS, emitToml, newConfig, type ProtocolId } from '../generated/config-builder';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import { type EditorContext, type Route, gatewayTabRoute, readEditorContext } from '../shared/editor-context';
-import { checkFile, type FileChecks } from '../shared/file-checks';
+import { type FileCheckOptions, type FileChecks, checkFile } from '../shared/file-checks';
 import { newLibrary } from '../shared/form-model';
 import type { LibraryCatalog } from '../shared/libraries';
 import {
@@ -32,6 +32,7 @@ import { PickerContextService } from '../shared/picker-context.service';
 import { followFileName, serviceNameOf } from '../shared/service-name';
 import { emitLibraryToml } from '../shared/toml-write';
 import { isValid } from '../shared/validation';
+import { canAddEntries } from '../shared/permissions';
 import { FileEditorComponent, type FormEdit } from './file-editor.component';
 import { SendToGatewayComponent } from './send-to-gateway.component';
 import { ValidIfDirective } from './valid-if.directive';
@@ -175,7 +176,10 @@ import { ValidIfDirective } from './valid-if.directive';
             [protocolFixed]="!isNew() || !!fixedFile()"
             [fileName]="fileName()"
             [(view)]="view"
+            [checkOptions]="checkOptions()"
+            [canAddEntries]="canAddEntries"
             (formEdit)="onFormEdit($event)"
+            (libraryCreated)="catalog.set(catalog()?.with([$event]))"
             (serviceNameSet)="onServiceNameSet($event)"
             (pointsFromNamespace)="fromNamespace($event)"
           />
@@ -231,6 +235,9 @@ export class ConnectorEditorComponent {
   private readonly router = inject(Router);
   private readonly inventory = inject(InventoryService);
   private readonly repository = inject(RepositoryService);
+  private readonly permissions = inject(Permissions);
+  /** Whether the user may add repository entries, for Add device's Save as library. */
+  readonly canAddEntries = canAddEntries(roles => this.permissions.hasAnyRole(roles));
   private readonly alert = inject(AlertService);
   private readonly pending = inject(PendingFileService);
   private readonly pickerContext = inject(PickerContextService);
@@ -308,9 +315,8 @@ export class ConnectorEditorComponent {
         ? 'Edit point library'
         : 'Edit connector file'
   );
-  readonly result = computed<FileChecks>(() =>
-    checkFile(this.kind(), this.content() ?? '', { catalog: this.catalog(), protocol: this.savedProtocol() })
-  );
+  readonly checkOptions = computed<FileCheckOptions>(() => ({ catalog: this.catalog(), protocol: this.savedProtocol() }));
+  readonly result = computed<FileChecks>(() => checkFile(this.kind(), this.content() ?? '', this.checkOptions()));
   /** A library's protocol: the one its type names once saved, else the file's. */
   readonly libraryProtocol = computed<string>(() => this.savedProtocol() ?? this.result().config?.['library']?.protocol ?? '');
   /**

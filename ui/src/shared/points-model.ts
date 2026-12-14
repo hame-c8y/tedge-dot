@@ -1,0 +1,331 @@
+/**
+ * The rows of the points table: a device's own points and the points it inherits from its point
+ * libraries, in the order the gateway resolves them, with what each becomes in Cumulocity, its
+ * address in a few characters, the counts of the kind filters and the search; and the edits on
+ * the table: deleting points and overriding an inherited one.
+ *
+ * Resolution is libraries.ts's (`resolveDevice`, `mergePoint`), which follows tedge-dot's own
+ * (contract §3.4, impl/rust/crates/sdk/src/library.rs): the libraries in the order the device
+ * lists them, then the device's own points, where a point whose id exists patches it in place.
+ * The address forms follow the connector specs (doc/connectors/, site/src/data/protocols.json).
+ */
+import { type Config, setAt } from '../generated/config-builder';
+import { type InheritedPoint, type LibraryCatalog, mergePoint, resolveDevice } from './libraries';
+import { KIND_ORDER, type PointKind, isMethod, kindsOf } from './point-meta';
+
+export interface PointRow {
+  /** Unique in the table: `own:<index>` or `lib:<library>:<id>`. */
+  key: string;
+  id: string;
+  /** The point as the device gets it: an override is the library point patched by the own point (mergePoint). */
+  point: Config;
+  /** JSON pointer of the own point (`/device/0/point/3`, or `/point/3` in a library); undefined for an inherited row. */
+  path?: string;
+  /** Index in the own `point` array. */
+  index?: number;
+  inherited: boolean;
+  /** The library an inherited row comes from, or the library an own point overrides. */
+  library?: string;
+  overrides: boolean;
+  kinds: PointKind[];
+  /**
+   * The address in a few characters: `holding 7 (2)`, `ns=2;s=Flow`, `1.3.6.1.2.1.1.3.0`,
+   * `trap 1.3.6.1.6.3.1.1.5.3`, `EngineData.EngineSpeed`, `method ns=2;s=Start`.
+   */
+  address: string;
+  /** `enabled = false`. */
+  disabled: boolean;
+  name?: string;
+  /** The own point as the file holds it (for an override, only what it patches); undefined for an inherited row. */
+  own?: Config;
+  /** For an inherited or overriding row: the library point, resolved over every library the device lists. */
+  libraryPoint?: Config;
+}
+
+/** A filter of the points table: a kind, or `none` for the points that become nothing (Not sent). */
+export type KindFilter = PointKind | 'none';
+
+/** The filters in the order the table shows them: the kinds, then Not sent. */
+export const FILTER_ORDER: readonly KindFilter[] = [...KIND_ORDER, 'none'];
+
+const isTable = (value: unknown): value is Config =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date);
+const tableOf = (value: unknown): Config => (isTable(value) ? value : {});
+const pointsOf = (table: Config | undefined): unknown[] => (Array.isArray(table?.['point']) ? table['point'] : []);
+const devicesOf = (config: Config): unknown[] => (Array.isArray(config['device']) ? config['device'] : []);
+/** A string or a number as text, else undefined. */
+const textOf = (value: unknown): string | undefined =>
+  (typeof value === 'string' && value !== '') || typeof value === 'number' ? String(value) : undefined;
+
+// --- addresses --------------------------------------------------------------------------------
+
+/** `table address`, then `.bit` or `.first-last` for a bit field, then `(count)` for more than one register. */
+function modbusAddress(a: Config): string {
+  let text = [textOf(a['table']), textOf(a['address'])].filter(Boolean).join(' ');
+  const start = a['start_bit'];
+  if (typeof start === 'number') {
+    const bits = typeof a['bit_count'] === 'number' ? a['bit_count'] : 1;
+    text += bits > 1 ? `.${start}-${start + bits - 1}` : `.${start}`;
+  }
+  if (typeof a['count'] === 'number' && a['count'] > 1) {
+    text += ` (${a['count']})`;
+  }
+  return text;
+}
+
+/** The node id (or `ns=<namespace>;s=|i=<identifier>`), an array element as `[n]`, a structure field after `›`. */
+function opcuaAddress(a: Config): string {
+  let node = textOf(a['node_id']) ?? '';
+  if (!node && a['identifier'] !== undefined) {
+    const id = `${typeof a['identifier'] === 'number' ? 'i' : 's'}=${a['identifier']}`;
+    node = typeof a['namespace'] === 'number' && a['namespace'] > 0 ? `ns=${a['namespace']};${id}` : id;
+  }
+  if (typeof a['index'] === 'number') {
+    node += `[${a['index']}]`;
+  }
+  const field = textOf(a['field']);
+  return field ? `${node} › ${field}` : node;
+}
+
+/** An object's OID; a trap point as `trap <OIDs>`, and a varbind of it with its OID after `›`. */
+function snmpAddress(a: Config): string {
+  const traps = (Array.isArray(a['trap']) ? a['trap'] : [a['trap']]).filter((t: unknown) => typeof t === 'string' && t);
+  const oid = textOf(a['oid']);
+  if (!traps.length) {
+    return oid ?? '';
+  }
+  return `trap ${traps.join(', ')}${oid ? ` › ${oid}` : ''}`;
+}
+
+/** CANopen: the object's index in hex and its subindex, `0x6041:0`. */
+function canopenAddress(a: Config): string {
+  if (typeof a['index'] !== 'number') {
+    return [textOf(a['index']), textOf(a['subindex'])].filter(Boolean).join(':');
+  }
+  const index = `0x${a['index'].toString(16).toUpperCase().padStart(4, '0')}`;
+  return typeof a['subindex'] === 'number' ? `${index}:${a['subindex']}` : index;
+}
+
+/** PROFIBUS: `direction byte`, then `.bit` or `.first-last` for a bit field. */
+function profibusAddress(a: Config): string {
+  let text = [textOf(a['direction']), textOf(a['byte_offset'])].filter(Boolean).join(' ');
+  const bit = a['bit_offset'];
+  if (typeof bit === 'number') {
+    const bits = typeof a['bit_count'] === 'number' ? a['bit_count'] : 1;
+    text += bits > 1 ? `.${bit}-${bit + bits - 1}` : `.${bit}`;
+  }
+  return text;
+}
+
+/** Any other protocol's address: its values in order, lists joined with commas. */
+function genericAddress(a: Config): string {
+  return Object.values(a)
+    .map(v => (Array.isArray(v) ? v.map(textOf).filter(Boolean).join(', ') : textOf(v)))
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** The point's address in a few characters, as the Address column shows it and the search matches it. */
+export function pointAddress(protocol: string, point: Config): string {
+  const a = tableOf(point?.['address']);
+  if (isMethod(point)) {
+    const method = protocol === 'opcua' ? (textOf(a['method_id']) ?? textOf(a['object_id'])) : genericAddress(a);
+    return method ? `method ${method}` : 'method';
+  }
+  switch (protocol) {
+    case 'modbus':
+      return modbusAddress(a);
+    case 'opcua':
+      return opcuaAddress(a);
+    case 'snmp':
+      return snmpAddress(a);
+    case 'canbus':
+      return [textOf(a['message_name']), textOf(a['signal_name'])].filter(Boolean).join('.');
+    case 'canopen':
+      return canopenAddress(a);
+    case 'profibus':
+      return profibusAddress(a);
+    case 'aveva-pi':
+      return textOf(a['tag']) ?? textOf(a['path']) ?? textOf(a['web_id']) ?? '';
+    default:
+      return genericAddress(a);
+  }
+}
+
+// --- rows -------------------------------------------------------------------------------------
+
+/** A row of `point`, with what the point itself decides: id, kinds, address, disabled, name. */
+function rowOf(protocol: string, key: string, point: Config, rest: Partial<PointRow>): PointRow {
+  const id = point['id'];
+  const name = point['name'];
+  return {
+    key,
+    id: typeof id === 'string' ? id : String(id ?? ''),
+    point,
+    inherited: false,
+    overrides: false,
+    kinds: kindsOf(point),
+    address: pointAddress(protocol, point),
+    disabled: point['enabled'] === false,
+    ...(typeof name === 'string' && name ? { name } : {}),
+    ...rest,
+  };
+}
+
+/** A device's or library's own point at `index`, overriding `inherited` when it has its id. */
+function ownRow(protocol: string, point: Config, index: number, path: string, inherited?: InheritedPoint): PointRow {
+  if (!inherited) {
+    return rowOf(protocol, `own:${index}`, point, { path, index, own: point });
+  }
+  return rowOf(protocol, `own:${index}`, mergePoint(inherited.point, point), {
+    path,
+    index,
+    own: point,
+    library: inherited.library,
+    overrides: true,
+    libraryPoint: inherited.point,
+  });
+}
+
+/**
+ * Rows in the order the gateway resolves: library points (an override in its library point's
+ * place), then the device's own new points. Without a catalog, only own points. An own point that
+ * repeats the id of an earlier one (a problem the checks report) follows the new points.
+ */
+export function deviceRows(config: Config, d: number, catalog: LibraryCatalog | undefined): PointRow[] {
+  const device = devicesOf(config)[d];
+  if (!isTable(device)) {
+    return [];
+  }
+  const protocol = String(config['connector']?.['protocol'] ?? '');
+  const own = pointsOf(device);
+  const path = (p: number) => `/device/${d}/point/${p}`;
+  if (!catalog) {
+    return own.flatMap((point, p) => (isTable(point) ? [ownRow(protocol, point, p, path(p))] : []));
+  }
+
+  // Every library point, overridden or not, in order: the device without its own points.
+  const library = resolveDevice({ ...device, point: [] }, protocol, catalog).inherited;
+  const byId = new Map<string, number>();
+  library.forEach((l, i) => {
+    const id = l.point['id'];
+    if (typeof id === 'string' && !byId.has(id)) {
+      byId.set(id, i);
+    }
+  });
+  // The first own point of an id takes its library point's place.
+  const placed = new Map<number, number>();
+  own.forEach((point, p) => {
+    const at = isTable(point) && typeof point['id'] === 'string' ? byId.get(point['id']) : undefined;
+    if (at !== undefined && !placed.has(at)) {
+      placed.set(at, p);
+    }
+  });
+  const claimed = new Set(placed.values());
+
+  const rows = library.map((l, i): PointRow => {
+    const p = placed.get(i);
+    if (p !== undefined) {
+      return ownRow(protocol, own[p] as Config, p, path(p), l);
+    }
+    const id = l.point['id'];
+    const key = typeof id === 'string' ? `lib:${l.library}:${id}` : `lib:${l.library}:#${i}`;
+    return rowOf(protocol, key, l.point, { inherited: true, library: l.library, libraryPoint: l.point });
+  });
+  own.forEach((point, p) => {
+    if (isTable(point) && !claimed.has(p)) {
+      const at = typeof point['id'] === 'string' ? byId.get(point['id']) : undefined;
+      rows.push(ownRow(protocol, point, p, path(p), at === undefined ? undefined : library[at]));
+    }
+  });
+  return rows;
+}
+
+/** The rows of a point library: its own points, in its order. */
+export function libraryRows(library: Config): PointRow[] {
+  const protocol = String(library['library']?.['protocol'] ?? '');
+  return pointsOf(library).flatMap((point, p) => (isTable(point) ? [ownRow(protocol, point, p, `/point/${p}`)] : []));
+}
+
+// --- filters and search -----------------------------------------------------------------------
+
+/** The number of rows of each kind, and under `none` the rows that become nothing (Not sent). */
+export function kindCounts(rows: readonly PointRow[]): Record<KindFilter, number> {
+  const counts: Record<KindFilter, number> = { measurement: 0, alarm: 0, event: 0, parameter: 0, method: 0, none: 0 };
+  for (const row of rows) {
+    if (!row.kinds.length) {
+      counts.none++;
+    }
+    for (const kind of row.kinds) {
+      counts[kind]++;
+    }
+  }
+  return counts;
+}
+
+/** Case-insensitive match of id, name and address. */
+export function matchesSearch(row: PointRow, term: string): boolean {
+  const t = term.trim().toLowerCase();
+  return !t || [row.id, row.name, row.address].some(text => typeof text === 'string' && text.toLowerCase().includes(t));
+}
+
+/** The rows of `kind` (all for undefined, Not sent for `none`) that match the search. */
+export function filterRows(rows: readonly PointRow[], kind: KindFilter | undefined, term: string): PointRow[] {
+  return rows.filter(
+    row => (kind === undefined || (kind === 'none' ? !row.kinds.length : row.kinds.includes(kind))) && matchesSearch(row, term)
+  );
+}
+
+// --- edits ------------------------------------------------------------------------------------
+
+/** `table` without the points at `indexes`, in one edit; without points it loses its `point` key. */
+function withoutPointsOf(table: Config, indexes: readonly number[]): Config {
+  const points = pointsOf(table);
+  const drop = new Set(indexes);
+  if (!points.some((_, i) => drop.has(i))) {
+    return table;
+  }
+  const kept = points.filter((_, i) => !drop.has(i));
+  const next: Config = { ...table };
+  if (kept.length) {
+    next['point'] = kept;
+  } else {
+    delete next['point'];
+  }
+  return next;
+}
+
+/** Device d without the own points at `indexes` (one edit; a device without points loses its `point` key). */
+export function withoutPoints(config: Config, d: number, indexes: readonly number[]): Config {
+  const devices = devicesOf(config);
+  const device = devices[d];
+  if (!isTable(device)) {
+    return config;
+  }
+  const next = withoutPointsOf(device, indexes);
+  return next === device ? config : { ...config, device: devices.map((dev, i) => (i === d ? next : dev)) };
+}
+
+/** A point library without its points at `indexes`, in one edit. */
+export function withoutLibraryPoints(library: Config, indexes: readonly number[]): Config {
+  return withoutPointsOf(library, indexes);
+}
+
+/**
+ * Override: a new own point `{ id }` at the end of device d; returns the config and the new point's
+ * index. It patches nothing yet, so the device gets the library point as before. When the device
+ * already has a point of that id, the config stays as it is and the index is that point's; -1 when
+ * there is no device d.
+ */
+export function overridePoint(config: Config, d: number, id: string): { config: Config; index: number } {
+  const device = devicesOf(config)[d];
+  if (!isTable(device)) {
+    return { config, index: -1 };
+  }
+  const points = pointsOf(device);
+  const existing = points.findIndex(p => isTable(p) && p['id'] === id);
+  if (existing >= 0) {
+    return { config, index: existing };
+  }
+  return { config: setAt(config, `/device/${d}/point/${points.length}`, { id }), index: points.length };
+}

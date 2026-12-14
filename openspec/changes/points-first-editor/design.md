@@ -23,8 +23,7 @@ What a point becomes in Cumulocity is decided by the flows from the point's `met
 (`flows/README.md`): `meta.measurement`, `meta.alarm`, `meta.event` and `meta.parameter`, with
 `access = "call_method"` for methods. No form field writes `meta` today. The child device of a
 connector device has the external ID `<gateway's c8y_Serial>:device:<name>`, which the namespace
-scan already relies on. Both builds of the OPC UA connector call GetEndpoints when they connect,
-but no command or operation exposes it.
+scan already relies on.
 
 ## Goals and non-goals
 
@@ -34,8 +33,10 @@ from Cumulocity next to each point; one editor for both hosts; text-preserving w
 
 Non-goals: Data Preparation and anything that uses AI (hame-c8y/tedge-dot#14); points from a
 document; pasting points into a device that exists; changing several points at once other than
-deleting them; Test for protocols other than OPC UA; reading data on the gateway; a staged
-rollout behind a switch.
+deleting them; reading data on the gateway; a staged rollout behind a switch; any change on the
+gateway. Testing an OPC UA endpoint from the gateway and scanning a device before it is installed
+need new operations there, so they come in a later change with their parts of the editor; the
+user decided this on 14 December 2026.
 
 ## Decisions
 
@@ -52,8 +53,8 @@ device at once, and a list scales to many devices and has room for each one's st
 
 The new form replaces `connector-form.component.ts` inside `FileEditorComponent`, which keeps its
 inputs and outputs and gets one more: the gateway, when the host knows it. The pane passes its
-gateway; the editor page passes none. Everything that needs a gateway (last values, device states,
-Test, Scan) is shown only with one. The namespace picker's handback (`PickerContextService`,
+gateway; the editor page passes none. Everything that needs a gateway (last values, device states
+and scans) is shown only with one. The namespace picker's handback (`PickerContextService`,
 `PendingFileService`) and the pane's drafts (`DraftStore`) stay as they are.
 
 The new components are the device tabs and device list, the device line, the points table, the point
@@ -70,7 +71,6 @@ tests:
 | `point-list.ts` | Parsing pasted or uploaded lists, Modbus register numbers, row checks, Export and the template |
 | `suggest.ts` | The rules that suggest what a point from a scan or a list becomes |
 | `last-values.ts` | The requests for a device's last values, matching them to points, realtime updates |
-| `connection-test.ts` | The test's operation and its result as security pairs and sign-in types |
 | `add-device.ts` | The device table built from the three steps, target choices, Save as library |
 
 ### Writes keep the file's layout
@@ -147,11 +147,11 @@ SDK 1025.12 has. The Codex offers the bottom drawer as the alternative to a moda
 needs more room; it slides up over the view and spans the content area, so these editors need no
 width of their own. Each drawer component uses the Codex's markup: a `card-header` with the title,
 which carries `id="drawerTitle"`, an `inner-scroll` body, and a `card-footer` with the buttons,
-centered as in the Codex example. In the settings drawers, the body holds the section titles in a
-list on the left that scrolls the fields on the right. Delete device sits at the end of Device
-settings, as the centered footer holds only Cancel and Apply. The research page draws the drawers
-of Connector settings, Device settings and Add device; Library settings and the Browse tree follow
-the same pattern, as the user confirmed on 14 December 2026.
+centered as in the Codex example. In the settings drawers, each section's title and description
+sit on the left of its fields, as the research page draws them. Delete device sits at the end of
+Device settings, as the centered footer holds only Cancel and Apply. The research page draws the
+drawers of Connector settings, Device settings and Add device; Library settings and the Browse
+tree follow the same pattern, as the user confirmed on 14 December 2026.
 
 The editor opens a drawer with the working copy in `initialState` and gets the result back as the
 Codex example does, through a promise the drawer resolves on Apply; it then writes the copy as one
@@ -214,24 +214,6 @@ measurements in single output, the match falls back to a series named as the poi
 fragment, then shows nothing. Alarms and events match by type in force, parameters by set and key
 in force, and methods by `c8y_CallMethod.point`.
 
-### Connection test
-
-The gateway side follows the scan: an exec template `operations/c8y_TestConnection` on the
-fragment `c8y_TestConnection`, running `/usr/bin/ot-test-connection` with the fragment and the
-operation id, with a timeout of 30 s. The script checks the fragment, runs
-`tedge-dot endpoints --endpoint <url> --timeout 10s`, and puts the JSON it prints into the
-operation's fragment through the mapper's Cumulocity proxy, as the scan does; a failure is the
-command's last line. `tedge-dot endpoints` is a new command in both builds, next to `read` and
-`pki`: it calls GetEndpoints over a channel without security, as the connectors already do before
-they connect (`UA_Client_getEndpoints` in the C build, `get_server_endpoints_from_url` in the Rust
-build), and prints the application name and URI and the endpoints. It reads no connector file and
-no credentials. Both packages install the template and the script, as they do for the scan.
-
-In the editor, Test shows when the gateway supports `c8y_TestConnection`.
-`connection-test.ts` turns the result into the pairs of policy and mode the server offers, which
-the security choice then lists (with the pair the file holds, if the server doesn't offer it), and
-the sign-in types, which the sign-in choice offers. A failed test changes no choice.
-
 ### Add device
 
 The drawer holds Cumulocity's stepper (`C8yStepper`) with the steps Connect, Points and Review, with
@@ -245,12 +227,10 @@ is the open file.
 Points come from one source per device:
 
 -  **Browse server** opens the newest namespace file whose `server.endpoint` matches the device's
-  endpoint, in the namespace picker's tree. On the tab, Scan runs `c8y_ScanAddressSpace` with
-  `file`: the editor uploads a connector file with the target's `[connector]`, `[mqtt]` and
-  `[connection]` tables and only the new device as a binary of type `tedge-dot-scan-source`, sends
-  the operation, follows it as the namespaces card's scan dialog does, and deletes the binary when
-  the operation ends if the gateway hasn't. The gateway script downloads the file to a private
-  temporary folder, deletes the binary, runs `browse` with that file and removes the folder on exit.
+  endpoint, in the namespace picker's tree, and lets the user pick another namespace file, such as
+  one scanned from a device of the same model. Without a matching file, the step says so. A scan
+  needs a device the gateway's files define, so a device whose server no file covers takes its
+  points from a library or a list, or is scanned from the tab after Install, as today.
 -  **Library** adds a `points_from` entry, as Device settings do.
 -  **Paste a list** parses with `point-list.ts` and shows a checked preview.
 
@@ -288,7 +268,7 @@ table "From point libraries" goes.
 
 Up and down in the table move the selection and the panel; Enter opens the panel; Escape closes the
 panel, and in a drawer works as "Drawers" says. Labels stay a few words: Points, In Cumulocity, Data
-reporting, Read by, Transmit, Advanced, Apply, Test, Add device, Browse server, Library, Paste a
+reporting, Read by, Transmit, Advanced, Apply, Add device, Browse server, Library, Paste a
 list, Save as library, Export, Download template, No device yet, Not sent. Hints name a source or a
 value (From the device, Default: 2 s). Explanations of the flows, the resolution rules and the list
 format go into `doc/c8y-connector-files.md`. Times use Cumulocity's date pipe in the user's locale.
@@ -304,11 +284,11 @@ point expanders.
 ### Order with the open changes
 
 `editor-protocol-address` is done but not archived; its "Form view" text is the base this change's
-MODIFIED "Form view" replaces, so it is archived first. `opcua-namespace-browser` creates the
-`namespace-scan` capability whose "Scan operation" and "Device connection settings" this change
-modifies and adds a requirement to, and its picker is what Browse server and Add points from
-namespace open, so it is archived before this change too; four of its tasks (bench tests and
-checks) are still open. The keys the cards and Transmit write (`meta.measurement.type` and
+MODIFIED "Form view" replaces, so it is archived first. `opcua-namespace-browser` stays open, by
+the user's decision on 14 December 2026, as four of its tasks (bench tests and checks) are still
+open. This change modifies none of its requirements, and none of its requirement names collide
+with this change's; its picker is what Browse server and Add points from namespace open, as it
+is. The keys the cards and Transmit write (`meta.measurement.type` and
 `.fragment`, `output = "group"`, `grouping`) came with `measurement-type-fragment`, merged in
 thin-edge/tedge-dot#129 but not archived; this change touches none of its specs.
 
@@ -323,14 +303,9 @@ thin-edge/tedge-dot#129 but not archived; this change touches none of its specs.
   another ID shows No device yet, as a device that never connected does.
 - **Availability.** `c8y_Availability` is there only when the child has a required interval; the
   state then falls back to the time of the newest data.
-- **A password in an upload.** For a scan before install, the uploaded file can hold an inline
-  password for a short time. The editor uploads only the new device and the shared tables; the
-  gateway deletes the binary when it has read it and the editor when the operation ends.
-- **Sign-in for a scan.** The scan signs in with what opcua-scan reads from the connector file,
-  which its docs name as the user and the password file. A new device with an inline password may
-  not scan; the step then shows the gateway's reason, and a password file on the gateway works.
-- **Older gateways.** Without the new templates, Test is not offered and Scan is not offered for a
-  new device; Browse server still opens existing namespace files.
+- **No scan before install.** A new OPC UA device whose server no namespace file covers can't be
+  browsed in Add device. Its points come from a library or a list, or from a scan after Install;
+  the later change with the gateway's new operations closes this gap.
 - **Inline tables.** `meta` is often inline, and alarms and events can be lists of inline tables.
   If toml-patch cannot write a change in place, the editor asks before it rewrites the file, which
   drops comments; the tests cover the shapes in the packaged files and the flows' README.

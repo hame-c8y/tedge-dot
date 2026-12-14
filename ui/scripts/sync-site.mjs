@@ -1,9 +1,11 @@
 // Brings the docs site's connector-file model into the UI, so the repository holds one copy of it:
 // the config builder's module (site/src/lib/config-builder.ts) with its protocol shapes
 // (site/src/data/protocols.json) and the contract schemas (doc/contract/schemas), the forms' option
-// lists (site/src/lib/form-options.ts), the field help (site/src/lib/help.ts), the point libraries
-// the packages install (demo/points.d, as .goreleaser.yaml lists them) and the service names of the
-// example connector files they install. The copies go to src/generated/, which is not committed.
+// lists (site/src/lib/form-options.ts), the field help (site/src/lib/help.ts), the grouped-output
+// engine with its naming and grouping rules (site/src/lib/batch.ts, with the reporting policy of
+// site/src/lib/report.ts it imports), the point libraries the packages install (demo/points.d, as
+// .goreleaser.yaml lists them) and the service names of the example connector files they install.
+// The copies go to src/generated/, which is not committed.
 // Run before every build and test (see package.json).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -74,11 +76,21 @@ if (!exampleFiles.size) {
 writeFileSync(join(out, 'packaged-connectors.json'), JSON.stringify([...exampleFiles.values()], null, 2) + '\n');
 
 // Modules without imports, copied as they are.
-for (const source of ['site/src/lib/form-options.ts', 'site/src/lib/help.ts']) {
+for (const source of ['site/src/lib/form-options.ts', 'site/src/lib/help.ts', 'site/src/lib/report.ts']) {
   const text = readFileSync(join(repo, source), 'utf8');
   if (/^\s*import\s/m.test(text)) {
     throw new Error(`${source} imports other modules now; update scripts/sync-site.mjs`);
   }
   writeFileSync(join(out, source.split('/').pop()), header(source) + text);
 }
+
+// The grouped-output engine (contract §5.5), for the measurement names and the grouping in force.
+// It imports only the reporting policy, copied above, so it is copied as it is too.
+const batch = 'site/src/lib/batch.ts';
+const batchCode = readFileSync(join(repo, batch), 'utf8');
+const batchImports = [...batchCode.matchAll(/\bfrom\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]/gm)].map(m => m[1] ?? m[2]);
+if (batchImports.some(i => i !== './report')) {
+  throw new Error(`${batch} imports more than ./report now; update scripts/sync-site.mjs`);
+}
+writeFileSync(join(out, 'batch.ts'), header(batch) + batchCode);
 console.log(`synced the site's connector-file model into ${out}`);

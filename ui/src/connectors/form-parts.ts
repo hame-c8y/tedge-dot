@@ -1,0 +1,632 @@
+import { Component, Injectable, InjectionToken, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { CoreModule } from '@c8y/ngx-components';
+import { gettext } from '@c8y/ngx-components/gettext';
+import { CollapseDirective } from 'ngx-bootstrap/collapse';
+import { PopoverDirective } from 'ngx-bootstrap/popover';
+import { TooltipDirective } from 'ngx-bootstrap/tooltip';
+
+import { coerce, getAt, setAt, type Config } from '../generated/config-builder';
+import { helpForPath } from '../generated/help';
+import LIBRARY_SCHEMA from '../generated/point-library.schema.json';
+import { type LibraryCatalog } from '../shared/libraries';
+import { displayValue, extraKeys, labelOf, shapeFields, splitList, type FieldChoice, type FieldKind, type ShapeField } from '../shared/form-model';
+import { isSecretKey } from '../shared/secrets';
+import { type FieldProblem } from '../shared/validation';
+
+// The parts every form of the editor is made of: the file being edited (FormState), a field, a
+// help button, a fold, the fields of a protocol table and a device's point libraries. The points
+// table, the point panel and the drawers (Connector settings, Device settings, Library settings,
+// Add device) build on them. They follow the docs site's config builder
+// (site/src/components/tools/ConfigBuilder.tsx): the same model, options and help texts, in the
+// Codex patterns of the Web SDK (c8y-form-group, c8y-messages, collapse, c8y-switch).
+
+const LIBRARY = LIBRARY_SCHEMA.properties.library.properties as Record<string, { description?: string }>;
+/** The grid columns of one field. */
+export const FIELD_COLUMNS = 'col-xs-12 col-sm-6 col-md-3';
+/** The grid columns of the fields of a part, such as a drawer's sections, when not the default. */
+export const FORM_COLUMNS = new InjectionToken<string>('tdot form columns');
+
+interface FormSource {
+  config: () => Config;
+  problems: () => readonly FieldProblem[];
+  apply: (next: Config) => void;
+  /** Follow-up changes to a field edit at `path`, such as a mode that must follow its policy. */
+  adjust?: (next: Config, path: string) => Config;
+}
+
+/** The file being edited, shared by the form's parts. The form binds it before its parts exist. */
+@Injectable()
+export class FormState {
+  private source: FormSource = { config: () => ({}), problems: () => [], apply: () => undefined };
+  readonly config = computed<Config>(() => this.source.config());
+  readonly errors = computed<ReadonlyMap<string, string>>(() => new Map(this.source.problems().map(p => [p.path, p.message])));
+  /** The protocol of a connector file, or of a point library. */
+  readonly protocol = computed<string>(() => this.config()['connector']?.protocol ?? this.config()['library']?.protocol ?? '');
+  /** Sections the user opened or closed; the others follow their default. */
+  private readonly toggled = signal<ReadonlyMap<string, boolean>>(new Map());
+
+  bind(source: FormSource): void {
+    this.source = source;
+  }
+
+  value(path: string): any {
+    return getAt(this.config(), path);
+  }
+
+  error(path: string): string | undefined {
+    return this.errors().get(path);
+  }
+
+  hasErrorUnder(prefix: string): boolean {
+    return [...this.errors().keys()].some(path => path.startsWith(prefix));
+  }
+
+  /** Whether a value at one of `paths`, or under it, has an error. */
+  hasErrorAt(paths: readonly string[]): boolean {
+    return [...this.errors().keys()].some(path => paths.some(p => path === p || path.startsWith(`${p}/`)));
+  }
+
+  /** Forgets what the user opened or closed under `prefix`, when a panel or drawer closes. */
+  resetOpen(prefix: string): void {
+    const next = new Map([...this.toggled()].filter(([key]) => !key.startsWith(prefix)));
+    if (next.size !== this.toggled().size) {
+      this.toggled.set(next);
+    }
+  }
+
+  help(path: string): string | undefined {
+    const library = /^\/library\/([a-z_]+)$/.exec(path);
+    return library ? LIBRARY[library[1]]?.description : helpForPath(path, this.protocol());
+  }
+
+  isOpen(key: string, byDefault: boolean): boolean {
+    return this.toggled().get(key) ?? byDefault;
+  }
+
+  toggle(key: string, byDefault: boolean): void {
+    const next = new Map(this.toggled());
+    next.set(key, !this.isOpen(key, byDefault));
+    this.toggled.set(next);
+  }
+
+  /** Keeps a section that opened by default open, so fixing what opened it does not close it. */
+  keepOpen(key: string): void {
+    if (!this.toggled().has(key)) {
+      this.toggled.set(new Map(this.toggled()).set(key, true));
+    }
+  }
+
+  set(path: string, value: unknown): void {
+    this.edit(config => {
+      const next = setAt(config, path, value);
+      return this.source.adjust ? this.source.adjust(next, path) : next;
+    });
+  }
+
+  edit(change: (config: Config) => Config): void {
+    this.source.apply(change(this.config()));
+  }
+}
+
+/** The help button of a field or section: its text opens on focus, titled with the TOML key. */
+@Component({
+  selector: 'tdot-help',
+  imports: [CoreModule, PopoverDirective],
+  template: `
+    @if (text()) {
+      <button
+        type="button"
+        class="btn-help"
+        [attr.aria-label]="('Help' | translate) + ': ' + label()"
+        [popover]="text()! | translate"
+        [popoverTitle]="title() ?? ''"
+        placement="right"
+        triggers="focus"
+        container="body"
+      ></button>
+    }
+  `,
+})
+export class FormHelpComponent {
+  readonly text = input<string | undefined>();
+  readonly label = input('');
+  /** Usually the TOML key, so the help says what the field is called in the file. */
+  readonly title = input<string>();
+}
+
+export type FormFieldKind = FieldKind | 'toggle' | 'list';
+
+/** One field: text, number, choice, switch, switch with a default, or a comma-separated list. */
+@Component({
+  selector: 'tdot-field',
+  imports: [CoreModule, FormHelpComponent],
+  host: { '[class]': 'columns()' },
+  template: `
+    <c8y-form-group class="form-group-sm" [hasError]="!!error()">
+      <label [attr.for]="isSwitch() ? null : id()" [title]="key()">
+        {{ name() | translate }}
+        <tdot-help [text]="state.help(path())" [label]="name() | translate" [title]="key()" />
+      </label>
+      @switch (kind()) {
+        @case ('check') {
+          <div>
+            <label class="c8y-switch" [title]="name() | translate">
+              <input type="checkbox" [id]="id()" [checked]="value() === true" [disabled]="readonly()" (change)="setChecked($event)" />
+              <span></span>
+              <span>{{ (value() === true ? 'On' : 'Off') | translate }}</span>
+            </label>
+          </div>
+        }
+        @case ('toggle') {
+          <div>
+            <label class="c8y-switch" [title]="name() | translate">
+              <input type="checkbox" [id]="id()" [checked]="value() ?? fallback()" [disabled]="readonly()" (change)="setToggle($event)" />
+              <span></span>
+              <span>{{ ((value() ?? fallback()) ? 'On' : 'Off') | translate }}</span>
+            </label>
+          </div>
+        }
+        @case ('choice') {
+          <div class="c8y-select-wrapper">
+            <select class="form-control" [id]="id()" [attr.aria-describedby]="id() + '-msg'" [disabled]="readonly()" (change)="setChoice($event)">
+              <option value="" [selected]="value() === undefined">{{ placeholder() ?? ('Not set' | translate) }}</option>
+              @for (o of choices(); track o) {
+                <option [value]="o" [selected]="o === shownChoice()">
+                  {{ o }}@if (notes()[o]; as note) { ({{ note | translate }})}
+                </option>
+              }
+            </select>
+          </div>
+        }
+        @default {
+          @if (secret()) {
+            <div class="input-group">
+              <input
+                class="form-control"
+                [type]="revealed() ? 'text' : 'password'"
+                autocomplete="new-password"
+                spellcheck="false"
+                [id]="id()"
+                [attr.aria-describedby]="id() + '-msg'"
+                [value]="shown()"
+                [readOnly]="readonly()"
+                (input)="setText($event)"
+              />
+              <span class="input-group-btn">
+                <button
+                  type="button"
+                  class="btn btn-default"
+                  [attr.aria-pressed]="revealed()"
+                  [title]="(revealed() ? 'Hide' : 'Show') | translate"
+                  [attr.aria-label]="((revealed() ? 'Hide' : 'Show') | translate) + ': ' + (name() | translate)"
+                  (click)="revealed.set(!revealed())"
+                >
+                  <i [c8yIcon]="revealed() ? 'eye-slash' : 'eye'"></i>
+                </button>
+              </span>
+            </div>
+          } @else {
+            <input
+              class="form-control"
+              type="text"
+              spellcheck="false"
+              [id]="id()"
+              [attr.aria-describedby]="id() + '-msg'"
+              [attr.inputmode]="kind() === 'integer' || kind() === 'number' ? 'decimal' : null"
+              [value]="shown()"
+              [placeholder]="placeholder() ?? (example() ? ('e.g.' | translate) + ' ' + example() : '')"
+              [readOnly]="readonly()"
+              (input)="setText($event)"
+            />
+          }
+        }
+      }
+      <c8y-messages [attr.id]="id() + '-msg'" [helpMessage]="(hint() ?? (secret() && value() !== undefined ? secretHint : '')) | translate">
+        @if (error(); as e) {
+          <c8y-message>{{ e }}</c8y-message>
+        }
+      </c8y-messages>
+    </c8y-form-group>
+  `,
+})
+export class FormFieldComponent {
+  readonly state = inject(FormState);
+  readonly path = input.required<string>();
+  readonly label = input<string>();
+  readonly kind = input<FormFieldKind>('text');
+  readonly options = input<readonly unknown[]>([]);
+  /** A word shown after an option, such as "deprecated". */
+  readonly notes = input<Readonly<Record<string, string>>>({});
+  /** An example of a valid value, shown as the placeholder. */
+  readonly example = input<string>();
+  /** A short note under the field, such as what an empty field means. */
+  readonly hint = input<string>();
+  /** The value in force when the field is empty, shown as the placeholder. */
+  readonly placeholder = input<string>();
+  /** For a toggle: the value an absent key means. */
+  readonly fallback = input(false);
+  readonly columns = input(inject(FORM_COLUMNS, { optional: true }) ?? FIELD_COLUMNS);
+  /** Shown, not edited: an inherited point. */
+  readonly readonly = input(false);
+
+  readonly key = computed(() => this.path().split('/').pop() ?? '');
+  readonly name = computed(() => this.label() ?? labelOf(this.key()));
+  readonly id = computed(() => `tdot${this.path().replace(/[^a-z0-9]+/gi, '-')}`);
+  readonly isSwitch = computed(() => this.kind() === 'check' || this.kind() === 'toggle');
+  /** A password, token or community: masked until shown. */
+  readonly secret = computed(() => (this.kind() === 'text' || this.kind() === undefined) && isSecretKey(this.key()));
+  readonly revealed = signal(false);
+  readonly secretHint = gettext('Kept in the file as plain text, so everyone who can read the repository entry or the gateway\'s file sees it. A password_file on the gateway keeps it out of the file.');
+  readonly value = computed(() => this.state.value(this.path()));
+  readonly error = computed(() => this.state.error(this.path()));
+  /** The options, plus the current value when the file holds one the form does not offer. */
+  readonly choices = computed(() => {
+    const options = this.options().map(String);
+    const current = this.value();
+    return current !== undefined && !options.includes(String(current)) ? [...options, String(current)] : options;
+  });
+  readonly shownChoice = computed(() => (this.value() === undefined ? '' : String(this.value())));
+
+  /** What is being typed, kept while it still means the stored value ("1." while typing 1.5). */
+  private readonly draft = signal<string | undefined>(undefined);
+  readonly shown = computed(() => {
+    const draft = this.draft();
+    const value = this.value();
+    if (draft !== undefined && JSON.stringify(this.parse(draft)) === JSON.stringify(value)) {
+      return draft;
+    }
+    return this.kind() === 'list' && Array.isArray(value) ? value.join(', ') : displayValue(value);
+  });
+
+  setText(event: Event): void {
+    const text = (event.target as HTMLInputElement).value;
+    this.draft.set(text);
+    this.state.set(this.path(), this.parse(text));
+  }
+
+  setChoice(event: Event): void {
+    const text = (event.target as HTMLSelectElement).value;
+    const option = this.options().find(o => String(o) === text);
+    this.state.set(this.path(), text === '' ? undefined : (option ?? text));
+  }
+
+  setChecked(event: Event): void {
+    this.state.set(this.path(), (event.target as HTMLInputElement).checked || undefined);
+  }
+
+  setToggle(event: Event): void {
+    const on = (event.target as HTMLInputElement).checked;
+    this.state.set(this.path(), on === this.fallback() ? undefined : on);
+  }
+
+  private parse(text: string): unknown {
+    if (this.kind() === 'list') {
+      const items = splitList(text);
+      return items.length ? items : undefined;
+    }
+    return coerce(text, this.kind());
+  }
+}
+
+/** A collapsible part of the form, in the Codex collapse pattern: a legend-style toggle. */
+@Component({
+  selector: 'tdot-section',
+  imports: [CoreModule, CollapseDirective, FormHelpComponent],
+  template: `
+    <div class="d-flex a-i-center">
+      <button
+        type="button"
+        class="legend form-block btn-clean text-left flex-grow"
+        [attr.aria-expanded]="open()"
+        [attr.aria-controls]="regionId()"
+        (click)="state.toggle(key(), defaultOpen())"
+      >
+        {{ title() | translate }}
+        @if (detail(); as d) {
+          <span class="text-muted m-l-4">{{ d | translate }}</span>
+        }
+        <i class="m-l-4" [c8yIcon]="open() ? 'chevron-up' : 'chevron-down'"></i>
+      </button>
+      <tdot-help [text]="help()" [label]="title() | translate" [title]="helpTitle()" />
+    </div>
+    <div class="collapse" role="region" [id]="regionId()" [collapse]="!open()" [isAnimated]="true">
+      <ng-content />
+    </div>
+  `,
+})
+export class FormSectionComponent {
+  readonly state = inject(FormState);
+  /** What the open state is kept under: the path of the part. */
+  readonly key = input.required<string>();
+  readonly title = input.required<string>();
+  readonly detail = input<string>();
+  readonly help = input<string>();
+  readonly helpTitle = input<string>();
+  readonly defaultOpen = input(false);
+  readonly open = computed(() => this.state.isOpen(this.key(), this.defaultOpen()));
+  readonly regionId = computed(() => `tdot-section${this.key().replace(/[^a-z0-9]+/gi, '-')}`);
+
+  constructor() {
+    effect(() => {
+      if (this.defaultOpen()) {
+        const key = this.key();
+        untracked(() => this.state.keepOpen(key));
+      }
+    });
+  }
+}
+
+/**
+ * The fields of a protocol table, from the builder's protocol shape. A table can be split over two
+ * parts: the primary one shows the table's own error and the keys the form has no field for.
+ */
+@Component({
+  selector: 'tdot-shape',
+  imports: [CoreModule, FormFieldComponent],
+  template: `
+    <div class="legend form-block">{{ legend() | translate }}</div>
+    @if (primary()) {
+      @if (state.error(base()); as e) {
+        <div class="alert alert-danger" role="alert">{{ legend() | translate }}: {{ e }}</div>
+      }
+    }
+    <div class="row d-flex flex-wrap">
+      @for (f of fields(); track f.key) {
+        <tdot-field
+          [path]="base() + '/' + f.key"
+          [kind]="f.kind"
+          [options]="f.options ?? []"
+          [notes]="f.notes ?? {}"
+          [example]="f.placeholder"
+          [hint]="f.hint"
+          [readonly]="readonly()"
+        />
+      } @empty {
+        <p class="text-muted col-xs-12">{{ 'The form has no fields for this table on this protocol. Set them in the TOML view.' | translate }}</p>
+      }
+    </div>
+    @if (primary() && extra().length) {
+      <p class="text-muted small">{{ 'Also set, kept as is:' | translate }} @for (k of extra(); track k) {<code>{{ k }}</code> }</p>
+    }
+  `,
+})
+export class FormShapeComponent {
+  readonly state = inject(FormState);
+  readonly base = input.required<string>();
+  readonly schema = input<any>();
+  readonly legend = input('');
+  /** Only these keys; without it, every key but `skip`. */
+  readonly only = input<readonly string[]>();
+  readonly skip = input<readonly string[]>([]);
+  /** Keys offered as a choice, with their options and hint. */
+  readonly choices = input<Readonly<Record<string, FieldChoice>>>({});
+  readonly primary = input(true);
+  /** Shown, not edited: an inherited point. */
+  readonly readonly = input(false);
+  private readonly allFields = computed(() => shapeFields(this.schema()));
+  readonly fields = computed<ShapeField[]>(() => {
+    const only = this.only();
+    const skip = this.skip();
+    const choices = this.choices();
+    return this.allFields()
+      .filter(f => (only ? only.includes(f.key) : !skip.includes(f.key)))
+      .map(f => (choices[f.key] ? { ...f, kind: 'choice', placeholder: undefined, ...choices[f.key] } : f));
+  });
+  readonly extra = computed(() => extraKeys(this.state.value(this.base()), this.allFields().map(f => f.key)));
+}
+
+/**
+ * A device's point libraries (`points_from`): an ordered list of names, added from the libraries
+ * that exist for the file's protocol, so a reference cannot name one that does not.
+ */
+@Component({
+  selector: 'tdot-libraries',
+  imports: [CoreModule, TooltipDirective, FormHelpComponent],
+  host: { '[class]': 'columns()' },
+  template: `
+    <c8y-form-group class="form-group-sm" [hasError]="!!error()">
+      <label [for]="selectId()" title="points_from">
+        {{ 'Point libraries' | translate }}
+        <tdot-help [text]="state.help(path())" [label]="'Point libraries' | translate" title="points_from" />
+      </label>
+      @if (refs().length) {
+        <ul class="list-group m-b-8">
+          @for (ref of refs(); track $index; let i = $index; let first = $first; let last = $last) {
+            <li class="list-group-item d-flex a-i-center p-t-4 p-b-4">
+              <span class="flex-grow">
+                <span class="text-muted m-r-4">{{ i + 1 }}.</span>
+                <strong>{{ ref }}</strong>
+                @if (sourceOf(ref); as source) {
+                  <span class="text-muted small m-l-8">{{ source | translate }}</span>
+                } @else {
+                  <span class="text-danger small m-l-8">{{ 'not found' | translate }}</span>
+                }
+              </span>
+              <button
+                type="button"
+                class="btn btn-clean btn-sm"
+                [disabled]="first"
+                [attr.aria-label]="('Move up' | translate) + ' ' + ref"
+                [tooltip]="'Move up' | translate"
+                [delay]="500"
+                (click)="move(i, -1)"
+              >
+                <i c8yIcon="chevron-up"></i>
+              </button>
+              <button
+                type="button"
+                class="btn btn-clean btn-sm"
+                [disabled]="last"
+                [attr.aria-label]="('Move down' | translate) + ' ' + ref"
+                [tooltip]="'Move down' | translate"
+                [delay]="500"
+                (click)="move(i, 1)"
+              >
+                <i c8yIcon="chevron-down"></i>
+              </button>
+              <button
+                type="button"
+                class="btn btn-dot btn-dot--danger"
+                [attr.aria-label]="('Remove point library' | translate) + ' ' + ref"
+                [tooltip]="'Remove point library' | translate"
+                [delay]="500"
+                (click)="removeAt(i)"
+              >
+                <i c8yIcon="minus-circle"></i>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+      <div class="c8y-select-wrapper">
+        <select class="form-control" [id]="selectId()" [disabled]="!available().length" (change)="pick($event)">
+          <option value="" selected>
+            {{ (available().length ? 'Add a point library' : refs().length ? 'No other library for this protocol' : 'No library for this protocol') | translate }}
+          </option>
+          @for (name of available(); track name) {
+            <option [value]="name">{{ name }}</option>
+          }
+        </select>
+      </div>
+      <c8y-messages [helpMessage]="'Applied in this order, then the points of the device itself. A point with an ID that exists patches it.' | translate">
+        @if (error(); as e) {
+          <c8y-message>{{ e }}</c8y-message>
+        }
+      </c8y-messages>
+    </c8y-form-group>
+  `,
+})
+export class FormLibrariesComponent {
+  readonly state = inject(FormState);
+  /** The device's path, such as /device/0. */
+  readonly device = input.required<string>();
+  readonly catalog = input<LibraryCatalog>();
+  readonly columns = input('col-xs-12 col-md-6');
+
+  readonly path = computed(() => `${this.device()}/points_from`);
+  readonly selectId = computed(() => `tdot${this.path().replace(/[^a-z0-9]+/gi, '-')}`);
+  readonly refs = computed<string[]>(() => {
+    const value = this.state.value(this.path());
+    return Array.isArray(value) ? value.map(String) : [];
+  });
+  readonly error = computed(() => this.state.error(this.path()));
+  readonly available = computed(() => (this.catalog()?.names(this.state.protocol()) ?? []).filter(n => !this.refs().includes(n)));
+
+  sourceOf(ref: string): string | undefined {
+    const known = this.catalog()?.get(this.state.protocol(), ref);
+    return known ? (known.source === 'packaged' ? 'installed with tedge-dot' : 'repository') : undefined;
+  }
+
+  pick(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const name = select.value;
+    select.value = '';
+    if (name) {
+      this.write([...this.refs(), name]);
+    }
+  }
+
+  move(i: number, by: -1 | 1): void {
+    const refs = [...this.refs()];
+    [refs[i], refs[i + by]] = [refs[i + by], refs[i]];
+    this.write(refs);
+  }
+
+  removeAt(i: number): void {
+    this.write(this.refs().filter((_, j) => j !== i));
+  }
+
+  private write(refs: string[]): void {
+    this.state.set(this.path(), refs.length ? refs : undefined);
+  }
+}
+
+
+/** An option of `tdot-input`'s choice: the value written and what the list shows. */
+export interface InputOption {
+  value: string;
+  label: string;
+}
+
+let inputIds = 0;
+
+/**
+ * A field that shows `value` and emits each change, for values that a plain function writes into
+ * the file, such as the cards of a point and the choices of the drawers. An empty field emits
+ * undefined.
+ */
+@Component({
+  selector: 'tdot-input',
+  imports: [CoreModule],
+  host: { '[class]': 'columns()' },
+  template: `
+    <c8y-form-group class="form-group-sm" [hasError]="!!error()">
+      <label [for]="id">{{ label() | translate }}</label>
+      @switch (kind()) {
+        @case ('choice') {
+          <div class="c8y-select-wrapper">
+            <select class="form-control" [id]="id" [attr.aria-describedby]="id + '-msg'" [disabled]="readonly()" (change)="emit($event)">
+              @if (placeholder() !== undefined) {
+                <option value="" [selected]="value() === undefined">{{ placeholder() }}</option>
+              }
+              @for (o of choices(); track o.value) {
+                <option [value]="o.value" [selected]="o.value === shown()">{{ o.label | translate }}</option>
+              }
+            </select>
+          </div>
+        }
+        @default {
+          <input
+            class="form-control"
+            [type]="kind() === 'password' && !revealed() ? 'password' : kind() === 'number' ? 'number' : 'text'"
+            [id]="id"
+            [attr.aria-describedby]="id + '-msg'"
+            [value]="shown()"
+            [placeholder]="placeholder() ?? ''"
+            [readOnly]="readonly()"
+            (change)="emit($event)"
+          />
+        }
+      }
+      <c8y-messages [id]="id + '-msg'" [helpMessage]="error() ? '' : (hint() ?? '')">
+        @if (error(); as message) {
+          <c8y-message>{{ message }}</c8y-message>
+        }
+      </c8y-messages>
+    </c8y-form-group>
+  `,
+})
+export class FormInputComponent {
+  readonly label = input.required<string>();
+  readonly value = input<unknown>();
+  readonly kind = input<'text' | 'number' | 'password' | 'choice'>('text');
+  readonly options = input<readonly InputOption[]>([]);
+  readonly placeholder = input<string>();
+  readonly hint = input<string>();
+  readonly error = input<string>();
+  readonly readonly = input(false);
+  readonly columns = input(inject(FORM_COLUMNS, { optional: true }) ?? FIELD_COLUMNS);
+  readonly valueChange = output<string | number | undefined>();
+
+  readonly id = `tdot-input-${++inputIds}`;
+  readonly revealed = signal(false);
+  readonly shown = computed(() => (this.value() === undefined || this.value() === null ? '' : String(this.value())));
+  /** The options, plus the current value when it is none of them. */
+  readonly choices = computed<InputOption[]>(() => {
+    const current = this.shown();
+    const options = [...this.options()];
+    return current && !options.some(o => o.value === current) ? [...options, { value: current, label: current }] : options;
+  });
+
+  emit(event: Event): void {
+    const text = (event.target as HTMLInputElement | HTMLSelectElement).value.trim();
+    if (text === '') {
+      this.valueChange.emit(undefined);
+    } else if (this.kind() === 'number') {
+      const n = Number(text);
+      this.valueChange.emit(Number.isFinite(n) ? n : text);
+    } else {
+      this.valueChange.emit(text);
+    }
+  }
+}

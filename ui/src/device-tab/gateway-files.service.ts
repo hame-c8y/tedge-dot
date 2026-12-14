@@ -252,6 +252,34 @@ export class GatewayFilesService {
     });
   }
 
+  /** Add device on another file or a new file: the device that file's form opens with. */
+  readonly openDevice = signal<{ type: string; name: string } | undefined>(undefined);
+
+  /** A connector file's device names, from its newest text, for Add device's unique name. */
+  devicesOfFile(f: GatewayFile): string[] {
+    const text = f.draft?.text ?? this.textOf(f.source);
+    try {
+      const config = text === undefined ? undefined : parseToml(text);
+      return Array.isArray(config?.['device']) ? config['device'].map((d: { name?: unknown }) => String(d?.name ?? '')) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** A library Add device's Save as library created: the files' checks know it at once. */
+  addLibrary(library: KnownLibrary): void {
+    this.baseCatalog.update(c => (c ?? new LibraryCatalog([])).with([library]));
+  }
+
+  /** A file's protocol: a library's from its type, a connector file's from its newest text. */
+  protocolOfFile(f: GatewayFile): string | undefined {
+    if (f.file.kind === 'library') {
+      return f.file.protocol;
+    }
+    const text = f.draft?.text ?? this.textOf(f.source);
+    return text ? /^\s*protocol\s*=\s*["']([^"']+)["']/m.exec(text)?.[1] : undefined;
+  }
+
   draft(type: string): Draft | undefined {
     return this.drafts().get(type);
   }
