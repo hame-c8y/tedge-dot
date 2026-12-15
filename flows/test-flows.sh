@@ -621,6 +621,73 @@ check_output "alarm: a link status without a point list, or of another protocol,
            '[te/device/opc1/ot/opcua/status/link] {"status":"connected"}' \
            '[te/device/opc1/ot/modbus/status/link] {"status":"connected","points":[]}')" \
   "$PUMP_RAISED"
+# --- ot-alarm: connection alarms declared on the device (meta.alarm), from its link status ---
+# link <status> <meta> [<other fields>]: a link status of opc1, as the SDK runtimes publish it.
+link() {
+  printf '[te/device/opc1/ot/opcua/status/link] {"status":"%s","points":["temp"]%s%s}' \
+    "$1" "${2:+,\"meta\":$2}" "${3:+,$3}"
+}
+OPC1_REG='[te/device/opc1//] {"@type":"child-device","name":"opc1","type":"opcua-device"}'
+# Without the delay and the repeat gap, which need time to pass: those are below.
+LINK='{"alarm":{"type":"plc_offline","severity":"critical","after":"0","when":{"equals":"disconnected"}}}'
+LINK_RAISED='[te/device/opc1///a/plc_offline] {"severity":"critical","text":"Connection to opc1 is disconnected: BadTimeout"}'
+LINK_CLEARED='[te/device/opc1///a/plc_offline] '
+DOWN='"reason":"BadTimeout"'
+check_output "link alarm: raised once when a connect fails, cleared once connected" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link connected "$LINK")" "$(link degraded "$LINK")" \
+           "$(link disconnected "$LINK" "$DOWN")" "$(link disconnected "$LINK" "$DOWN")" \
+           "$(link connected "$LINK")" "$(link connected "$LINK")")" \
+  "$(lines "$LINK_CLEARED" "$LINK_RAISED" "$LINK_CLEARED")"
+check_output "link alarm: the defaults, without a reason, at the time of the status" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link disconnected '{"alarm":{"after":"0"}}' '"since":"t1"')")" \
+  '[te/device/opc1///a/link_alarm] {"severity":"major","text":"Connection to opc1 is disconnected","time":"t1"}'
+check_output "link alarm: when and text choose the statuses and the wording" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link degraded '{"alarm":{"text":"{device}: {value} ({reason})","after":"0","when":{"not_equals":"connected"}}}' "$DOWN")")" \
+  '[te/device/opc1///a/link_alarm] {"severity":"major","text":"opc1: degraded (BadTimeout)"}'
+check_output "link alarm: by default a degraded link is a lost connection" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link degraded '{"alarm":{"after":"0"}}')" "$(link disconnected '{"alarm":{"after":"0"}}')")" \
+  '[te/device/opc1///a/link_alarm] {"severity":"major","text":"Connection to opc1 is degraded"}'
+check_output "link alarm: none without a declaration on the device" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link disconnected '' "$DOWN")" "$(link disconnected '{"site":"hall 3"}' "$DOWN")")" \
+  ''
+check_output "link alarm: no longer declared, it is cleared" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link disconnected "$LINK" "$DOWN")" "$(link disconnected '' "$DOWN")")" \
+  "$(lines "$LINK_RAISED" "$LINK_CLEARED")"
+check_output "link alarm: waits for the device's registration, then takes the latest status" ot-alarm "" \
+  "$(lines "$(link connected "$LINK")" "$(link disconnected "$LINK" "$DOWN")" "$OPC1_REG")" \
+  "$LINK_RAISED"
+check_output "link alarm: held while the device is not registered" ot-alarm "" \
+  "$(link disconnected "$LINK" "$DOWN")" \
+  ''
+check_output "link alarm: a standing alarm is not raised again after a restart" ot-alarm "" \
+  "$(lines "$LINK_RAISED" "$(link disconnected "$LINK" "$DOWN")" "$OPC1_REG" "$(link connected "$LINK")")" \
+  "$LINK_CLEARED"
+check_output "link alarm: a point's alarm on the same device is independent of it" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(ot_sample t1 temp 72 "$TEMP")" "$(link disconnected "$LINK" "$DOWN")" "$(ot_sample t2 temp 60 "$TEMP")")" \
+  "$(lines '[te/device/opc1///a/temp_alarm] {"severity":"major","text":"temp is 72","time":"t1"}' \
+           "$LINK_RAISED" '[te/device/opc1///a/temp_alarm] ')"
+
+# The delay and the gap between repeats. Messages of one run share a processing time, so this
+# only tells "at once" from "later"; test-alarm-timing.mjs steps through the time itself.
+check_output "link alarm: by default it waits before it is raised" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link disconnected '{"alarm":{}}')")" \
+  ''
+check_output "link alarm: the connection coming back in time raises nothing" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link connected '{"alarm":{}}')" "$(link disconnected '{"alarm":{}}')" "$(link connected '{"alarm":{}}')")" \
+  '[te/device/opc1///a/link_alarm] '
+check_output "link alarm: a connection that drops again right away does not raise again" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link disconnected "$LINK" "$DOWN")" "$(link connected "$LINK")" \
+           "$(link disconnected "$LINK" "$DOWN")" "$(link connected "$LINK")" "$(link disconnected "$LINK" "$DOWN")")" \
+  "$(lines "$LINK_RAISED" "$LINK_CLEARED")"
+check_output "link alarm: a duration that is none skips the alarm" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link disconnected '{"alarm":{"after":"soon"}}')")" \
+  ''
+if command -v node >/dev/null; then
+  if node test-alarm-timing.mjs; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
+else
+  echo "skip - alarm timing (needs node)"
+fi
+
 # After a restart the broker replays the retained alarms, which the companion flow (alarm-state)
 # records: a still-standing alarm is not raised again (Cumulocity would count a new occurrence),
 # and one whose condition went away is cleared.
@@ -718,6 +785,16 @@ check "registration: a device meta without a marker keeps the default" ot-regist
   '[te/device/plc1/ot/modbus/status/link] {"status":"connected","meta":{"site":"hall 3"}}' \
   '[te/device/plc1///twin/c8y_IsDevice] {}'
 rm -rf "$rtmp"
+# A connection alarm (meta.alarm) needs the device in the cloud while it is down.
+check "registration: a device with a connection alarm registers while it is down" ot-registration \
+  '[te/device/plc1/ot/modbus/status/link] {"status":"disconnected","meta":{"alarm":{}}}' \
+  '[te/device/plc1//] {"@type":"child-device","name":"plc1","type":"modbus-device","ot-protocol":"modbus"}'
+check_count "registration: registered while down, it registers once more when it connects" ot-registration \
+  "$(lines '[te/device/plc1/ot/modbus/status/link] {"status":"disconnected","meta":{"alarm":{}}}' \
+           '[te/device/plc1/ot/modbus/status/link] {"status":"disconnected","meta":{"alarm":{}}}' \
+           '[te/device/plc1/ot/modbus/status/link] {"status":"connected","meta":{"alarm":{}}}' \
+           '[te/device/plc1/ot/modbus/status/link] {"status":"connected","meta":{"alarm":{}}}')" \
+  '[te/device/plc1//] ' 2
 
 # --- ot-parameter-state (samples + write results -> twin parameter sets) ---
 # Samples echo the point's access; writable points (or meta.parameter opt-ins) are parameters.

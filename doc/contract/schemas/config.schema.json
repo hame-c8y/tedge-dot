@@ -407,7 +407,7 @@
         },
         "meta": {
           "type": "object",
-          "description": "Free-form device metadata (§3.1), echoed verbatim as 'meta' in the device's link status. Never interpreted by the connector; flows read per-device hints from it, e.g. meta.registration.device_marker (a fragment name, or false for none) for the registration flow."
+          "description": "Free-form device metadata (§3.1), echoed verbatim as 'meta' in the device's link status. Never interpreted by the connector; flows read per-device hints from it, e.g. meta.registration.device_marker (a fragment name, or false for none) for the registration flow, and meta.alarm (an alarm on the device's connection) for the alarm flow."
         }
       },
       "allOf": [
