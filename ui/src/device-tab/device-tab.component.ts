@@ -44,7 +44,7 @@ import { statusLabel } from './labels';
     </c8y-action-bar-item>
 
     <div class="card m-b-16 tdot-files">
-      <div class="card--grid grid__col--4-8--md m-b-0 fit-h">
+      <div class="card--grid tdot-files-grid m-b-0 fit-h">
         <div class="card--grid__inner-scroll bg-level-1">
           <div class="p-l-16 p-r-16 p-t-8">
             <h5 class="legend form-block"><span>{{ 'Files' | translate }} {{ files.files().length }}</span></h5>
@@ -101,6 +101,13 @@ import { statusLabel } from './labels';
     `
       .tdot-files {
         height: max(560px, calc(100vh - 200px));
+      }
+      /* Codex's 4/8 split from md up, but the file list stops at 360px (Codex's side list
+         width), so a wide screen goes to the editor. Below md the list sits above the editor. */
+      @media (min-width: 992px) {
+        .tdot-files-grid {
+          grid-template-columns: minmax(0, min(33.333%, 360px)) minmax(0, 1fr);
+        }
       }
       .tdot-pane-col {
         overflow: hidden;
