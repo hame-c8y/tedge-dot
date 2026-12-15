@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use connector_opcua::OpcuaConnector;
 use opcua::nodes::VariableBuilder;
@@ -579,10 +579,9 @@ async fn subscribe_temperature(
 }
 
 /// The reported failure. A device whose points are all pushed makes no reads, so a server outage
-/// longer than the client's own session retries went unnoticed: the client's event loop ended,
-/// the link stayed `connected` and the device never sent another sample. The check has to
-/// report the outage -- including once the client has given up, which is exactly where nothing
-/// noticed before -- and reconnecting and re-subscribing must bring push back.
+/// once went unnoticed: the link stayed `connected` and the device never sent another sample.
+/// The check has to report the outage at once, as the client does not hide it behind retries of
+/// its own, and reconnecting and re-subscribing must bring push back.
 #[tokio::test]
 async fn check_subscription_reports_an_outage_and_reconnect_restores_push() {
     let (handle, _nm, ns, port) = start_server().await;
@@ -593,9 +592,14 @@ async fn check_subscription_reports_an_outage_and_reconnect_restores_push() {
     let device = "plc-1".to_string();
 
     handle.cancel();
-    wait_for_check_failure(&mut connector, &device, "", Duration::from_secs(10)).await;
-    // The client retries three times (1 s, 2 s, 4 s apart), then its event loop ends.
-    wait_for_check_failure(&mut connector, &device, "gave up", Duration::from_secs(30)).await;
+    wait_for_check_failure(&mut connector, &device, "connection lost", Duration::from_secs(3)).await;
+    // A refused connection fails the attempt itself, not its 15 s timeout, and says why.
+    let refused = Instant::now();
+    let report = connector.reconnect(&device).await.unwrap();
+    assert_eq!(report.status.as_str(), "disconnected");
+    let reason = report.reason.unwrap();
+    assert!(reason.contains("Bad"), "the reason names the failure: {reason}");
+    assert!(refused.elapsed() < Duration::from_secs(3), "refused after {:?}", refused.elapsed());
 
     let (handle, nm, ns, _) = start_server_on(port).await;
     let report = connector.reconnect(&device).await.unwrap();
@@ -621,15 +625,11 @@ async fn check_subscription_reports_an_outage_and_reconnect_restores_push() {
     handle.cancel();
 }
 
-/// A server that comes straight back, well inside the client's own session retries. async-opcua
-/// reconnects by itself, but push delivery does not resume: against this server no data change
-/// and no publish response arrives again (and against the e2e python-asyncua simulator, whose
-/// log shows the client re-creating the subscription, no data change arrived either). Nothing
-/// fails, so without the check a push-only device stays silent behind a `connected` link even
-/// though its session reconnected. The check must still report it -- here as missing publish
-/// responses -- which is what makes the runtime replace the session.
+/// A server that comes straight back. async-opcua could reconnect by itself, but the outage would
+/// then be hidden from the runtime and push delivery would not resume. The session must stay lost,
+/// for reads as for the check, until the runtime replaces it.
 #[tokio::test]
-async fn check_subscription_reports_push_the_client_did_not_restore() {
+async fn a_lost_session_is_never_restored_behind_the_runtime() {
     let (handle, _nm, ns, port) = start_server().await;
     let mut connector = OpcuaConnector::default();
     connector.configure(&recovery_config(port, ns)).unwrap();
@@ -641,9 +641,15 @@ async fn check_subscription_reports_push_the_client_did_not_restore() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let (handle, _nm, _, _) = start_server_on(port).await;
 
-    // No reconnect() here: only what the client does on its own.
-    wait_for_check_failure(&mut connector, &device, "no publish response", Duration::from_secs(40))
-        .await;
+    // No reconnect() here: only what the client would do on its own.
+    wait_for_check_failure(&mut connector, &device, "connection lost", Duration::from_secs(3)).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    wait_for_check_failure(&mut connector, &device, "connection lost", Duration::from_secs(1)).await;
+    let point = pref("temperature", DataType::Float64, 100);
+    let read = Instant::now();
+    let samples = connector.read_points(&device, &[point]).await.unwrap();
+    assert_eq!(samples[0].quality, Quality::Bad, "the session is gone: {samples:?}");
+    assert!(read.elapsed() < Duration::from_secs(1), "failed after {:?}", read.elapsed());
 
     connector.disconnect().await.unwrap();
     handle.cancel();

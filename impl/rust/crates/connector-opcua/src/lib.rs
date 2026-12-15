@@ -161,19 +161,21 @@ impl Drop for AbortOnDrop {
 
 /// What a session's event loop last reported, read back by `check_subscription`.
 ///
-/// async-opcua hides an outage from its caller in two ways. It re-establishes a dropped session
-/// on its own only `session_retry_limit` times and then ends the event loop, silently; and it
-/// does not notice a server that stops answering at all (failed keep-alives are not counted by
-/// default). A device whose points are all pushed makes no reads that would fail instead, so
-/// without this record such a device goes quiet for good behind a `connected` link.
+/// A session is never re-established by async-opcua: only the runtime reconnects (contract §8.1),
+/// so its event loop ends with the first failed connect or the first lost connection
+/// ([`drive_session`]). async-opcua also does not notice a server that stops answering at all
+/// (failed keep-alives are not counted by default). A device whose points are all pushed makes no
+/// reads that would fail instead, so without this record such a device goes quiet for good behind
+/// a `connected` link.
 struct SessionHealth {
-    /// A session is active: set on every (re)connect, cleared when the transport drops.
+    /// The session is active: set when it connects, cleared for good when the transport drops.
     connected: bool,
     /// Why the session is not usable, for the link status.
     reason: Option<String>,
-    /// The status code of the last failed (re)connect, to categorise security failures.
+    /// The status code the connect failed or the connection was lost with, to categorise
+    /// security failures.
     last_status: Option<StatusCode>,
-    /// The last publish response (a notification or a keep-alive), or the last (re)connect. A
+    /// The last publish response (a notification or a keep-alive), or the connect. A
     /// server with a live subscription answers at least once per keep-alive window.
     last_publish: Instant,
 }
@@ -1196,10 +1198,8 @@ impl Connector for OpcuaConnector {
                 reason.unwrap_or_else(|| "session is not connected".into()),
             ));
         }
-        // After reconnecting within its retry limit the client re-creates subscriptions itself,
-        // but it does not report a re-creation that failed: the subscription, or its monitored
-        // items, is then simply missing from the session. There is one subscription per session,
-        // so the first one is ours, whatever id a re-creation gave it.
+        // The client drops a subscription, or its monitored items, from the session without
+        // reporting it. There is one subscription per session, so the first one is ours.
         let live = {
             let state = handle.session.subscription_state.lock();
             state
@@ -1500,7 +1500,8 @@ impl Attempt<'_> {
             .trust_server_certs(security.trust_any_server_certificate)
             .create_sample_keypair(false)
             .max_array_length(MAX_ARRAY_LENGTH)
-            .session_retry_limit(3);
+            // Only the runtime reconnects (see `drive_session`).
+            .session_retry_limit(0);
         if let Some(own) = own {
             builder = builder
                 .certificate_path(&own.certificate_path)
@@ -1583,12 +1584,14 @@ impl Attempt<'_> {
             last_status: None,
             last_publish: Instant::now(),
         }));
-        let handle = AbortOnDrop(tokio::spawn(drive_session(event_loop.enter(), health.clone())));
-        let failed = wait_for_security_failure(&health);
+        let mut handle =
+            AbortOnDrop(tokio::spawn(drive_session(event_loop.enter(), health.clone())));
+        // The event loop ends with the first failed attempt, and with it this one:
+        // `wait_for_connection` alone would wait out the timeout on a refused connection.
         let outcome = tokio::time::timeout(connect_timeout, async {
             tokio::select! {
                 connected = session.wait_for_connection() => connected,
-                () = failed => false,
+                _ = &mut handle.0 => false,
             }
         })
         .await;
@@ -1619,14 +1622,10 @@ impl Attempt<'_> {
             }
             Err(_) => {
                 handle.abort();
-                let status = lock_health(&health).last_status;
-                match status.and_then(security::category) {
-                    Some(_) => Err(self.failure_reason(status, server_verified, own)),
-                    None => Err(format!(
-                        "timed out after {}s waiting for connection",
-                        connect_timeout.as_secs()
-                    )),
-                }
+                Err(format!(
+                    "timed out after {}s waiting for connection",
+                    connect_timeout.as_secs()
+                ))
             }
         }
     }
@@ -1740,19 +1739,12 @@ impl Attempt<'_> {
     }
 }
 
-/// Resolves once the event loop has recorded a failure that retrying cannot fix (a security
-/// failure), so the attempt ends without waiting out the retries and the timeout.
-async fn wait_for_security_failure(health: &Mutex<SessionHealth>) {
-    loop {
-        let status = lock_health(health).last_status;
-        if status.and_then(security::category).is_some() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-/// Drive a session's event loop until it ends, recording what it reports in `health`.
+/// Drive a session's event loop until the session ends, recording what it reports in `health`.
+///
+/// It stops at a lost connection: polled further, the event loop would connect again on its own
+/// (at once, whatever the retry limit), hiding the outage from the runtime, which is what
+/// reconnects (contract §8.1), and without push delivery resuming. Dropping the loop fails the
+/// requests still in flight on the session.
 async fn drive_session(
     events: impl futures::Stream<Item = Result<SessionPollResult, StatusCode>>,
     health: Arc<Mutex<SessionHealth>>,
@@ -1761,38 +1753,30 @@ async fn drive_session(
     loop {
         let event = events.next().await;
         let mut state = lock_health(&health);
-        match event {
+        let (status, reason) = match event {
             Some(Ok(SessionPollResult::Reconnected(_))) => {
                 state.connected = true;
                 state.reason = None;
                 state.last_publish = Instant::now();
-            }
-            Some(Ok(SessionPollResult::ConnectionLost(status))) => {
-                state.connected = false;
-                state.last_status = Some(status);
-                state.reason = Some(format!("connection lost: {status}"));
-            }
-            Some(Ok(SessionPollResult::ReconnectFailed(status))) => {
-                state.connected = false;
-                state.last_status = Some(status);
-                state.reason = Some(format!("reconnect failed: {status}"));
+                continue;
             }
             Some(Ok(SessionPollResult::Subscription(SubscriptionActivity::Publish))) => {
                 state.last_publish = Instant::now();
+                continue;
             }
-            Some(Ok(_)) => {}
-            Some(Err(status)) => {
-                state.connected = false;
-                state.last_status = Some(status);
-                state.reason = Some(format!("session gave up reconnecting: {status}"));
-                return;
+            Some(Ok(SessionPollResult::ConnectionLost(status))) => {
+                (Some(status), format!("connection lost: {status}"))
             }
-            None => {
-                state.connected = false;
-                state.reason.get_or_insert_with(|| "session closed".into());
-                return;
+            Some(Ok(SessionPollResult::ReconnectFailed(status))) | Some(Err(status)) => {
+                (Some(status), format!("session failed: {status}"))
             }
-        }
+            Some(Ok(_)) => continue,
+            None => (None, "session closed".to_string()),
+        };
+        state.connected = false;
+        state.last_status = status;
+        state.reason = Some(reason);
+        return;
     }
 }
 
