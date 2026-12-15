@@ -237,9 +237,14 @@ typedef struct tdot_device {
 
     /* Runtime state: */
     tdot_link_t link;
-    /* Why the last connect failed (contract §8 `reason`), published with a
-     * disconnected link status and cleared on connect. */
+    /* Why the link is not connected (contract §8 `reason`), published with a
+     * degraded or disconnected link status. */
     char link_reason[TDOT_REASON_MAX];
+    /* When the status last published began (contract §8 `since`) and which it
+     * was: publishing the same status again, also after a reload, which starts
+     * the devices at TDOT_LINK_UNKNOWN, keeps the time. */
+    char link_since[40];
+    tdot_link_t link_published;
     double backoff_s;     /* current reconnect backoff */
     double reconnect_at;  /* monotonic deadline for next reconnect attempt */
     /* The link model (contract §8.1): a transport failure leaves the device

@@ -23,8 +23,10 @@
     "link": {
       "title": "Device link status",
       "type": "object",
-      "required": ["status"],
+      "required": ["status", "since"],
       "additionalProperties": false,
+      "if": { "properties": { "status": { "const": "connected" } } },
+      "else": { "required": ["reason"] },
       "properties": {
         "status": { "enum": ["connected", "disconnected", "degraded"] },
         "type": {
@@ -41,8 +43,16 @@
           "type": "object",
           "description": "The device's free-form meta table (§3.1), verbatim, when the configuration declares one; flows read per-device hints from it (e.g. meta.registration.device_marker)."
         },
-        "since": { "type": "string", "format": "date-time" },
-        "reason": { "type": "string" },
+        "since": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the device entered this status (§8). Publishing the same status again keeps it; only a change of status, or a restart of the connector, starts a new one."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the device is not connected: the error of the failed connect or read. Always present when the status is not connected. Free text for a person to read: its wording depends on the protocol library."
+        },
         "info": {
           "type": "object",
           "description": "Optional device descriptor (transport/address details) supplied by the connector; flows can forward it into a digital-twin fragment."
@@ -233,6 +243,7 @@
   "examples": [
     { "status": "up", "time": "2026-05-30T09:59:00.000Z" },
     { "status": "connected", "since": "2026-05-30T09:59:00.000Z" },
+    { "status": "disconnected", "since": "2026-05-30T10:12:04.117Z", "reason": "connection refused" },
     {
       "protocol": "modbus",
       "version": "0.1.0",

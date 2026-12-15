@@ -320,7 +320,24 @@ pub trait Connector: Send {
     /// same host already holds (SNMP's notification port). The default does nothing.
     fn disable_push(&mut self) {}
 
-    /// Establish protocol connections to all configured devices.
+    /// OPTIONAL: prepare to connect the devices one at a time, for a module that implements
+    /// [`Connector::reconnect`]: drop what is left of an earlier connect and set up what the
+    /// devices share (SNMP's notification socket), without connecting any of them.
+    ///
+    /// After `Ok` the runtime connects each device with `reconnect`, at startup and after a
+    /// reload. `operation_timeout` then bounds one device, whose link status is published as soon
+    /// as its attempt ends, so an unreachable device costs the others neither their status nor
+    /// their connection (contract §8). An error means no device can be connected.
+    ///
+    /// The default signals `Unsupported`, for a module whose devices can only be connected
+    /// together (one bus, one thread driving it): the runtime then calls [`Connector::connect`],
+    /// and `operation_timeout` bounds all devices at once.
+    async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
+        Err(ConnectorError::Unsupported("begin_connect".into()))
+    }
+
+    /// Establish protocol connections to all configured devices. The runtime uses it only for a
+    /// module without [`Connector::begin_connect`]; a one-shot CLI `read` or `write` always does.
     async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError>;
 
     /// Read a batch of points for one device. Returns one [`Sample`] per requested point
@@ -393,7 +410,24 @@ pub trait Connector: Send {
         Err(ConnectorError::Unsupported("check_subscription".into()))
     }
 
-    /// OPTIONAL: re-establish the connection to a single device whose transport dropped.
+    /// OPTIONAL: whether the connection to `device` still stands.
+    ///
+    /// Asked on every tick for a connected device with nothing to read (write-only points and
+    /// methods): no read of it ever fails, so only this can tell. Asked too when the
+    /// subscription of a device that also has polled points died, to tell a lost connection from
+    /// a subscription the server dropped. An error is handled like a failed read: the link
+    /// degrades and the device is reconnected with backoff. Must be cheap: report state the
+    /// module already tracks rather than making a protocol round trip.
+    ///
+    /// The default signals `Unsupported`: a device with nothing to read is then not noticed to
+    /// be lost.
+    async fn check_connection(&mut self, device: &DeviceId) -> Result<(), ConnectorError> {
+        let _ = device;
+        Err(ConnectorError::Unsupported("check_connection".into()))
+    }
+
+    /// OPTIONAL: establish the connection to a single device: one whose transport dropped, and
+    /// after [`Connector::begin_connect`] each device for the first time.
     ///
     /// The runtime calls this with exponential backoff while a device's reads keep failing.
     /// Return the device's new link report (mirroring [`Connector::connect`] semantics:

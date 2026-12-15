@@ -90,6 +90,29 @@ pub trait Connector: Send + Sync {
     /// Per-device success/failure is reported via the returned LinkReport(s).
     async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError>;
 
+    /// OPTIONAL: prepare to connect the devices one at a time. `Ok` makes the SDK connect each
+    /// with `reconnect`, so `operation_timeout` bounds one device and one that cannot be
+    /// reached does not hold back the others. The default `Unsupported` uses `connect`.
+    async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
+        Err(ConnectorError::Unsupported("begin_connect"))
+    }
+
+    /// OPTIONAL: connect one device: after `begin_connect`, and whenever its link was lost.
+    /// The SDK owns the retry schedule, so switch off the protocol library's own retries.
+    /// The default `Unsupported` makes the SDK call `connect` instead.
+    async fn reconnect(&mut self, device: &DeviceId) -> Result<LinkReport, ConnectorError> {
+        let _ = device;
+        Err(ConnectorError::Unsupported("reconnect"))
+    }
+
+    /// OPTIONAL: whether the connection to `device` still stands. Asked on every tick for a
+    /// device with nothing to read (write-only points and methods), which no failed read
+    /// would show to be lost. Must be cheap.
+    async fn check_connection(&mut self, device: &DeviceId) -> Result<(), ConnectorError> {
+        let _ = device;
+        Err(ConnectorError::Unsupported("check_connection"))
+    }
+
     /// Read a batch of points for one device. The SDK calls this on the point/device
     /// schedule. Implementations SHOULD batch contiguous addresses for efficiency.
     /// Returns one Sample per requested point (including `bad`/`stale` samples).
@@ -285,9 +308,9 @@ Pushed points need one more thing. They are off the polling schedule, so no fail
 reveals that the session behind a subscription died — the device just goes quiet behind a
 `connected` link. A module that implements `subscribe` should therefore also implement
 `check_subscription`, which the runtime asks on every tick for each device with pushed points.
-Protocol stacks tend to hide exactly this: async-opcua, for one, re-establishes a dropped session
-only a few times and then ends its event loop without telling its caller, and does not notice a
-server that stops answering at all.
+Protocol stacks tend to hide exactly this: async-opcua, for one, retries a dropped session by
+itself and then ends its event loop without telling its caller (the module switches those retries
+off), and does not notice a server that stops answering at all.
 
 The bound cancels a module call that outlives it, and cancelling drops the call's future where it
 stands. A task the module spawned inside that call is not cancelled with it: a dropped

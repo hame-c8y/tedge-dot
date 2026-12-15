@@ -6,8 +6,14 @@
 # or, for a number, with hysteresis:
 #   meta = { alarm = { type = "overheat", when = { above = 70, hysteresis = 5 } } }
 # main.js documents every key (type, severity, text, when: equals / not_equals / above / below /
-# hysteresis).
+# hysteresis, after / repeat_after / repeat_max).
 #
+# A device declares an alarm on its own connection the same way, evaluated on its link status
+# ("connected" / "degraded" / "disconnected"); without `when` it stands while not "connected". It is
+# raised after 1m (`after`), and again 10m later at the earliest (`repeat_after`, doubling):
+#   [[device]]
+#   name = "plc1"
+#   meta = { alarm = { type = "plc_offline", severity = "critical", after = "5m" } }
 #
 # The measurement alarm (ONE series watched with a threshold and hysteresis) is the separate flow
 # ot-alarm-series, with these settings in its own params file.

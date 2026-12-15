@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tedge_dot_sdk::{
-    Access, Connector, ConnectorConfig, DeviceId, Endianness, LinkStatus, Mode, PointRef, Quality,
+    Access, Connector, ConnectorConfig, ConnectorError, DeviceId, Endianness, LinkStatus, Mode, PointRef, Quality,
     Sample, Transform, Value, WordOrder,
 };
 use tokio::net::UdpSocket;
@@ -86,7 +86,11 @@ async fn subscribe(conn: &mut Box<dyn Connector>, device: &str, ids: &[&str]) ->
 }
 
 async fn read(conn: &mut Box<dyn Connector>, device: &str, ids: &[&str]) -> Vec<Sample> {
-    conn.read_points(&DeviceId::from(device), &refs(ids)).await.expect("read_points")
+    try_read(conn, device, ids).await.expect("read_points")
+}
+
+async fn try_read(conn: &mut Box<dyn Connector>, device: &str, ids: &[&str]) -> Result<Vec<Sample>, ConnectorError> {
+    conn.read_points(&DeviceId::from(device), &refs(ids)).await
 }
 
 fn sample<'a>(samples: &'a [Sample], id: &str) -> &'a Sample {
@@ -507,7 +511,8 @@ async fn a_silent_agent_makes_the_batch_bad_and_skips_the_rest() {
     conn.connect().await.unwrap();
 
     let started = std::time::Instant::now();
-    let samples = read(&mut conn, "agent", &["sys_descr", "negative", "cell"]).await;
+    let lost = try_read(&mut conn, "agent", &["sys_descr", "negative", "cell"]).await;
+    let Err(ConnectorError::LinkLost { samples, .. }) = lost else { panic!("{lost:?}") };
     assert_eq!(samples.len(), 3);
     assert!(samples.iter().all(|s| s.quality == Quality::Bad), "{samples:?}");
     assert!(

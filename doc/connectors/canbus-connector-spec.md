@@ -252,7 +252,11 @@ For `cmd/write/<id>` with `status: "init"`:
 - Publish `te/device/<device>/ot/canbus/status/link` retained:
   - `connected` once the SocketCAN socket opens successfully.
   - `disconnected` if `CanSocket::open()` fails.
-  - `degraded` if `recv_frame()` returns an `io::Error` while subscribed.
+  - `degraded` if `recv_frame()` returns an `io::Error` while subscribed, or if no frame of a
+    configured message has arrived about a second after the first connect. An open socket does
+    not show that the bus works. After a reconnect the device is `connected` once a frame
+    arrives. A message that stops later does not change the status: CAN messages may be sent on
+    change only.
 - Publish service health on `te/device/main/service/<service>/status/health` (`<service>` is
   `[connector] service_name`, default `tedge-dot-canbus`).
 

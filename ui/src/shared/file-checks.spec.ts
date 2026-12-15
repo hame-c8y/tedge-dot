@@ -1,6 +1,6 @@
 import { parseToml } from '../generated/config-builder';
 import { checkFile } from './file-checks';
-import { LibraryCatalog } from './libraries';
+import { LibraryCatalog, type LibrarySource } from './libraries';
 
 const PUMP = (refs: string) => `[connector]
 protocol     = "opcua"
@@ -113,5 +113,51 @@ describe('LibraryCatalog.with', () => {
     ]);
     expect(base.get('modbus', 'meter')?.source).toBe('repository');
     expect(base.with([{ protocol: 'modbus', name: 'meter', source: 'gateway' }]).get('modbus', 'meter')?.source).toBe('gateway');
+  });
+});
+
+// A point without access is read, unless it patches a library's method point (contract §3.4).
+describe("a method's address on a point without access", () => {
+  const METHOD = 'address = { object_id = "ns=2;s=Machine", method_id = "ns=2;s=Machine.Fail" }';
+  const lib = (points: string) => `[library]\nprotocol = "opcua"\n\n${points}`;
+  const known = (name: string, text: string) => ({ protocol: 'opcua', name, source: 'repository' as LibrarySource, config: parseToml(text) });
+  const libraries = new LibraryCatalog([
+    known('machine', lib(`[[point]]\nid = "fail"\naccess = "call_method"\n${METHOD}\n\n[[point]]\nid = "running"\ndatatype = "bool"\naddress = { node_id = "ns=2;s=Running" }\n`)),
+    known('site', lib('[[point]]\nid = "fail"\nname = "Simulate a failure"\n')),
+    { protocol: 'opcua', name: 'unread', source: 'gateway' },
+  ]);
+  const device = (refs: string, id: string) =>
+    `[connector]\nprotocol = "opcua"\nservice_name = "tedge-dot-m"\n\n[[device]]\nname = "M1"\nprotocol_address = { endpoint = "opc.tcp://m:4840" }\npoints_from = ${refs}\n\n[[device.point]]\nid = "${id}"\n${METHOD}\n`;
+  const check = (refs: string, id: string) => checkFile('connector', device(refs, id), { catalog: libraries, unknownLibrariesAsWarnings: true });
+  const problems = ['object_id', 'method_id'].map(key => ({ path: `/device/0/point/0/address/${key}`, message: 'applies only to a call_method point' }));
+
+  it("accepts a patch of a library's method point", () => {
+    expect(check('["machine"]', 'fail').fields).toEqual([]);
+    expect(check('["machine", "site"]', 'fail').fields).toEqual([]);
+  });
+
+  it('refuses a patch of a point that reads a value, and a point of its own', () => {
+    expect(check('["machine"]', 'running').fields).toEqual(problems.map(p => expect.objectContaining(p)));
+    expect(check('["machine"]', 'reset').fields).toEqual(problems.map(p => expect.objectContaining(p)));
+    expect(check('["site"]', 'fail').fields).toEqual(problems.map(p => expect.objectContaining(p)));
+    expect(check('["machine"]', 'reset').fields[0].label).toBe('device "M1" › point "reset" › address › object_id');
+  });
+
+  it('says nothing while it does not know one of the libraries', () => {
+    expect(check('["machine", "unread"]', 'reset').fields).toEqual([]);
+    expect(check('["machine", "elsewhere"]', 'reset').fields).toEqual([]);
+    expect(checkFile('connector', device('["machine"]', 'reset')).fields).toEqual([]);
+  });
+
+  it('reports it once on a device without libraries', () => {
+    expect(check('[]', 'reset').fields).toEqual(problems.map(p => expect.objectContaining(p)));
+  });
+
+  it('warns in a library, which cannot know the others a device lists', () => {
+    const r = checkFile('library', lib(`[[point]]\nid = "fail"\n${METHOD}\n`));
+    expect(r.fields).toEqual([]);
+    expect(r.warnings).toEqual([{ path: '/point/0/access', message: 'is not set; a method address needs "call_method"', label: 'point "fail" › access' }]);
+    expect(checkFile('library', lib(`[[point]]\nid = "fail"\naccess = "call_method"\n${METHOD}\n`)).warnings).toEqual([]);
+    expect(checkFile('library', lib(`[[point]]\nid = "fail"\ndatatype = "bool"\n${METHOD}\n`)).warnings).toEqual([]);
   });
 });

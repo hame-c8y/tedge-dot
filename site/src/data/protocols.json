@@ -63,7 +63,7 @@
         "index": { "type": "integer", "minimum": 0 }
       }
     },
-    "$pointRules": "OPC UA method points (connector spec §3.10): the method keys apply only to a call_method point, the variable keys not to one. Applied by config-builder's overlay to each point.",
+    "$pointRules": "OPC UA method points (connector spec §3.10): the method keys apply only to a call_method point, the variable keys not to one. Applied by config-builder's overlay to each point. A point without access counts as no method only with a datatype or mode, which a method can't have: it may patch a library's method point and inherit its access (contract §3.4).",
     "pointRules": [
       {
         "if": { "required": ["access"], "properties": { "access": { "const": "call_method" } } },
@@ -81,11 +81,22 @@
           }
         },
         "else": {
-          "if": { "required": ["access"] },
+          "if": { "anyOf": [{ "required": ["access"] }, { "required": ["datatype"] }, { "required": ["mode"] }] },
           "then": {
             "properties": {
               "address": { "properties": { "object_id": false, "method_id": false, "inputs": false } }
             }
+          }
+        }
+      }
+    ],
+    "$ownPointRules": "Also for the points of a device without points_from: they patch nothing, so without access they are read.",
+    "ownPointRules": [
+      {
+        "if": { "not": { "required": ["access"] } },
+        "then": {
+          "properties": {
+            "address": { "properties": { "object_id": false, "method_id": false, "inputs": false } }
           }
         }
       }

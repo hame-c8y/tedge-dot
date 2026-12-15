@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use connector_modbus::ModbusConnector;
 use tedge_dot_sdk::{
-    Access, Connector, ConnectorConfig, DataType, Endianness, Mode, PointRef, Quality, Value,
-    WordOrder,
+    Access, Connector, ConnectorConfig, ConnectorError, DataType, Endianness, Mode, PointRef,
+    Quality, Value, WordOrder,
 };
 use tokio::net::TcpListener;
 use tokio_modbus::prelude::{ExceptionCode, Request, Response};
@@ -276,21 +276,68 @@ async fn silent_peer_fails_the_read_instead_of_hanging() {
         pref("second", Mode::Typed, Some(DataType::Uint16), Access::Read),
     ];
     let started = std::time::Instant::now();
-    let samples = connector.read_points(&device, &points).await.unwrap();
+    let lost = connector.read_points(&device, &points).await;
     let elapsed = started.elapsed();
 
-    // One timeout bounds the batch: the second point is reported without waiting again.
+    // One timeout ends the batch: the second point is not waited for as well.
     assert!(
         elapsed < std::time::Duration::from_secs(2),
         "read_points took {elapsed:?}, expected it to give up after ~250ms"
     );
-    assert_eq!(samples.len(), 2);
-    assert!(
-        samples.iter().all(|s| s.quality == Quality::Bad),
-        "every point of an unanswered batch must be bad: {samples:?}"
+    let Err(ConnectorError::LinkLost { samples, reason }) = lost else { panic!("{lost:?}") };
+    assert!(reason.contains("timed out"), "unexpected reason: {reason}");
+    assert_eq!(samples.len(), 1, "the point not read publishes nothing: {samples:?}");
+    assert_eq!(samples[0].quality, Quality::Bad);
+}
+
+/// A device that stops answering part-way through a poll has lost its link now, whatever was
+/// read before; a Modbus exception is an answer and costs only its own point.
+#[tokio::test]
+async fn a_device_that_stops_answering_part_way_loses_its_link() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 12];
+        while stream.read_exact(&mut request).await.is_ok() {
+            let mut answer = vec![request[0], request[1], 0, 0];
+            match request[9] {
+                0 => answer.extend([0, 5, request[6], 3, 2, 0, 42]),
+                1 => answer.extend([0, 3, request[6], 0x83, 2]), // illegal data address
+                _ => continue,                                    // silence
+            }
+            stream.write_all(&answer).await.unwrap();
+        }
+    });
+
+    let points: String = (0..4)
+        .map(|n| {
+            format!(
+                "[[device.point]]\nid = \"p{n}\"\ndatatype = \"uint16\"\n\
+                 address = {{ table = \"holding\", address = {n}, count = 1 }}\n"
+            )
+        })
+        .collect();
+    let toml = format!(
+        "[connector]\nprotocol = \"modbus\"\n[connection]\nrequest_timeout_s = 0.25\n\
+         [[device]]\nname = \"plc-1\"\ndefault_mode = \"typed\"\n\
+         protocol_address = {{ transport = \"tcp\", host = \"{}\", port = {}, unit_id = 1 }}\n{points}",
+        addr.ip(),
+        addr.port()
     );
-    let first = samples[0].error.as_deref().unwrap_or_default();
-    assert!(first.contains("timed out"), "unexpected error: {first}");
-    let second = samples[1].error.as_deref().unwrap_or_default();
-    assert!(second.contains("skipped"), "unexpected error: {second}");
+    let config: ConnectorConfig = toml::from_str(&toml).unwrap();
+    let mut connector = ModbusConnector::default();
+    connector.configure(&config).unwrap();
+    connector.connect().await.unwrap();
+
+    let refs: Vec<_> = (0..4)
+        .map(|n| pref(&format!("p{n}"), Mode::Typed, Some(DataType::Uint16), Access::Read))
+        .collect();
+    let lost = connector.read_points(&"plc-1".to_string(), &refs).await;
+    let Err(ConnectorError::LinkLost { samples, .. }) = lost else { panic!("{lost:?}") };
+    let read: Vec<_> = samples.iter().map(|s| (s.point.as_str(), s.quality)).collect();
+    assert_eq!(read, [("p0", Quality::Good), ("p1", Quality::Bad), ("p2", Quality::Bad)]);
+    assert!(samples[1].error.as_deref().unwrap().contains("exception"), "{samples:?}");
 }

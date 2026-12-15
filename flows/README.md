@@ -21,7 +21,7 @@ modules that run inside a mapper and are hot-reloaded without restarts.
 | Flow | Direction | Reads | Emits |
 | --- | --- | --- | --- |
 | [ot-measurement](ot-measurement/) | OT → thin-edge | `ot/<protocol>/sample/<point>` | `m/<type>` measurement, `m/<type>/meta` units (retained) |
-| [ot-alarm](ot-alarm/) | OT → thin-edge | `sample/<point>` (`meta.alarm`), `status/link` | `a/<type>` alarm, retained: raised and cleared |
+| [ot-alarm](ot-alarm/) | OT → thin-edge | `sample/<point>` (`meta.alarm`), `status/link` (the device's `meta.alarm`), `te/device/<device>//` | `a/<type>` alarm, retained: raised and cleared |
 | [ot-event](ot-event/) | OT → thin-edge | `sample/<point>` (`meta.event`) | `e/<type>` event |
 | [ot-alarm-series](ot-alarm-series/) | thin-edge → thin-edge | one `m/<group>` series (params) | `a/<type>` alarm, retained: raised and cleared |
 | [ot-event-series](ot-event-series/) | thin-edge → thin-edge | one `m/<group>` series (params) | `e/<type>` event |
@@ -149,7 +149,9 @@ meta     = { measurement = false, alarm = { type = "pump_fault", severity = "cri
 
 `ot-alarm` publishes the alarm, retained, while `when` holds — `equals` / `not_equals` a value or
 a list of values, `above` / `below` a number with an optional `hysteresis`; without `when`, while
-the value is `true` — and clears it with an empty retained message. `ot-event` raises an event on
+the value is `true` — and clears it with an empty retained message. `after = "5m"` raises it only
+once the condition has held that long, and `repeat_after = "10m"` limits how often a condition that
+comes and goes raises it again (both off unless set; see *Connection alarms*). `ot-event` raises an event on
 every change of the value or, with `when`, each time the condition starts to hold — or, with
 `every = true`, for every sample: what a signal whose samples are occurrences needs, such as an
 SNMP trap point, where two identical linkDown notifications are two events. `alarm` and
@@ -164,6 +166,39 @@ while the mapper runs; removing a whole device leaves its alarms standing). An a
 unique per device: when two points declare the same one, the first keeps it. An event, by contrast, takes the
 first reading after a restart as its baseline, so a restart never reports a change that did not
 happen — and a change made while the mapper was down is not reported.
+
+**Connection alarms.** A device declares an alarm on its own connection with the same table, in
+its own `meta`. `ot-alarm` evaluates it on the device's link status, whatever the protocol:
+
+```toml
+[[device]]
+name = "plc1"
+meta = { alarm = { type = "plc_offline", severity = "critical", after = "5m", repeat_after = "30m" } }
+```
+
+- A device without `meta.alarm` has no connection alarm.
+- The value is the link status: `connected`, `degraded` or `disconnected` (contract §8). Without
+  `when`, the alarm stands while the link is not `connected`, which includes a device that accepts
+  connections while every read fails, and clears at once when the device delivers again.
+  `when = { equals = "disconnected" }` limits it to failed connects.
+- The type defaults to `link_alarm`, the severity to `major` and the text to `Connection to
+  {device} is {value}: {reason}`. `{reason}` is the connector's reason. A list declares several
+  alarms, e.g. a `warning` for `degraded` and a `critical` one for `disconnected`.
+- `after` (default `"1m"` here) raises the alarm only once the connection has been lost for that
+  long without a break. The connector retries after 1, 2, 4, ... seconds up to every 60 s, so
+  `"30s"` is about five failed attempts and `"5m"` about ten (fewer when each one runs into its
+  timeout).
+- `repeat_after` (default `"10m"` here) is for a connection that keeps dropping: after an alarm,
+  the next one is raised 10 minutes later at the earliest, then 20, 40, ... up to `repeat_max`
+  (default `"24h"`). If the connection is still lost when the gap ends, the alarm is raised then.
+  A connection that holds for the length of the gap starts over. `"0"` turns the gap off.
+- A connection that is lost for good raises **one** alarm, which stands until it is back; it is
+  not repeated.
+- The alarm waits for the device's registration (`te/device/<device>//`). `ot-registration`
+  normally registers a device when it first connects; one that declares an alarm is registered
+  even if it never did.
+- It covers the connection to the device, not the connector: a stopped connector publishes no
+  link status, and shows as `down` in its own service health.
 
 Both flows act on the samples as published, so a point's reporting policy (`report`, see
 [Reducing data volume](../doc/reducing-data-volume.md#alarms-and-events)) applies to them too:

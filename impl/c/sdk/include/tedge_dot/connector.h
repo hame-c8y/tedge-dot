@@ -171,6 +171,16 @@ struct tdot_connector {
                        tdot_point_t *pt, const struct cJSON *arguments,
                        struct cJSON **outputs, char *err, size_t errlen);
 
+    /* Optional: whether the connection to a connected device still stands,
+     * for a device with nothing to read (write-only points and methods): no
+     * read of it ever fails, so only this can tell. Called on every tick, so
+     * report what the protocol library already knows rather than making a
+     * round trip. Returns 0, or -1 with err filled when the connection is gone
+     * (the runtime treats it as a failed read). NULL: such a device is not
+     * noticed to be lost. */
+    int (*check_device)(tdot_connector_t *self, tdot_device_t *dev, char *err,
+                        size_t errlen);
+
     /* Close one device's transport (frees device->proto). */
     void (*disconnect_device)(tdot_connector_t *self, tdot_device_t *dev);
 
