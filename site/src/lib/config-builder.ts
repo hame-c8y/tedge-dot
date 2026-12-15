@@ -34,12 +34,18 @@ function overlay(protocol: string, forLibrary: boolean) {
   // Rules that tie a point's keys together, such as OPC UA's method addressing.
   const point = { properties: { address: p.address }, ...(p.pointRules ? { allOf: p.pointRules } : {}) };
   if (forLibrary) return { properties: { point: { items: point } } };
+  // A device without libraries has only points of its own; with one, a point may patch a library's.
+  const own = p.ownPointRules && {
+    if: { properties: { points_from: { maxItems: 0 } } },
+    then: { properties: { point: { items: { allOf: p.ownPointRules } } } },
+  };
   return {
     properties: {
       connection: p.connection,
       device: {
         items: {
           properties: { protocol_address: p.protocol_address, point: { items: point } },
+          ...own,
         },
       },
     },

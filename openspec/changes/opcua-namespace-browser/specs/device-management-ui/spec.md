@@ -143,7 +143,10 @@ not in the namespace file, and the target's comments and other settings, SHALL b
 The editor SHALL report, at the field concerned, a value setting on a `call_method` point (the
 fields the contract excludes, such as `datatype`, `poll_interval`, `subscribe` or
 `meta.parameter`) and, for OPC UA, a method address key on another point or a variable address
-key on a method point, with the connectors' messages. Such a file SHALL NOT be saved.
+key on a method point, with the connectors' messages. Such a file SHALL NOT be saved. A point
+without `access` SHALL count as another point where it can't be a method: on a device without
+`points_from`, and anywhere when it sets `datatype` or `mode`. Otherwise the editor SHALL NOT report
+it, as it can patch a library's method point and inherit its access.
 
 #### Scenario: Interval on a method
 - **WHEN** a method point declares `poll_interval = "5s"`
@@ -152,6 +155,14 @@ key on a method point, with the connectors' messages. Such a file SHALL NOT be s
 #### Scenario: Method address on a read point
 - **WHEN** a point with `access = "read"` has `address = { object_id = "...", method_id = "..." }`
 - **THEN** the editor shows "applies only to a call_method point" at its `object_id`
+
+#### Scenario: Method address on a point without access
+- **WHEN** a library's point has `datatype = "bool"`, no `access` and `address = { object_id = "...", method_id = "..." }`
+- **THEN** the editor shows "applies only to a call_method point" at its `object_id`
+
+#### Scenario: Patch of a library's method point
+- **WHEN** a device with `points_from = ["pump"]` has a point with only the `id` of the library's method point and an `address` with another `object_id` and `method_id`
+- **THEN** the editor shows no problem there
 
 ### Requirement: Points from the editor
 The editor SHALL offer *Add points from namespace* on each device of an OPC UA connector file and
