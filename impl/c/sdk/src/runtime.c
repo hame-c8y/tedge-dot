@@ -136,6 +136,7 @@ static void wait_idle(rt_t *rt);
 static int conn_endpoint(void *ctx, const tdot_device_t *dev, char *buf, size_t len);
 static void rebuild_concurrency(rt_t *rt);
 static bool is_busy(const rt_t *rt, size_t index);
+static void beat(rt_t *rt);
 
 /* One whole line per call (log.h): every connector logs from its own threads. */
 static void logmsg(const char *level, const char *fmt, ...) {
@@ -489,7 +490,11 @@ static void connect_device(rt_t *rt, tdot_device_t *dev, bool initial) {
         dev->recovering = false;
         dev->backoff_s = 0;
     }
-    if (rt->conn->connect_device(rt->conn, dev, err, sizeof err) == 0) {
+    int rc = rt->conn->connect_device(rt->conn, dev, err, sizeof err);
+    /* Each attempt may take its whole timeout: several unreachable devices in
+     * a row are not a stall. */
+    beat(rt);
+    if (rc == 0) {
         dev->link_reason[0] = '\0';
         dev->reconnect_pending = false;
         dev->resubscribe_at = 0;

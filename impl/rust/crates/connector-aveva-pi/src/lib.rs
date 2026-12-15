@@ -267,6 +267,10 @@ impl Connector for AvevaPiConnector {
             .is_some_and(|d| d.delivery != Delivery::Snapshot)
     }
 
+    async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
+        Ok(()) // the devices share nothing: `reconnect` connects each
+    }
+
     async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
         let devices = self.devices.clone();
         let mut reports = Vec::with_capacity(devices.len());

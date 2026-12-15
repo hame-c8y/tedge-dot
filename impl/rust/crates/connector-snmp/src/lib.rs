@@ -257,7 +257,10 @@ impl Connector for SnmpConnector {
         self.push_disabled = true;
     }
 
-    async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
+    /// The sessions of an earlier connect are closed and the routes of the notifications set up. The
+    /// notification socket is bound by the first device's `reconnect`, so a socket that cannot be
+    /// bound is each device's reason.
+    async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
         self.stop_listener().await;
         self.sessions.clear();
         self.write_sessions.clear();
@@ -286,19 +289,14 @@ impl Connector for SnmpConnector {
             ..Routes::default()
         };
 
-        // No notification point, no socket: the packaged default configuration has no device,
-        // and must not take port 162 from a host's own trap receiver just by being installed.
-        let listening = if self.wants_listener() {
-            self.start_listener()
-        } else {
-            Ok(())
-        };
+        Ok(())
+    }
+
+    async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
+        self.begin_connect().await?;
         let mut reports = Vec::with_capacity(self.devices.len());
-        for index in 0..self.devices.len() {
-            reports.push(match &listening {
-                Ok(()) => self.attach(index).await,
-                Err(e) => self.report(index, LinkStatus::Disconnected, Some(e.clone())),
-            });
+        for name in self.devices.iter().map(|d| d.name.clone()).collect::<Vec<_>>() {
+            reports.push(self.reconnect(&name).await?);
         }
         Ok(reports)
     }
@@ -405,7 +403,10 @@ impl Connector for SnmpConnector {
         // starts from a fresh socket.
         self.sessions.remove(&index);
         self.write_sessions.remove(&index);
-        if self.wants_listener()
+        // No notification point, no socket: the packaged default configuration has no device,
+        // and must not take port 162 from a host's own trap receiver just by being installed.
+        // Only a device with notification points depends on it, as in the C build.
+        if self.wants_listener(index)
             && self.listener.as_ref().is_none_or(|task| task.is_finished())
         {
             self.stop_listener().await;
@@ -509,10 +510,10 @@ impl SnmpConnector {
         }
     }
 
-    /// Whether the notification socket is needed: some device has a trap or varbind point, and
-    /// this is the service rather than a CLI read or write (which would steal the service's port).
-    fn wants_listener(&self) -> bool {
-        !self.push_disabled && self.devices.iter().any(Device::has_notifications)
+    /// Whether a device needs the notification socket: it has a trap or varbind point, and this
+    /// is the service rather than a CLI read or write (which would steal the service's port).
+    fn wants_listener(&self, index: usize) -> bool {
+        !self.push_disabled && self.devices[index].has_notifications()
     }
 
     fn start_listener(&mut self) -> Result<(), String> {

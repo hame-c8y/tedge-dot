@@ -1,7 +1,8 @@
 //! The link status of a connect or reconnect that `operation_timeout` cuts off (contract §8.1):
 //! the attempt failed, so it publishes `disconnected` with the reason, as an attempt the module
-//! reports as failed does. One timeout covers the connect of every device, so each configured
-//! device gets a status from it.
+//! reports as failed does. A module that connects its devices one at a time (`begin_connect`) has
+//! the timeout bound each of them, so one that cannot be reached leaves the others' statuses
+//! alone; for the others it covers the connect of every device, so each gets a status from it.
 
 use async_trait::async_trait;
 use ot_conformance::broker::BrokerHandle;
@@ -29,7 +30,8 @@ struct Plant {
 struct Mock {
     plant: Arc<Mutex<Plant>>,
     devices: Vec<String>,
-    /// Implement `reconnect`; otherwise the runtime falls back to a full `connect`.
+    /// Implement `begin_connect` and `reconnect`; otherwise the runtime connects all the devices
+    /// with `connect`.
     per_device: bool,
     started: bool,
 }
@@ -70,6 +72,13 @@ impl Connector for Mock {
             features: vec![],
             subscribe: false,
         }
+    }
+
+    async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
+        if !self.per_device {
+            return Err(ConnectorError::Unsupported("begin_connect".into()));
+        }
+        Ok(())
     }
 
     async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
@@ -229,21 +238,56 @@ fn assert_timed_out(link: &serde_json::Value, what: &str) {
     assert!(reason.contains(&format!("{what} did not return within")), "{link}");
 }
 
-/// One unreachable device uses up the timeout all devices share: each still gets a status, and
-/// the reachable one recovers on its own.
+/// A device that cannot be reached costs the others nothing but its own timeout: they are
+/// connected, and never `disconnected`, at startup and after a reload that adds one.
 #[tokio::test]
-async fn a_timed_out_initial_connect_reports_every_device() {
-    let (_plant, connector) = mock(&["b"], true);
+async fn an_unreachable_device_leaves_the_others_connected() {
+    let (_plant, connector) = mock(&["b", "c"], true);
+    let running = Running::start("each", connector, |port| {
+        config_text(port, "bench", &["b", "a"], "{}", "{}")
+    })
+    .await;
+    running.wait_links("a", 1).await;
+    assert_eq!(running.statuses("b"), ["disconnected"]);
+    assert_timed_out(&running.links("b")[0], "connect");
+
+    let text = config_text(running.broker.port(), "bench", &["c", "b", "a"], "{}", "{}");
+    std::fs::write(&running.path, text).unwrap();
+    running.reload.notify_one();
+    running.wait_links("a", 2).await;
+    assert_timed_out(&running.links("c")[0], "connect");
+    // Nothing is read of a device whose connect failed.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(running.statuses("a"), ["connected", "connected"]);
+    assert_eq!(running.statuses("c"), ["disconnected"]);
+    let sampled = |device: &str| {
+        let topic = format!("te/device/{device}/ot/bench/sample/p");
+        running.broker.records_from(0).iter().any(|r| r.topic == topic)
+    };
+    assert!(sampled("a"));
+    assert!(!sampled("b") && !sampled("c"), "a device waiting for its reconnect is not read");
+    running.stop().await;
+}
+
+/// A module that can only connect its devices together: one unreachable device uses up the
+/// timeout they share, so each gets a status from it, and the reachable one recovers on its own
+/// once the module can connect again.
+#[tokio::test]
+async fn a_timed_out_connect_of_all_devices_reports_every_one() {
+    let (plant, connector) = mock(&["b"], false);
     let running = Running::start("initial", connector, |port| {
         config_text(port, "bench", &["b", "a"], "{}", "{}")
     })
     .await;
-    running.wait_links("a", 2).await;
+    running.wait_links("a", 1).await;
     running.wait_links("b", 1).await;
-    assert_eq!(running.statuses("a"), ["disconnected", "connected"]);
-    assert_eq!(running.statuses("b"), ["disconnected"]);
     assert_timed_out(&running.links("a")[0], "connect");
     assert_timed_out(&running.links("b")[0], "connect");
+    plant.lock().unwrap().unreachable.clear();
+    running.wait_links("a", 2).await;
+    running.wait_links("b", 2).await;
+    assert_eq!(running.statuses("a"), ["disconnected", "connected"]);
+    assert_eq!(running.statuses("b"), ["disconnected", "connected"]);
     running.stop().await;
 }
 

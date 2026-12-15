@@ -860,6 +860,10 @@ impl Connector for OpcuaConnector {
         }
     }
 
+    async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
+        Ok(()) // the devices share nothing: `reconnect` connects each
+    }
+
     async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
         let names: Vec<String> = self.devices.keys().cloned().collect();
         let mut reports = Vec::new();
