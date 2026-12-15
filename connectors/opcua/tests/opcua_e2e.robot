@@ -50,8 +50,9 @@ ${PUSH_ONLY_LINK_TOPIC}     te/device/${PUSH_ONLY_DEVICE}/ot/${PROTOCOL}/status/
 # Structured values, array elements and extra built-in types (openspec opcua-custom-datatypes).
 ${STRUCT_DEVICE}            opc3
 ${STRUCT_PREFIX}            te/device/${STRUCT_DEVICE}/ot/${PROTOCOL}/sample
-# Long enough for several reconnect attempts to fail (1s, 2s, 4s and 8s apart).
-${LONG_OUTAGE}              20s
+# Long enough for three reconnect attempts to fail (1s, 2s and 4s apart), and no longer: the
+# next one, which finds the server again, comes 8s after the third.
+${LONG_OUTAGE}              8s
 # A device whose only point is written, never read (see connector.toml).
 ${WRITE_ONLY_DEVICE}        opcw
 # A device that polls hourly but samples its pushed point every 200 ms (sampling_interval).
@@ -350,11 +351,9 @@ Push-Only Device Recovers After A Long Server Outage
     ...                link.)
     [Tags]    requires:subscribe
     Wait For Message Containing    ${PUSH_ONLY_SAMPLE_PREFIX}/ticks    "quality"    timeout=${SAMPLE_TIMEOUT}
-    # Marks are taken before each action: `docker stop` only returns once the simulator is gone
-    # (it ignores SIGTERM, so after the grace period), and a runtime may publish `connected`
-    # before the first pushed sample arrives.
+    # Marks are taken before each action: the connector may react before the action returns.
     ${mark}=    Get Message Mark
-    Stop Stack Service    simulator
+    Kill Stack Service    simulator
     Wait For Fresh Message With Field    ${PUSH_ONLY_LINK_TOPIC}    status    degraded    disconnected
     ...    timeout=${SAMPLE_TIMEOUT}    since=${mark}
     Sleep    ${LONG_OUTAGE}
