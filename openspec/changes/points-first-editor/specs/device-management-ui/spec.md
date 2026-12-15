@@ -57,18 +57,24 @@ security choice.
 - **WHEN** a user edits the repository entry of `opcua-pump.toml` under Management
 - **THEN** the form shows the devices, the points table, the point panel and the settings drawers as on the OT connectors tab, without the Last value column or device states
 
-#### Scenario: Security choice
-- **WHEN** a user opens the security of an OPC UA device in Device settings
-- **THEN** the choices are *Not set*, `None`, then `Basic256Sha256`, `Aes128_Sha256_RsaOaep` and
+#### Scenario: Address without opening anything
+- **WHEN** a user opens an OPC UA file whose device has `endpoint = "opc.tcp://192.168.0.20:4840/"`
+- **THEN** the line above the device's points shows `opc.tcp://192.168.0.20:4840/` without any
+  drawer or section being opened
+
+#### Scenario: Security dropdowns
+- **WHEN** a user opens the security of an OPC UA device in Device settings, or the default
+  security in Connector settings
+- **THEN** each is one dropdown whose choices are *Not set*, `None`, then `Basic256Sha256`, `Aes128_Sha256_RsaOaep` and
   `Aes256_Sha256_RsaPss` each with Sign and with Sign and encrypt, then `Basic128Rsa15` and
   `Basic256` with each mode, marked as deprecated, and the hint says which policy and mode apply
   when it is not set
 
-#### Scenario: Pair written as two keys
+#### Scenario: None sets the mode
 - **WHEN** a device has `security_policy = "Basic256Sha256"` and `security_mode = "sign"`, and the user chooses `None`
 - **THEN** the device holds `security_policy = "None"` and `security_mode = "none"`
 
-#### Scenario: Deprecated policy
+#### Scenario: Deprecated policy opens the settings
 - **WHEN** a user chooses `Basic256` with Sign for a device without `allow_deprecated_security`
 - **THEN** Device settings show the error at the security choice and open their Advanced fold, with the switch that allows deprecated security
 
