@@ -11,3 +11,5 @@ BO_ 416 ENGINE_STATUS: 8 Vector__XXX
  SG_ COOLANT_TEMP : 16|8@1- (1,0) [-128|127] "degC" Vector__XXX
  SG_ BRAKE_ACTIVE : 24|1@1+ (1,0) [0|1] "" Vector__XXX
 
+BO_ 417 SILENT_STATUS: 8 Vector__XXX
+ SG_ LEVEL : 0|8@1+ (1,0) [0|255] "" Vector__XXX

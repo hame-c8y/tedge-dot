@@ -164,6 +164,13 @@ Stop Stack Service
     [Arguments]    ${service}
     Run Compose    stop ${service}
 
+Kill Stack Service
+    [Documentation]    SIGKILL one service of the stack, so it is gone when this returns: a test
+    ...    that times what follows cannot use `Stop Stack Service`, which waits out the grace
+    ...    period of a service that ignores SIGTERM. Start it again with `Start Stack Service`.
+    [Arguments]    ${service}
+    Run Compose    kill ${service}
+
 Start Stack Service
     [Documentation]    Start a service stopped with `Stop Stack Service`.
     [Arguments]    ${service}

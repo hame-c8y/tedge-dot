@@ -136,6 +136,7 @@ static void wait_idle(rt_t *rt);
 static int conn_endpoint(void *ctx, const tdot_device_t *dev, char *buf, size_t len);
 static void rebuild_concurrency(rt_t *rt);
 static bool is_busy(const rt_t *rt, size_t index);
+static void beat(rt_t *rt);
 
 /* One whole line per call (log.h): every connector logs from its own threads. */
 static void logmsg(const char *level, const char *fmt, ...) {
@@ -336,8 +337,6 @@ static void publish_link_status(rt_t *rt, tdot_device_t *dev) {
     const char *name = dev->link == TDOT_LINK_CONNECTED   ? "connected"
                        : dev->link == TDOT_LINK_DEGRADED  ? "degraded"
                                                           : "disconnected";
-    char ts[40];
-    tdot_now_rfc3339(ts, sizeof ts);
     char topic[256];
     snprintf(topic, sizeof topic, "te/device/%s/ot/%s/status/link", dev->name,
              rt->cfg->protocol);
@@ -363,8 +362,8 @@ static void publish_link_status(rt_t *rt, tdot_device_t *dev) {
         else
             cJSON_Delete(meta);
     }
-    cJSON_AddStringToObject(obj, "since", ts);
-    if (dev->link != TDOT_LINK_CONNECTED && dev->link_reason[0])
+    cJSON_AddStringToObject(obj, "since", dev->link_since);
+    if (dev->link != TDOT_LINK_CONNECTED)
         cJSON_AddStringToObject(obj, "reason", dev->link_reason);
     /* Optional device descriptor from the module (contract status schema
      * `info`); the registration flow forwards it into a twin fragment. */
@@ -385,6 +384,12 @@ static void publish_link_status(rt_t *rt, tdot_device_t *dev) {
     cJSON_Delete(obj);
 }
 
+/* Record why the link is about to be degraded or disconnected. */
+static void set_link_reason(tdot_device_t *dev, const char *reason, const char *fallback) {
+    snprintf(dev->link_reason, sizeof dev->link_reason, "%s",
+             reason && reason[0] ? reason : fallback);
+}
+
 static void publish_link(rt_t *rt, tdot_device_t *dev, tdot_link_t status) {
     /* A device that is not connected leaves the samples of grouped output
      * (its slots are stale) until it is again. */
@@ -393,10 +398,16 @@ static void publish_link(rt_t *rt, tdot_device_t *dev, tdot_link_t status) {
     if (dev->link == status)
         return;
     dev->link = status;
-    logmsg("info", "device %s: link %s", dev->name,
-           status == TDOT_LINK_CONNECTED  ? "connected"
-           : status == TDOT_LINK_DEGRADED ? "degraded"
-                                          : "disconnected");
+    if (status != dev->link_published) {
+        dev->link_published = status;
+        tdot_now_rfc3339(dev->link_since, sizeof dev->link_since);
+    }
+    if (status == TDOT_LINK_CONNECTED)
+        logmsg("info", "device %s: link connected", dev->name);
+    else
+        logmsg("warn", "device %s: link %s: %s", dev->name,
+               status == TDOT_LINK_DEGRADED ? "degraded" : "disconnected",
+               dev->link_reason);
     publish_link_status(rt, dev);
 }
 
@@ -468,8 +479,18 @@ static void schedule_reconnect(tdot_device_t *dev) {
     dev->reconnect_at = tdot_mono() + dev->backoff_s;
 }
 
+/* Whether no point of the device is ever read: write-only points and methods
+ * (or no point at all). */
+static bool nothing_to_read(const tdot_device_t *dev) {
+    for (size_t k = 0; k < dev->npoints; k++)
+        if (dev->points[k].access & TDOT_ACCESS_READ)
+            return false;
+    return true;
+}
+
 /* The device's transport works again: a healthy read (or, for a push-only
- * device, a live subscription) publishes `connected` and ends the recovery,
+ * device, a live subscription, and for one with nothing to read the reconnect
+ * itself) publishes `connected` and ends the recovery,
  * resetting the backoff. */
 static void link_healthy(rt_t *rt, tdot_device_t *dev) {
     dev->recovering = false;
@@ -480,7 +501,8 @@ static void link_healthy(rt_t *rt, tdot_device_t *dev) {
 /* Connect a device. `initial` is the connect of a startup or a reload, which
  * publishes `connected` at once; a reconnect (§8.1) does not -- the transport
  * may connect while every read still fails, and only a healthy read publishes
- * `connected`, which is what keeps the link from flapping. A failed attempt
+ * `connected`, which is what keeps the link from flapping. A device with
+ * nothing to read has no read to wait for, so its reconnect does. A failed attempt
  * publishes `disconnected`: that status means a connect failed. */
 static void connect_device(rt_t *rt, tdot_device_t *dev, bool initial) {
     char err[TDOT_REASON_MAX] = "";
@@ -489,14 +511,17 @@ static void connect_device(rt_t *rt, tdot_device_t *dev, bool initial) {
         dev->recovering = false;
         dev->backoff_s = 0;
     }
-    if (rt->conn->connect_device(rt->conn, dev, err, sizeof err) == 0) {
-        dev->link_reason[0] = '\0';
+    int rc = rt->conn->connect_device(rt->conn, dev, err, sizeof err);
+    /* Each attempt may take its whole timeout: several unreachable devices in
+     * a row are not a stall. */
+    beat(rt);
+    if (rc == 0) {
         dev->reconnect_pending = false;
         dev->resubscribe_at = 0;
         /* What was published before the link dropped may be long stale. */
         reset_device_reports(dev);
         arm_subscriptions(rt, dev);
-        if (initial || !dev->recovering) {
+        if (initial || !dev->recovering || nothing_to_read(dev)) {
             link_healthy(rt, dev);
         } else {
             /* The next attempt, should the reads still fail. */
@@ -513,7 +538,7 @@ static void connect_device(rt_t *rt, tdot_device_t *dev, bool initial) {
     } else {
         clear_subscriptions(rt, dev);
         logmsg("warn", "device %s: connect failed: %s", dev->name, err);
-        snprintf(dev->link_reason, sizeof dev->link_reason, "%s", err);
+        set_link_reason(dev, err, "connect failed");
         publish_link(rt, dev, TDOT_LINK_DISCONNECTED);
         dev->reconnect_pending = true;
         dev->recovering = true;
@@ -525,15 +550,16 @@ static void connect_device(rt_t *rt, tdot_device_t *dev, bool initial) {
 }
 
 /* A read or a heartbeat failed at the transport, or a whole pass came back
- * bad (contract §8.1): a connected device goes `degraded` (one that is not
+ * bad (contract §8.1), for `reason`: a connected device goes `degraded` (one that is not
  * connected keeps its status), its transport is released, and it is not
  * polled again until it has been reconnected. */
-static void link_lost(rt_t *rt, tdot_device_t *dev) {
+static void link_lost(rt_t *rt, tdot_device_t *dev, const char *reason) {
     clear_subscriptions(rt, dev);
     rt->conn->disconnect_device(rt->conn, dev);
-    if (dev->link == TDOT_LINK_CONNECTED)
+    if (dev->link == TDOT_LINK_CONNECTED) {
+        set_link_reason(dev, reason, "no point could be read");
         publish_link(rt, dev, TDOT_LINK_DEGRADED);
-    else
+    } else
         tdot_batcher_set_stale(rt->batcher, (size_t)(dev - rt->cfg->devices), true,
                                mono_ns());
     schedule_reconnect(dev);
@@ -1810,6 +1836,17 @@ static int try_configure(rt_t *rt, tdot_config_t *candidate, char *reason,
 static void commit_config(rt_t *rt, tdot_config_t *candidate) {
     if (rt->batcher)
         tdot_batcher_flush_all(rt->batcher, publish_measurement, rt);
+    /* A device that comes back with the status it had keeps its `since`. */
+    for (size_t i = 0; i < candidate->ndevices; i++) {
+        tdot_device_t *dev = &candidate->devices[i];
+        for (size_t k = 0; k < rt->cfg->ndevices; k++) {
+            const tdot_device_t *old = &rt->cfg->devices[k];
+            if (strcmp(old->name, dev->name) != 0)
+                continue;
+            dev->link_published = old->link_published;
+            memcpy(dev->link_since, old->link_since, sizeof dev->link_since);
+        }
+    }
     tdot_config_replace(rt->cfg, candidate);
     rebuild_batcher(rt);
     rebuild_concurrency(rt);
@@ -2087,6 +2124,7 @@ static void report_pass(rt_t *rt, const run_ctl_t *ctl) {
          * module delivers while it reads) lower the bound from here on. */
         dev->report_next = INT64_MAX;
         bool transport_down = false;
+        char down_reason[TDOT_ERR_MAX] = "";
         size_t bad = 0, read = 0;
         /* One read time for the pass (contract §5.4), as the poll pass of a
          * module that reads one point per call: timed at its first read's
@@ -2135,8 +2173,10 @@ static void report_pass(rt_t *rt, const run_ctl_t *ctl) {
             read++;
             if (s.quality == TDOT_Q_BAD)
                 bad++;
-            if (rc != 0)
+            if (rc != 0) {
                 transport_down = true;
+                snprintf(down_reason, sizeof down_reason, "%s", s.error);
+            }
         }
         /* The pass saw every point only if it ran to the end; after a transport
          * failure the rest were not looked at, so look at them next time. */
@@ -2151,7 +2191,7 @@ static void report_pass(rt_t *rt, const run_ctl_t *ctl) {
         if (read > 0)
             judge_pass(dev, dev->reported, n, !transport_down && read > bad);
         if (transport_down)
-            link_lost(rt, dev);
+            link_lost(rt, dev, down_reason);
         else if (read > bad)
             link_healthy(rt, dev);
     }
@@ -2161,6 +2201,9 @@ static void report_pass(rt_t *rt, const run_ctl_t *ctl) {
 typedef struct {
     size_t polled, bad;
     bool transport_down;
+    /* Why: the failure that took the transport down, else the first bad
+     * sample's error. */
+    char reason[TDOT_ERR_MAX];
 } poll_pass_t;
 
 /* Publish one polled reading -- read_point's or read_points' result for `pt`,
@@ -2187,8 +2230,11 @@ static void take_reading(rt_t *rt, tdot_device_t *dev, tdot_point_t *pt,
     hold_reading(pt, s);
     emit_sample(rt, dev, pt, s, read_ms);
     pass->polled++;
-    if (s->quality == TDOT_Q_BAD)
+    if (s->quality == TDOT_Q_BAD) {
         pass->bad++;
+        if (rc != 0 || !pass->reason[0])
+            snprintf(pass->reason, sizeof pass->reason, "%s", s->error);
+    }
     if (rc != 0)
         pass->transport_down = true;
 }
@@ -2563,6 +2609,13 @@ static void check_jobs(rt_t *rt) {
                    "%.0fs): the protocol call is stuck",
                    dev->name, (double)(now_ms - stamp) / 1000.0,
                    rt->cfg->operation_timeout_s);
+            if (dev->link == TDOT_LINK_CONNECTED) {
+                char reason[TDOT_ERR_MAX];
+                snprintf(reason, sizeof reason,
+                         "a read has not returned for %.0fs (operation_timeout %.0fs)",
+                         (double)(now_ms - stamp) / 1000.0, rt->cfg->operation_timeout_s);
+                set_link_reason(dev, reason, "");
+            }
             publish_link(rt, dev, TDOT_LINK_DEGRADED);
         }
     }
@@ -2670,7 +2723,7 @@ static void finish_pass(rt_t *rt, tdot_device_t *dev, const poll_pass_t *pass, s
     if (pass->transport_down) {
         /* Before link_lost puts the pushed points back on the poll. */
         skip_unread(dev, n, now);
-        link_lost(rt, dev);
+        link_lost(rt, dev, pass->reason);
         return;
     }
     if (pass->polled == 0)
@@ -2684,9 +2737,11 @@ static void finish_pass(rt_t *rt, tdot_device_t *dev, const poll_pass_t *pass, s
     if (pass->bad < pass->polled)
         link_healthy(rt, dev);
     else if (dev->npushed == 0)
-        link_lost(rt, dev);
-    else if (dev->link == TDOT_LINK_CONNECTED)
+        link_lost(rt, dev, pass->reason);
+    else if (dev->link == TDOT_LINK_CONNECTED) {
+        set_link_reason(dev, pass->reason, "no point could be read");
         publish_link(rt, dev, TDOT_LINK_DEGRADED);
+    }
 }
 
 /* Run one connector to completion. Assumes the mosquitto library is already
@@ -2858,7 +2913,7 @@ static int run_connector(tdot_connector_t *conn, tdot_config_t *cfg,
                     if (drained == 0 && !polled)
                         link_healthy(&rt, dev);
                     else if (drained != 0 && !polled)
-                        link_lost(&rt, dev);
+                        link_lost(&rt, dev, "push delivery is down");
                     else if (drained != 0) {
                         logmsg("warn",
                                "device %s: push delivery is down; polling its points "
@@ -2868,6 +2923,11 @@ static int run_connector(tdot_connector_t *conn, tdot_config_t *cfg,
                         dev->resubscribe_at = tdot_mono() + BACKOFF_INITIAL_S;
                     }
                 }
+            }
+            if (rt.conn->check_device && nothing_to_read(dev)) {
+                char err[TDOT_REASON_MAX] = "";
+                if (rt.conn->check_device(rt.conn, dev, err, sizeof err) != 0)
+                    link_lost(&rt, dev, err[0] ? err : "connection lost");
             }
         }
 

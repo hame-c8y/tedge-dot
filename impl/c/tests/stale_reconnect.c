@@ -106,7 +106,7 @@ int main(void) {
           last_measurement);
 
     /* The link drops and comes back; nothing has been read since. */
-    link_lost(&rt, dev);
+    link_lost(&rt, dev, "connection reset");
     CHECK(dev->link == TDOT_LINK_DEGRADED && dev->reconnect_pending,
           "a lost link is degraded and waits for its reconnect");
     connect_device(&rt, dev, false);

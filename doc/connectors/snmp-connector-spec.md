@@ -203,7 +203,7 @@ with `bulk = false` — goes in a GET batch. Per batch:
 | --- | --- |
 | Response, error-status 0 | one per point; an exception or a varbind naming another OID is `bad` |
 | error-status ≠ 0 (v1 `noSuchName`, …) | v2c/v3: the whole batch `bad` with the error. v1: the point at `error-index` is `bad`, and the remaining points are re-requested without it (at most once per point per cycle) |
-| timeout after `retries` | whole batch `bad` with the reason, and the cycle's remaining batches are reported `bad` unasked (a device that stopped answering must not cost one timeout per batch). Every sample of the device is then `bad`, which is what degrades the link and starts the runtime's reconnect/backoff |
+| timeout after `retries` | whole batch `bad` with the reason, and the cycle's remaining batches are reported `bad` unasked (a device that stopped answering must not cost one timeout per batch). The link is `degraded` at once, even when an earlier batch was read, and the runtime reconnects with backoff |
 | v3 auth/USM failure | whole batch `bad`, transport error |
 
 Rust wraps every `AsyncSession` call in `tokio::time::timeout(request_timeout)` and re-sends up to

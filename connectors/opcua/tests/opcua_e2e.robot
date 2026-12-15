@@ -50,9 +50,11 @@ ${PUSH_ONLY_LINK_TOPIC}     te/device/${PUSH_ONLY_DEVICE}/ot/${PROTOCOL}/status/
 # Structured values, array elements and extra built-in types (openspec opcua-custom-datatypes).
 ${STRUCT_DEVICE}            opc3
 ${STRUCT_PREFIX}            te/device/${STRUCT_DEVICE}/ot/${PROTOCOL}/sample
-# Longer than async-opcua's own session retries (1s, 2s and 4s apart), after which the client's
-# event loop ends.
-${LONG_OUTAGE}              20s
+# Long enough for three reconnect attempts to fail (1s, 2s and 4s apart), and no longer: the
+# next one, which finds the server again, comes 8s after the third.
+${LONG_OUTAGE}              8s
+# A device whose only point is written, never read (see connector.toml).
+${WRITE_ONLY_DEVICE}        opcw
 # A device that polls hourly but samples its pushed point every 200 ms (sampling_interval).
 ${SAMPLING_DEVICE}          opc3
 ${SAMPLING_SAMPLE_PREFIX}   te/device/${SAMPLING_DEVICE}/ot/${PROTOCOL}/sample
@@ -341,19 +343,17 @@ Push Delivery Recovers From A Silent Server
     [Teardown]    Run Keyword And Ignore Error    Thaw Stack Service    simulator
 
 Push-Only Device Recovers After A Long Server Outage
-    [Documentation]    The reported failure. A device whose points are all pushed makes no
-    ...                reads, so only the session itself can reveal an outage. async-opcua
-    ...                re-establishes a dropped session a few times (1s, 2s, 4s apart) and then
-    ...                ends its event loop without telling anyone: an outage longer than that left
-    ...                the Rust connector silent for good behind a `connected` link. The link
-    ...                must drop, and push must come back once the server does.
+    [Documentation]    A device whose points are all pushed makes no reads, so only the session
+    ...                itself can reveal an outage. The link must drop, the runtime must keep
+    ...                trying to reconnect however long the outage lasts, and push must come back
+    ...                once the server does. (The Rust client once gave up after its own retries
+    ...                without telling anyone, and left the device silent behind a `connected`
+    ...                link.)
     [Tags]    requires:subscribe
     Wait For Message Containing    ${PUSH_ONLY_SAMPLE_PREFIX}/ticks    "quality"    timeout=${SAMPLE_TIMEOUT}
-    # Marks are taken before each action: `docker stop` only returns once the simulator is gone
-    # (it ignores SIGTERM, so after the grace period), and a runtime may publish `connected`
-    # before the first pushed sample arrives.
+    # Marks are taken before each action: the connector may react before the action returns.
     ${mark}=    Get Message Mark
-    Stop Stack Service    simulator
+    Kill Stack Service    simulator
     Wait For Fresh Message With Field    ${PUSH_ONLY_LINK_TOPIC}    status    degraded    disconnected
     ...    timeout=${SAMPLE_TIMEOUT}    since=${mark}
     Sleep    ${LONG_OUTAGE}
@@ -363,6 +363,51 @@ Push-Only Device Recovers After A Long Server Outage
     Sample Should Be Good    ${payload}
     Wait For Fresh Message With Field    ${PUSH_ONLY_LINK_TOPIC}    status    connected
     ...    timeout=${SAMPLE_TIMEOUT}    since=${mark}
+    [Teardown]    Run Keyword And Ignore Error    Start Stack Service    simulator
+
+A Stopped Server Is Reported The Same Way On Every Device
+    [Documentation]    Contract §8, the same for both builds and for each way a device can be used:
+    ...                with polled points (opc1), with pushed points only (opc2) and with nothing to
+    ...                read (opcw). Within seconds of the server going away the link is `degraded`,
+    ...                and once the first reconnect, 1 s later, has failed it is `disconnected`.
+    ...                Both say why and since when. Once the server is back the device is
+    ...                `connected` again and takes writes.
+    [Tags]    requires:subscribe
+    @{devices}=    Create List    ${DEVICE}    ${PUSH_ONLY_DEVICE}    ${WRITE_ONLY_DEVICE}
+    FOR    ${device}    IN    @{devices}
+        Wait For Message Containing    te/device/${device}/ot/${PROTOCOL}/status/link
+        ...    "connected"    timeout=${READY_TIMEOUT}
+    END
+    Wait For Message Containing    ${PUSH_ONLY_SAMPLE_PREFIX}/ticks    "quality"    timeout=${SAMPLE_TIMEOUT}
+    ${mark}=    Get Message Mark
+    Kill Stack Service    simulator
+    FOR    ${device}    IN    @{devices}
+        ${topic}=    Set Variable    te/device/${device}/ot/${PROTOCOL}/status/link
+        ${degraded}=    Wait For Fresh Message With Field    ${topic}    status
+        ...    connected    degraded    disconnected    timeout=5    since=${mark}
+        Link Should Have Reason    ${degraded}    degraded
+        ${disconnected}=    Wait For Fresh Message With Field    ${topic}    status    disconnected
+        ...    timeout=15    since=${mark}
+        Link Should Have Reason    ${disconnected}    disconnected
+        ${seconds}=    Seconds Between Links    ${degraded}    ${disconnected}
+        Should Be True    0.9 <= ${seconds} <= 10
+        ...    ${device}: `disconnected` follows the first reconnect, 1 s after `degraded`: ${seconds}s
+    END
+    ${mark}=    Get Message Mark
+    Start Stack Service    simulator
+    FOR    ${device}    IN    @{devices}
+        ${connected}=    Wait For Fresh Message With Field    te/device/${device}/ot/${PROTOCOL}/status/link
+        ...    status    connected    degraded    timeout=${RECOVERY_TIMEOUT}    since=${mark}
+        ${link}=    Evaluate    json.loads($connected)    modules=json
+        Should Be Equal    ${link}[status]    connected
+        Dictionary Should Not Contain Key    ${link}    reason
+    END
+    Publish Message    te/device/${WRITE_ONLY_DEVICE}/ot/${PROTOCOL}/cmd/write/after-outage
+    ...    {"status":"init","point":"setpoint","value":0}    retain=${True}
+    Wait For Message Containing    te/device/${WRITE_ONLY_DEVICE}/ot/${PROTOCOL}/cmd/write/after-outage
+    ...    "successful"    timeout=${SAMPLE_TIMEOUT}
+    Publish Message    te/device/${WRITE_ONLY_DEVICE}/ot/${PROTOCOL}/cmd/write/after-outage
+    ...    ${EMPTY}    retain=${True}
     [Teardown]    Run Keyword And Ignore Error    Start Stack Service    simulator
 
 A Disabled Point Is Never Subscribed
@@ -909,6 +954,24 @@ An Aggregated Point Publishes Its Mean And Maximum With Their Units
     Should Be Equal    ${units}    ${{ {'opcua.ticks_max': {'unit': 's'}, 'opcua.ticks_mean': {'unit': 's'}} }}
 
 *** Keywords ***
+Link Should Have Reason
+    [Documentation]    The link status is `status`, and says why and since when (contract §8).
+    [Arguments]    ${payload}    ${status}
+    ${link}=    Evaluate    json.loads($payload)    modules=json
+    Should Be Equal    ${link}[status]    ${status}
+    Should Not Be Empty    ${link}[reason]
+    Should Not Be Empty    ${link}[since]
+
+Seconds Between Links
+    [Documentation]    How long after the first link status began the second one did.
+    [Arguments]    ${first}    ${second}
+    ${from}=    Get Json Field    ${first}    since
+    ${to}=    Get Json Field    ${second}    since
+    ${seconds}=    Evaluate
+    ...    (datetime.datetime.fromisoformat($to[:-1]) - datetime.datetime.fromisoformat($from[:-1])).total_seconds()
+    ...    modules=datetime
+    RETURN    ${seconds}
+
 A Whole Burst Should Arrive In Layers
     [Documentation]    Some burst n arrived whole on the frame topic, each of its values in its own
     ...                message with both reads of the node, and all message times strictly increase.

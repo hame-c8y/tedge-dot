@@ -1490,7 +1490,18 @@ labels live here rather than in the sample envelope.
   fragment name marks the device with that fragment instead of the flow's default
   (`c8y_IsDevice`), and `false` publishes no marker for the device.
 
-  with `status` ∈ `{"connected","disconnected","degraded"}` and an optional `reason`.
+  `status` is one of `connected`, `degraded` and `disconnected`, as defined below.
+
+  `since` is when the device entered that status, and is always present. Publishing the same
+  status again (after a configuration change, or to a broker that lost its retained messages)
+  keeps it, so a consumer can tell how long a device has been down from the latest message
+  alone. A restart of the connector starts a new one: the connector does not know how long the
+  status held before.
+
+  `reason` says why the device is not `connected`: the error of the failed connect or read. It
+  is always present with `degraded` and `disconnected`, and absent with `connected`. It is text
+  for a person to read, and its wording depends on the protocol library, so a consumer MUST NOT
+  match on it.
 
 #### Link status on a lost connection
 
@@ -1499,7 +1510,12 @@ samples whichever runtime a gateway runs:
 
 1. **A transport failure** (a read, heartbeat read or push check that fails at the transport)
    takes a `connected` device to `degraded`, and puts it on the reconnect schedule: first after
-   1 s, doubling to 60 s. `disconnected` means only that a connect or reconnect attempt failed.
+   1 s, doubling to 60 s. `disconnected` means only that a connect or reconnect attempt failed,
+   one that `operation_timeout` (§8.1) cut off included. So the devices of a server that stops
+   are `degraded` as soon as the failure shows, and `disconnected` about a second later, once the
+   first reconnect is refused; an attempt that gets no answer at all fails only at its timeout.
+   Only the runtime reconnects: a protocol library that retries a lost connection by itself has
+   that switched off, since it would hide the loss and add its own delays.
    A poll pass in which every point comes back `bad` counts as a transport failure too (some
    modules report a dead transport that way), unless the device has live push delivery: that
    shows the transport works, and a reconnect would only tear it down. Such a device is
@@ -1507,18 +1523,36 @@ samples whichever runtime a gateway runs:
 2. **While a reconnect is pending** the device is not polled and gets no heartbeat reads: its
    transport is what failed. Its due points are read once the reconnect succeeds.
 3. **Bad samples:** a read that failed at the transport still publishes its points `bad`
-   (§5.1). After a link lost part-way through a pass, the points not yet read publish nothing.
+   (§5.1). After a link lost part-way through a pass, the points not yet read publish nothing,
+   and the points read before do not keep the device `connected`. A request that gets no answer
+   is such a failure; an error the device answers with (a Modbus exception, an OPC UA status of
+   one node) is not, and costs only its own point.
 4. **After a reconnect** the device stays `degraded` until a healthy read (one good sample, or
    for a push-only device a live subscription). That read publishes `connected` and resets the
    backoff. A reconnect whose next read fails again waits for the next attempt, a doubled
    backoff later, so a device whose connects succeed while its reads fail stays `degraded`
-   instead of flapping.
+   instead of flapping. A device that was `disconnected` stays that way until then too.
 5. **A dead subscription** on a device that also has polled points does not change the link,
    which the polls judge: the device keeps being polled and is re-subscribed. A push-only
-   device's link is judged by its subscription, as rule 1 says.
+   device's link is judged by its subscription, as rule 1 says. Where an open transport says
+   nothing about the other side (a CAN socket opens on a dead bus), the subscription counts as
+   live once it has delivered something: a device that stays silent after it was first connected
+   is `degraded` after a short grace period. If the connection went with the
+   subscription, rule 1 applies.
+6. **A device with nothing to read** (only write-only points and methods, §3.1) has no read to
+   wait for: a reconnect that succeeds publishes `connected`. No failed read shows that its
+   connection is gone, so a module whose library knows (OPC UA) is asked on every tick, and a
+   lost connection follows rule 1. With any other module its status stays as it was, and only
+   its writes fail.
+7. **Each device on its own.** A device's status, backoff and `operation_timeout` are its own,
+   at startup and after a reload too: one that cannot be reached is `disconnected` and the
+   others are `connected`. Devices are connected one after another, so one that does not answer
+   delays those after it by at most its connect timeout. A module whose devices share one bus
+   (CANopen, PROFIBUS) may connect them with one call; its failure then counts for each.
 
-The C and Rust runtimes pin this with the same sequence (impl/c/tests/link_model.c,
-impl/rust/crates/ot-conformance/tests/link_model.rs).
+The C and Rust runtimes pin this with the same sequences (impl/c/tests/link_model.c,
+impl/rust/crates/ot-conformance/tests/link_model.rs), and the OPC UA end-to-end suite times it
+against a stopped server.
 
 ### 8.1 Liveness
 
@@ -1529,7 +1563,7 @@ therefore bounded on two levels, both configured in `[connector]`:
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `operation_timeout` | `30s` | Upper bound on one protocol-module call (read batch, write, connect, subscribe). Exceeding it is reported as an ordinary transport error, so the `degraded` link and reconnect-with-backoff handling of §8 applies. Must be greater than zero. |
+| `operation_timeout` | `30s` | Upper bound on one protocol-module call (read batch, write, connect, subscribe). Exceeding it is reported as an ordinary transport error, so the `degraded` link and reconnect-with-backoff handling of §8 applies; a connect or reconnect it cuts off is a failed attempt, so it publishes `disconnected`. Must be greater than zero. |
 | `stall_timeout` | `120s` | How long the loop may make no progress before the connector is considered wedged, cancelled and restarted. The MQTT last will then marks the service `down`, so the outage is visible. Must exceed `operation_timeout`; `0` disables it. |
 
 A connector SHOULD additionally bound its own protocol requests (the Modbus module's

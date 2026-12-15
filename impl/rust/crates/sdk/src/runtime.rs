@@ -103,15 +103,50 @@ async fn bounded<T>(
     }
 }
 
+/// The link status last published for a device.
+#[derive(Clone, Debug)]
+struct LinkState {
+    status: LinkStatus,
+    /// When this status began (§8): publishing it again, for a reload or a broker that lost its
+    /// retained messages, does not change it.
+    since: OffsetDateTime,
+    /// Why, for a status other than `connected`.
+    reason: Option<String>,
+}
+
+impl LinkState {
+    /// The state after `report`, following `previous`.
+    fn next(previous: Option<&LinkState>, report: &LinkReport, now: OffsetDateTime) -> Self {
+        LinkState {
+            status: report.status,
+            since: previous
+                .filter(|p| p.status == report.status)
+                .map_or(now, |p| p.since),
+            reason: match report.status {
+                LinkStatus::Connected => None,
+                LinkStatus::Degraded | LinkStatus::Disconnected => Some(
+                    report.reason.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| {
+                        match report.status {
+                            LinkStatus::Disconnected => "connect failed",
+                            _ => "no point could be read",
+                        }
+                        .to_string()
+                    }),
+                ),
+            },
+        }
+    }
+}
+
 /// Tracks the last published link status per device so the runtime can publish the
 /// contract-required transitions: `degraded` when a whole poll batch fails (e.g. the device
 /// dropped mid-run), back to `connected` when reads recover. A device whose initial connect
 /// failed stays `disconnected` — failing reads add no information there.
 struct LinkTracker {
     protocol: String,
-    states: HashMap<String, LinkStatus>,
-    /// Last device descriptor seen per device, re-attached to transition reports so the
-    /// retained link message keeps carrying it.
+    states: HashMap<String, LinkState>,
+    /// Last device descriptor seen per device, attached to a report without one (a transition,
+    /// an attempt that was cut off) so the retained link message keeps carrying it.
     infos: HashMap<String, serde_json::Value>,
 }
 
@@ -137,14 +172,31 @@ impl LinkTracker {
         reports: &[LinkReport],
         config: &ConnectorConfig,
     ) -> Result<(), BoxError> {
+        let now = OffsetDateTime::now_utc();
         for report in reports {
-            log_link_report(self.states.get(&report.device).copied(), report);
-            self.states.insert(report.device.clone(), report.status);
-            if let Some(info) = &report.info {
-                self.infos.insert(report.device.clone(), info.clone());
-            }
+            let previous = self.states.get(&report.device);
+            log_link_report(previous.map(|p| p.status), report);
+            let state = LinkState::next(previous, report, now);
+            self.states.insert(report.device.clone(), state);
+            self.stash_info(&report.device, report.info.clone());
         }
-        publish_links(client, &self.protocol, reports, config).await
+        self.publish_states(client, reports.iter().map(|r| r.device.as_str()), config).await
+    }
+
+    /// Publish the recorded status of `devices`.
+    async fn publish_states(
+        &self,
+        client: &Mqtt,
+        devices: impl Iterator<Item = &str>,
+        config: &ConnectorConfig,
+    ) -> Result<(), BoxError> {
+        for device in devices {
+            let Some(state) = self.states.get(device) else { continue };
+            let payload = link_payload(device, state, self.infos.get(device), config);
+            let topic = format!("te/device/{device}/ot/{}/status/link", self.protocol);
+            publish_retained(client, &topic, payload.to_string()).await?;
+        }
+        Ok(())
     }
 
     /// Record a device descriptor without publishing, so a later transition publish carries
@@ -155,6 +207,47 @@ impl LinkTracker {
         }
     }
 
+    /// Connect every configured device and publish each one's link status, at startup and after a
+    /// reload. Each device on its own when the module can ([`Connector::begin_connect`]), so its
+    /// status goes out as soon as its attempt ends; otherwise all with one call, which, when it
+    /// fails as a whole, says of no device that it connected, so each is `disconnected` (§8).
+    async fn connect_all(
+        &mut self,
+        client: &Mqtt,
+        connector: &mut Box<dyn Connector>,
+        config: &ConnectorConfig,
+        limits: Limits,
+        progress: &Progress,
+    ) -> Result<(), BoxError> {
+        self.forget_removed(config);
+        if let Some(reports) = connect_together(connector, config, limits).await {
+            return self.publish_reports(client, &reports, config).await;
+        }
+        for device in &config.devices {
+            let report = connect_device(connector, &device.name, limits).await;
+            self.publish_reports(client, &[report], config).await?;
+            // Each attempt may take the whole `operation_timeout`.
+            progress.mark();
+        }
+        Ok(())
+    }
+
+    /// Forget the devices a new configuration no longer has.
+    fn forget_removed(&mut self, config: &ConnectorConfig) {
+        let known = |name: &String| config.devices.iter().any(|d| &d.name == name);
+        self.states.retain(|name, _| known(name));
+        self.infos.retain(|name, _| known(name));
+    }
+
+    /// The devices whose last connect attempt failed.
+    fn disconnected(&self) -> HashSet<String> {
+        self.states
+            .iter()
+            .filter(|(_, state)| state.status == LinkStatus::Disconnected)
+            .map(|(device, _)| device.clone())
+            .collect()
+    }
+
     /// Publish a link report only when it changes the recorded status — reconnect attempts
     /// repeat on a backoff schedule and must not re-publish the same retained status.
     async fn publish_if_changed(
@@ -163,8 +256,12 @@ impl LinkTracker {
         report: &LinkReport,
         config: &ConnectorConfig,
     ) {
-        if self.states.get(&report.device) == Some(&report.status) {
-            return;
+        if let Some(state) = self.states.get_mut(&report.device) {
+            if state.status == report.status {
+                // The latest attempt's reason, for when the status is published again.
+                *state = LinkState::next(Some(state), report, state.since);
+                return;
+            }
         }
         if let Err(e) = self
             .publish_reports(client, std::slice::from_ref(report), config)
@@ -184,7 +281,7 @@ impl LinkTracker {
         reason: Option<String>,
         config: &ConnectorConfig,
     ) {
-        let current = self.states.get(device).copied();
+        let current = self.states.get(device).map(|s| s.status);
         let Some(new) = next_link_state(current, healthy) else {
             return;
         };
@@ -192,7 +289,7 @@ impl LinkTracker {
             device: device.to_string(),
             status: new,
             reason,
-            info: self.infos.get(device).cloned(),
+            info: None,
         };
         if let Err(e) = self
             .publish_reports(client, std::slice::from_ref(&report), config)
@@ -203,26 +300,14 @@ impl LinkTracker {
     }
 
     /// Publish every recorded status again, unchanged, for a broker that lost its retained
-    /// messages. Devices a management command removed are skipped, and the failure `reason`
-    /// is not recorded, so a republished status carries none.
+    /// messages.
     async fn republish(
         &self,
         client: &Mqtt,
         config: &ConnectorConfig,
     ) -> Result<(), BoxError> {
-        let mut reports: Vec<LinkReport> = self
-            .states
-            .iter()
-            .filter(|(device, _)| config.devices.iter().any(|d| &d.name == *device))
-            .map(|(device, status)| LinkReport {
-                device: device.clone(),
-                status: *status,
-                reason: None,
-                info: self.infos.get(device).cloned(),
-            })
-            .collect();
-        reports.sort_by(|a, b| a.device.cmp(&b.device));
-        publish_links(client, &self.protocol, &reports, config).await
+        let devices = config.devices.iter().map(|d| d.name.as_str());
+        self.publish_states(client, devices, config).await
     }
 }
 
@@ -342,6 +427,37 @@ fn pushing(config: &ConnectorConfig, subscribed: &HashSet<(usize, String)>, devi
         .is_some_and(|index| subscribed.iter().any(|(i, _)| *i == index))
 }
 
+/// Whether no point of `device` is ever read: write-only points and methods (or no point at
+/// all). With no read to judge its link, a reconnect that succeeds does.
+fn nothing_to_read(device: &crate::config::DeviceConfig) -> bool {
+    !device.points.iter().any(is_read)
+}
+
+/// Why the connection to `device` is gone, as far as the module can tell.
+async fn connection_lost(
+    connector: &mut Box<dyn Connector>,
+    device: &str,
+    limits: Limits,
+) -> Option<String> {
+    match bounded(limits, "check_connection", connector.check_connection(&device.to_string())).await {
+        Ok(()) | Err(ConnectorError::Unsupported(_)) => None,
+        Err(e) => Some(e.to_string()),
+    }
+}
+
+/// The devices to ask [`connection_lost`] on every tick: connected, and with nothing to read.
+fn unread_devices(
+    config: &ConnectorConfig,
+    reconnects: &HashMap<String, ReconnectEntry>,
+) -> Vec<String> {
+    config
+        .devices
+        .iter()
+        .filter(|d| nothing_to_read(d) && !reconnects.contains_key(&d.name))
+        .map(|d| d.name.clone())
+        .collect()
+}
+
 /// The devices not to read this tick: those waiting for a reconnect (§8.1).
 fn awaiting_reconnect(
     config: &ConnectorConfig,
@@ -356,14 +472,51 @@ fn awaiting_reconnect(
         .collect()
 }
 
+/// The report of a connect attempt on `device` that failed without the module reporting on it:
+/// `operation_timeout` cut the call off, or the call itself returned an error.
+fn failed_report(device: &str, error: &ConnectorError) -> LinkReport {
+    LinkReport::new(device.to_string(), LinkStatus::Disconnected, Some(error.to_string()))
+}
+
+/// Begin connecting the configured devices: `None` when each is to be connected on its own
+/// ([`connect_device`]), otherwise the outcome for all of them. A module that connects them with
+/// one call says of none that it connected when that call fails as a whole, so each is then
+/// `disconnected`, as when there is no way to begin at all.
+async fn connect_together(
+    connector: &mut Box<dyn Connector>,
+    config: &ConnectorConfig,
+    limits: Limits,
+) -> Option<Vec<LinkReport>> {
+    let mut result = bounded(limits, "connect", connector.begin_connect()).await.map(|()| None);
+    if matches!(result, Err(ConnectorError::Unsupported(_))) {
+        result = bounded(limits, "connect", connector.connect()).await.map(Some);
+    }
+    result.unwrap_or_else(|e| {
+        Some(config.devices.iter().map(|d| failed_report(&d.name, &e)).collect())
+    })
+}
+
+/// Connect one device for the first time, after [`Connector::begin_connect`].
+async fn connect_device(
+    connector: &mut Box<dyn Connector>,
+    device: &str,
+    limits: Limits,
+) -> LinkReport {
+    bounded(limits, "connect", connector.reconnect(&device.to_string()))
+        .await
+        .unwrap_or_else(|e| failed_report(device, &e))
+}
+
 /// Try to re-establish one unhealthy device. Prefers the connector's per-device
 /// [`Connector::reconnect`]; falls back to a full [`Connector::connect`] when unsupported.
 ///
 /// A successful transport reconnect is deliberately NOT published as `connected`: an
 /// application-level outage keeps the transport connectable while reads still fail, and
 /// publishing `connected` here would make the retained link status flap. The next healthy
-/// poll batch publishes the `connected` transition (with the stashed device descriptor);
-/// failed attempts publish `disconnected` once via `publish_if_changed`.
+/// poll batch publishes the `connected` transition (with the stashed device descriptor), and
+/// for a device with nothing to read the caller does;
+/// failed attempts, those `operation_timeout` cut off included, publish `disconnected` once via
+/// `publish_if_changed`.
 /// Returns true when the transport is back, so the caller can re-arm anything that died with
 /// the old one (push subscriptions).
 async fn attempt_reconnect(
@@ -375,26 +528,17 @@ async fn attempt_reconnect(
     config: &ConnectorConfig,
 ) -> bool {
     debug!(%device, "attempting reconnect");
-    let reports: Vec<LinkReport> = match bounded(
-        limits,
-        "reconnect",
-        connector.reconnect(&device.to_string()),
-    )
-    .await
-    {
-        Ok(report) => vec![report],
-        Err(ConnectorError::Unsupported(_)) => match bounded(limits, "connect", connector.connect()).await {
-            Ok(reports) => reports,
-            Err(e) => {
-                warn!(%device, "reconnect (full connect) failed: {e}");
-                return false;
-            }
-        },
-        Err(e) => {
-            warn!(%device, "reconnect failed: {e}");
-            return false;
-        }
-    };
+    let mut result = bounded(limits, "reconnect", connector.reconnect(&device.to_string()))
+        .await
+        .map(|report| vec![report]);
+    if matches!(result, Err(ConnectorError::Unsupported(_))) {
+        result = bounded(limits, "connect", connector.connect()).await;
+    }
+    // Only `device` is known to be down: the polls of the others tell what became of them.
+    let reports = result.unwrap_or_else(|e| {
+        debug!(%device, "reconnect failed: {e}");
+        vec![failed_report(device, &e)]
+    });
     let mut restored = false;
     for report in reports {
         if report.status == LinkStatus::Connected {
@@ -740,16 +884,16 @@ pub async fn run_until_reloadable(
 
     // 4. Connect to devices and publish link status.
     let mut links = LinkTracker::new(&protocol);
-    match bounded(limits, "connect", connector.connect()).await {
-        Ok(reports) => links.publish_reports(&client, &reports, &config).await?,
-        Err(e) => warn!("initial connect failed: {e}"),
-    }
+    links.connect_all(&client, &mut connector, &config, limits, &progress).await?;
     // 5. Set up push delivery for subscribe-capable connectors, then build the polling
     // schedule for everything that is not pushed. The runtime keeps `sample_tx` alive for
     // the whole run so re-subscribing after a config reload reuses the same channel.
     let (sample_tx, mut sample_rx) = tokio::sync::mpsc::channel::<Sample>(256);
-    let (mut subscribed, subscribe_failed) =
-        setup_subscriptions(&mut connector, &config, caps.subscribe, &sample_tx, limits).await;
+    let disconnected = links.disconnected();
+    let (mut subscribed, subscribe_failed) = setup_subscriptions(
+        &mut connector, &config, caps.subscribe, &sample_tx, limits, &disconnected,
+    )
+    .await;
     let mut schedule = build_schedule(&config, &subscribed);
     let mut meta_index = build_meta_index(&config);
     let mut reporter = Reporter::new(&config);
@@ -757,9 +901,10 @@ pub async fn run_until_reloadable(
     let mut publisher = Publisher::new(&protocol, &config, None);
     // Devices whose transport needs re-establishing, keyed by device name.
     let mut reconnects: HashMap<String, ReconnectEntry> = HashMap::new();
-    // A device whose subscribe failed may have points it cannot poll, so it needs
-    // re-establishing even though its polls (if any) are succeeding.
-    for device in subscribe_failed {
+    // A device whose connect failed waits for its reconnect, unread (§8). One whose subscribe
+    // failed may have points it cannot poll, so it needs re-establishing even though its polls
+    // (if any) are succeeding.
+    for device in disconnected.into_iter().chain(subscribe_failed) {
         reconnects.entry(device).or_insert_with(ReconnectEntry::new);
     }
     // Devices with polled points whose push delivery died (see `PushAction::Recover`).
@@ -850,6 +995,13 @@ pub async fn run_until_reloadable(
                             if !push_recovery.contains_key(&device) {
                                 warn!(%device, "push delivery is down: {}", reason.as_deref().unwrap_or_default());
                             }
+                            // The connection went with it: the next poll would only find out
+                            // later, or not before the reconnect.
+                            if let Some(reason) = connection_lost(&mut connector, &device, limits).await {
+                                links.note_poll(&client, &device, false, Some(reason), &config).await;
+                                publisher.set_stale(&device, true);
+                                read_failed(&mut reconnects, &device);
+                            }
                             push_recovery.entry(device).or_insert_with(ReconnectEntry::new);
                         }
                         PushAction::Recover { dead: false } => {
@@ -859,6 +1011,13 @@ pub async fn run_until_reloadable(
                     }
                 }
                 retain_pushed(&mut push_recovery, &config, &pushed);
+                for device in unread_devices(&config, &reconnects) {
+                    if let Some(reason) = connection_lost(&mut connector, &device, limits).await {
+                        links.note_poll(&client, &device, false, Some(reason), &config).await;
+                        publisher.set_stale(&device, true);
+                        read_failed(&mut reconnects, &device);
+                    }
+                }
                 // The reporting policy (§5.3): held and settled readings whose time has come, and
                 // the heartbeat reads of pushed points that have been quiet too long.
                 // Neither a device with a read in flight (§5.6) nor one waiting for its
@@ -977,6 +1136,7 @@ pub async fn run_until_reloadable(
                             &mut connector, &client, &mut links, &device, limits, &config,
                         )
                             .await;
+                    progress.mark();
                     for pending in [&mut reconnects, &mut push_recovery] {
                         if let Some(entry) = pending.get_mut(&device) {
                             entry.re_arm();
@@ -1026,6 +1186,11 @@ pub async fn run_until_reloadable(
                             reporter.invalidate();
                         }
                     }
+                    if restored && config.devices.iter().any(|d| d.name == device && nothing_to_read(d)) {
+                        links.note_poll(&client, &device, true, None, &config).await;
+                        publisher.set_stale(&device, false);
+                        reconnects.remove(&device);
+                    }
                 }
             }
             Some(first) = sample_rx.recv() => {
@@ -1068,7 +1233,7 @@ pub async fn run_until_reloadable(
                 drain_reads!();
                 match reload_from_file(
                     &mut connector, &client, &mut links, &mut config, &mut config_doc,
-                    &config_path, &cap_topic, limits,
+                    &config_path, &cap_topic, limits, &progress,
                 ).await {
                     Reloaded::Applied => rearm = true,
                     Reloaded::Unchanged | Reloaded::Kept => {}
@@ -1106,7 +1271,7 @@ pub async fn run_until_reloadable(
                 match handle_command(
                     &mut connector, &client, &protocol, &service, &mut links,
                     &mut config, &mut config_doc, &config_path, &cap_topic,
-                    &p.topic, &p.payload, limits,
+                    &p.topic, &p.payload, limits, &progress,
                 ).await {
                     // A management command changed the config (see below).
                     Ok(true) => rearm = true,
@@ -1124,9 +1289,10 @@ pub async fn run_until_reloadable(
         // schedule and everything else derived from the configuration.
         if std::mem::take(&mut rearm) {
             limits = Limits::from_config(&config);
+            let disconnected = links.disconnected();
             let failed;
             (subscribed, failed) = setup_subscriptions(
-                &mut connector, &config, caps.subscribe, &sample_tx, limits,
+                &mut connector, &config, caps.subscribe, &sample_tx, limits, &disconnected,
             ).await;
             schedule = build_schedule(&config, &subscribed);
             meta_index = build_meta_index(&config);
@@ -1138,9 +1304,10 @@ pub async fn run_until_reloadable(
             reconnects.clear();
             push_recovery.clear();
             budgets = Budgets::new(&config, |d| connector.endpoint(&d.to_string()));
-            // ...except one whose subscribe just failed: its pushed points have nothing
-            // delivering them, and polling may not be able to cover them.
-            for device in failed {
+            // ...except one whose connect failed, which waits for its next attempt, and one
+            // whose subscribe just failed: its pushed points have nothing delivering them, and
+            // polling may not be able to cover them.
+            for device in disconnected.into_iter().chain(failed) {
                 reconnects.entry(device).or_insert_with(ReconnectEntry::new);
             }
         }
@@ -1252,27 +1419,37 @@ pub async fn run_stdout_until(
     configure(connector.as_mut(), &config).map_err(|e| format!("configure failed: {e}"))?;
     let caps = connector.capabilities();
 
-    match bounded(limits, "connect", connector.connect()).await {
-        Ok(reports) => {
-            for report in &reports {
-                info!(device = %report.device, status = report.status.as_str(),
-                    reason = report.reason.as_deref().unwrap_or(""), "link");
+    let mut disconnected = HashSet::new();
+    let mut log = |report: LinkReport| {
+        info!(device = %report.device, status = report.status.as_str(),
+            reason = report.reason.as_deref().unwrap_or(""), "link");
+        if report.status == LinkStatus::Disconnected {
+            disconnected.insert(report.device);
+        }
+    };
+    match connect_together(&mut connector, &config, limits).await {
+        Some(reports) => reports.into_iter().for_each(&mut log),
+        None => {
+            for device in &config.devices {
+                log(connect_device(&mut connector, &device.name, limits).await);
             }
         }
-        Err(e) => warn!("initial connect failed: {e}"),
     }
 
     let (sample_tx, mut sample_rx) = tokio::sync::mpsc::channel::<Sample>(256);
-    let (mut subscribed, subscribe_failed) =
-        setup_subscriptions(&mut connector, &config, caps.subscribe, &sample_tx, limits).await;
+    let (mut subscribed, subscribe_failed) = setup_subscriptions(
+        &mut connector, &config, caps.subscribe, &sample_tx, limits, &disconnected,
+    )
+    .await;
     let mut schedule = build_schedule(&config, &subscribed);
     let meta_index = build_meta_index(&config);
     let mut reporter = Reporter::new(&config);
     let mut seq_counters: HashMap<(String, String), u64> = HashMap::new();
     let mut reconnects: HashMap<String, ReconnectEntry> = HashMap::new();
-    // As in the MQTT runtime: a device whose subscribe failed may have points it cannot poll,
-    // so it needs re-establishing even while its polls (if any) succeed.
-    for device in subscribe_failed {
+    // As in the MQTT runtime: a device whose connect failed waits for its reconnect, and one
+    // whose subscribe failed may have points it cannot poll, so it needs re-establishing even
+    // while its polls (if any) succeed.
+    for device in disconnected.into_iter().chain(subscribe_failed) {
         reconnects.entry(device).or_insert_with(ReconnectEntry::new);
     }
     let mut push_recovery: HashMap<String, ReconnectEntry> = HashMap::new();
@@ -1355,6 +1532,12 @@ pub async fn run_stdout_until(
                     }
                 }
                 retain_pushed(&mut push_recovery, &config, &pushed);
+                for device in unread_devices(&config, &reconnects) {
+                    if let Some(reason) = connection_lost(&mut connector, &device, limits).await {
+                        warn!(%device, "{reason}");
+                        read_failed(&mut reconnects, &device);
+                    }
+                }
                 // Every read here is made in this loop, so no device has one in flight; one
                 // waiting for its reconnect is not read (§8.1).
                 let paused = awaiting_reconnect(&config, &reconnects);
@@ -1444,6 +1627,9 @@ pub async fn run_stdout_until(
                                 rebuild_schedule(&schedule, &config, &subscribed, device_index);
                             reporter.invalidate();
                         }
+                    }
+                    if restored && config.devices.iter().any(|d| d.name == device && nothing_to_read(d)) {
+                        reconnects.remove(&device);
                     }
                 }
             }
@@ -1892,13 +2078,15 @@ fn push_action(result: &Result<(), ConnectorError>, polled: bool) -> PushAction 
 /// `(device_index, point_id)` now delivered via push.
 /// Returns the points now delivered by push, and the devices whose `subscribe` FAILED: those
 /// have points the module may not be able to poll, so the caller puts them on the reconnect
-/// schedule rather than leaving them with no delivery path at all.
+/// schedule rather than leaving them with no delivery path at all. The `disconnected` devices
+/// are left to their reconnect.
 async fn setup_subscriptions(
     connector: &mut Box<dyn Connector>,
     config: &ConnectorConfig,
     subscribe_capable: bool,
     sink: &SampleSink,
     limits: Limits,
+    disconnected: &HashSet<String>,
 ) -> (HashSet<(usize, String)>, Vec<String>) {
     let mut subscribed = HashSet::new();
     let mut failed = Vec::new();
@@ -1906,6 +2094,10 @@ async fn setup_subscriptions(
         return (subscribed, failed);
     }
     for (device_index, device) in config.devices.iter().enumerate() {
+        // Subscribed once its reconnect succeeds.
+        if disconnected.contains(&device.name) {
+            continue;
+        }
         if subscribe_device(
             connector,
             config,
@@ -2437,6 +2629,7 @@ async fn handle_command(
     topic: &str,
     payload: &[u8],
     limits: Limits,
+    progress: &Progress,
 ) -> Result<bool, BoxError> {
     let route = route_command(topic, protocol, service, config);
     let (device, verb) = match route {
@@ -2461,7 +2654,7 @@ async fn handle_command(
     if service_cmd && is_management_verb(verb) {
         return handle_management(
             connector, client, links, config, config_doc, config_path, cap_topic, topic, verb,
-            &json, limits,
+            &json, limits, progress,
         )
         .await;
     }
@@ -2886,6 +3079,7 @@ async fn handle_management(
     verb: &str,
     json: &serde_json::Value,
     limits: Limits,
+    progress: &Progress,
 ) -> Result<bool, BoxError> {
     // Every transition echoes the request's `origin` (§6.4): a bridge completing the command on
     // the entity it was issued for reads it back from the retained result, since the service
@@ -2961,7 +3155,7 @@ async fn handle_management(
         warn!("failed to persist config to {}: {e}", config_path.display());
     }
     *config_doc = candidate;
-    commit_config(connector, client, links, config, new_config, cap_topic, limits).await?;
+    commit_config(connector, client, links, config, new_config, cap_topic, limits, progress).await?;
 
     publish_retained(
         client,
@@ -2976,6 +3170,7 @@ async fn handle_management(
 /// Install a configuration the protocol module has already accepted (`configure` succeeded):
 /// replace the running one, republish the capability descriptor, and reconnect every device with
 /// it, republishing their link status. Shared by management commands and reloads.
+#[allow(clippy::too_many_arguments)]
 async fn commit_config(
     connector: &mut Box<dyn Connector>,
     client: &Mqtt,
@@ -2984,6 +3179,7 @@ async fn commit_config(
     new_config: ConnectorConfig,
     cap_topic: &str,
     limits: Limits,
+    progress: &Progress,
 ) -> Result<(), BoxError> {
     *config = new_config;
 
@@ -3000,19 +3196,7 @@ async fn commit_config(
 
     // Reconnect with the new configuration and republish link status.
     let _ = bounded(limits, "disconnect", connector.disconnect()).await;
-    match bounded(limits, "connect", connector.connect()).await {
-        Ok(reports) => links.publish_reports(client, &reports, config).await?,
-        Err(e) => {
-            warn!("reconnect after reconfigure failed: {e}");
-            // The retained link status must still describe the configuration now running — its
-            // type and point list (§8) — and nothing else republishes it until a device changes
-            // status: otherwise the twin keeps the points this reload removed. The recorded
-            // statuses are republished as they are, with a fresh `since`; a device the failed
-            // connect left unreachable is corrected by its next poll.
-            links.republish(client, config).await?;
-        }
-    }
-    Ok(())
+    links.connect_all(client, connector, config, limits, progress).await
 }
 
 /// What a reload ([`run_until_reloadable`]) did.
@@ -3055,6 +3239,7 @@ async fn reload_from_file(
     config_path: &Path,
     cap_topic: &str,
     limits: Limits,
+    progress: &Progress,
 ) -> Reloaded {
     let path = config_path.display();
     let loaded = std::fs::read_to_string(config_path)
@@ -3096,7 +3281,7 @@ async fn reload_from_file(
     }
     *config_doc = doc;
     if let Err(e) =
-        commit_config(connector, client, links, config, new_config, cap_topic, limits).await
+        commit_config(connector, client, links, config, new_config, cap_topic, limits, progress).await
     {
         warn!("reload: {path}: {e}");
     }
@@ -3341,36 +3526,23 @@ fn persist_config(path: &Path, doc: &DocumentMut) -> Result<(), String> {
     Ok(())
 }
 
-async fn publish_links(
-    client: &Mqtt,
-    protocol: &str,
-    reports: &[LinkReport],
-    config: &ConnectorConfig,
-) -> Result<(), BoxError> {
-    for report in reports {
-        let topic = format!("te/device/{}/ot/{}/status/link", report.device, protocol);
-        let payload = link_payload(report, config, OffsetDateTime::now_utc());
-        publish_retained(client, &topic, payload.to_string()).await?;
-    }
-    Ok(())
-}
-
 /// The retained link-status payload (§8). Pure, and the device `type` is looked up in the
 /// configuration it is given, so it always describes the configuration the connector is
 /// running right now — including one a management command (§6.3) has just installed.
 fn link_payload(
-    report: &LinkReport,
+    device: &str,
+    state: &LinkState,
+    info: Option<&serde_json::Value>,
     config: &ConnectorConfig,
-    now: OffsetDateTime,
 ) -> serde_json::Value {
     let mut obj = serde_json::Map::new();
     obj.insert(
         "status".into(),
-        serde_json::Value::String(report.status.as_str().into()),
+        serde_json::Value::String(state.status.as_str().into()),
     );
     // The device's declared type (§3.1), so the registration flow can use it as the thin-edge
     // entity type and a consumer can name the device's parameter sets (§5.2) before any sample.
-    if let Some(device_type) = device_type_of(config, &report.device) {
+    if let Some(device_type) = device_type_of(config, device) {
         obj.insert(
             "type".into(),
             serde_json::Value::String(device_type.to_string()),
@@ -3380,7 +3552,7 @@ fn link_payload(
     // parameter twin) can drop the ones a reload removed — a write-only point never samples, so
     // the absence of samples cannot tell it. Omitted for a device the configuration does not
     // know, which is "not listed" rather than "no points".
-    if let Some(device) = config.devices.iter().find(|d| d.name == report.device) {
+    if let Some(device) = config.devices.iter().find(|d| d.name == device) {
         let points = device
             .points
             .iter()
@@ -3393,13 +3565,14 @@ fn link_payload(
             obj.insert("meta".into(), meta.clone());
         }
     }
-    if report.status == LinkStatus::Connected {
-        obj.insert("since".into(), serde_json::Value::String(format_rfc3339_ms(now)));
-    }
-    if let Some(reason) = &report.reason {
+    obj.insert(
+        "since".into(),
+        serde_json::Value::String(format_rfc3339_ms(state.since)),
+    );
+    if let Some(reason) = &state.reason {
         obj.insert("reason".into(), serde_json::Value::String(reason.clone()));
     }
-    if let Some(info) = &report.info {
+    if let Some(info) = info {
         obj.insert("info".into(), info.clone());
     }
     serde_json::Value::Object(obj)
@@ -4090,6 +4263,30 @@ protocol_address = { host = "127.0.0.1" }
         assert_eq!(meta["room"], serde_json::json!("boiler"));
     }
 
+    /// The payload of `report` as a device's first status, published at `now`.
+    fn link_json(report: &LinkReport, config: &ConnectorConfig, now: OffsetDateTime) -> serde_json::Value {
+        let state = LinkState::next(None, report, now);
+        link_payload(&report.device, &state, report.info.as_ref(), config)
+    }
+
+    /// `since` is when the status began, whatever is published since, and every status but
+    /// `connected` says why (§8).
+    #[test]
+    fn link_state_keeps_since_and_always_has_a_reason() {
+        let at = |s: i64| OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(s);
+        let report = |status, reason: Option<&str>| {
+            LinkReport::new("plc-1".to_string(), status, reason.map(str::to_string))
+        };
+        let first = LinkState::next(None, &report(LinkStatus::Disconnected, Some("refused")), at(1));
+        assert_eq!((first.since, first.reason.as_deref()), (at(1), Some("refused")));
+        let again = LinkState::next(Some(&first), &report(LinkStatus::Disconnected, None), at(2));
+        assert_eq!((again.since, again.reason.as_deref()), (at(1), Some("connect failed")));
+        let up = LinkState::next(Some(&again), &report(LinkStatus::Connected, Some("stale")), at(3));
+        assert_eq!((up.since, up.reason), (at(3), None));
+        let down = LinkState::next(None, &report(LinkStatus::Degraded, Some("")), at(4));
+        assert_eq!(down.reason.as_deref(), Some("no point could be read"));
+    }
+
     /// The retained link status carries the device type from the configuration the connector
     /// is running *now*. The regression this pins: the type used to be cached when the runtime
     /// started, so a `define-device` that added a typed device published its link status with
@@ -4115,16 +4312,16 @@ protocol_address = { host = "127.0.0.1" }
         let report = LinkReport::new("plc-1".to_string(), LinkStatus::Connected, None);
         let now = OffsetDateTime::UNIX_EPOCH;
 
-        let payload = link_payload(&report, &config, now);
+        let payload = link_json(&report, &config, now);
         assert_eq!(payload["status"], serde_json::json!("connected"));
         assert_eq!(payload["type"], serde_json::json!("acme-meter-v2"));
         assert!(payload["since"].is_string());
 
         // A device the configuration does not (yet) know, and one that declares no type.
         let unknown = LinkReport::new("plc-9".to_string(), LinkStatus::Connected, None);
-        assert!(link_payload(&unknown, &config, now).get("type").is_none());
+        assert!(link_json(&unknown, &config, now).get("type").is_none());
         config.devices[0].device_type = None;
-        assert!(link_payload(&report, &config, now).get("type").is_none());
+        assert!(link_json(&report, &config, now).get("type").is_none());
 
         // What `define-device` does: the type of the newly configured device is published the
         // moment the reload republishes the link status, not on the next restart.
@@ -4147,7 +4344,7 @@ protocol_address = { host = "127.0.0.1" }
         .unwrap();
         let new_device = LinkReport::new("plc-7".to_string(), LinkStatus::Connected, None);
         assert_eq!(
-            link_payload(&new_device, &added, now)["type"],
+            link_json(&new_device, &added, now)["type"],
             serde_json::json!("acme-boiler-v2")
         );
     }
@@ -4174,10 +4371,10 @@ protocol_address = { host = "127.0.0.2" }
         let plc1 = LinkReport::new("plc-1".to_string(), LinkStatus::Connected, None);
         let plc2 = LinkReport::new("plc-2".to_string(), LinkStatus::Connected, None);
         assert_eq!(
-            link_payload(&plc1, &config, now)["meta"],
+            link_json(&plc1, &config, now)["meta"],
             serde_json::json!({ "registration": { "device_marker": false }, "site": "hall 3" })
         );
-        assert!(link_payload(&plc2, &config, now).get("meta").is_none());
+        assert!(link_json(&plc2, &config, now).get("meta").is_none());
     }
 
     /// The retained link status lists the device's configured points, from the configuration
@@ -4212,21 +4409,21 @@ protocol_address = { host = "127.0.0.1" }
 
         // Every point, readable or not, in configuration order.
         assert_eq!(
-            link_payload(&report, &config, now)["points"],
+            link_json(&report, &config, now)["points"],
             serde_json::json!(["setpoint", "temp"])
         );
 
         // What a reload does: the list follows the configuration it installed.
         config.devices[0].points.remove(0);
         assert_eq!(
-            link_payload(&report, &config, now)["points"],
+            link_json(&report, &config, now)["points"],
             serde_json::json!(["temp"])
         );
 
         // A device the configuration does not know is "not listed", never "no points": a
         // consumer would otherwise drop everything it holds for it.
         let unknown = LinkReport::new("plc-9".to_string(), LinkStatus::Connected, None);
-        assert!(link_payload(&unknown, &config, now).get("points").is_none());
+        assert!(link_json(&unknown, &config, now).get("points").is_none());
     }
 
     /// The point list makes the link status grow with its device. rumqttc refuses a publish
@@ -4245,7 +4442,7 @@ protocol_address = { host = "127.0.0.1" }
         }
         let config: ConnectorConfig = toml::from_str(&toml).unwrap();
         let report = LinkReport::new("plc-1".to_string(), LinkStatus::Connected, None);
-        let size = link_payload(&report, &config, OffsetDateTime::UNIX_EPOCH)
+        let size = link_json(&report, &config, OffsetDateTime::UNIX_EPOCH)
             .to_string()
             .len();
         assert!(size > 10 * 1024, "the case must exceed rumqttc's default: {size}");

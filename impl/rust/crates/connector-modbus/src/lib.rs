@@ -165,6 +165,10 @@ impl Connector for ModbusConnector {
         }
     }
 
+    async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
+        Ok(()) // the devices share nothing: `reconnect` connects each
+    }
+
     async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
         let names: Vec<String> = self.devices.keys().cloned().collect();
         let mut reports = Vec::new();
@@ -235,7 +239,7 @@ impl Connector for ModbusConnector {
             return Ok(not_connected(models, unit_id));
         };
         let mut ctx = shared.lock().await;
-        Ok(read_models(&mut ctx, unit_id, models, timeout).await)
+        read_models(&mut ctx, unit_id, models, timeout).await
     }
 
     async fn reconnect(&mut self, device: &DeviceId) -> Result<LinkReport, ConnectorError> {
@@ -321,27 +325,25 @@ impl Connector for ModbusConnector {
     }
 }
 
-/// Read a single point and build its sample.
-/// Read one point under the per-request bound. Returns the sample and whether the request
-/// timed out — the caller stops the batch then, and the runtime's degraded-link handling
-/// re-establishes the transport (a cancelled request leaves the connection mid-frame, so it
-/// must not be reused).
+/// Read one point under the per-request bound. Returns the sample and, when the request failed
+/// at the transport, why: the caller ends the batch then, and the runtime re-establishes the
+/// transport (a cancelled request leaves the connection mid-frame, so it must not be reused).
 async fn read_one(
     ctx: &mut Context,
     id: &str,
     model: &ModbusPoint,
     unit_id: u8,
     timeout: Duration,
-) -> (Sample, bool) {
+) -> (Sample, Option<String>) {
     match tokio::time::timeout(timeout, read_one_unbounded(ctx, id, model, unit_id)).await {
-        Ok(sample) => (sample, false),
+        Ok(result) => result,
         Err(_) => {
             let group = if model.address.table.is_bit() { 1 } else { 2 };
             let reason = format!(
                 "request timed out after {:.3}s (connection.request_timeout_s)",
                 timeout.as_secs_f64()
             );
-            (bad_sample(id, Some(model), unit_id, group, &reason), true)
+            (bad_sample(id, Some(model), unit_id, group, &reason), Some(reason))
         }
     }
 }
@@ -351,8 +353,11 @@ async fn read_one_unbounded(
     id: &str,
     model: &ModbusPoint,
     unit_id: u8,
-) -> Sample {
+) -> (Sample, Option<String>) {
     let addr = &model.address;
+    let failed = |group, e: RequestFailure| {
+        (bad_sample(id, Some(model), unit_id, group, &e.reason), e.transport.then_some(e.reason))
+    };
     if addr.table.is_bit() {
         let count = addr.count.unwrap_or(1);
         match read_bits(ctx, addr.table, addr.address, count).await {
@@ -362,9 +367,9 @@ async fn read_one_unbounded(
                     Mode::Raw => None,
                     Mode::Typed => Some(Value::Bool(bits.first().copied().unwrap_or(false))),
                 };
-                good_sample(id, model, unit_id, raw, 1, value)
+                (good_sample(id, model, unit_id, raw, 1, value), None)
             }
-            Err(e) => bad_sample(id, Some(model), unit_id, 1, &e),
+            Err(e) => failed(1, e),
         }
     } else {
         let count = register_count(addr, model);
@@ -372,18 +377,13 @@ async fn read_one_unbounded(
             Ok(regs) => {
                 let bytes: Vec<u8> = regs.iter().flat_map(|r| r.to_be_bytes()).collect();
                 match model.mode {
-                    Mode::Raw => good_sample(id, model, unit_id, bytes, 2, None),
+                    Mode::Raw => (good_sample(id, model, unit_id, bytes, 2, None), None),
                     Mode::Typed => {
                         let dt = match model.datatype {
                             Some(dt) => dt,
                             None => {
-                                return bad_sample(
-                                    id,
-                                    Some(model),
-                                    unit_id,
-                                    2,
-                                    "typed point missing datatype",
-                                )
+                                let reason = "typed point missing datatype";
+                                return (bad_sample(id, Some(model), unit_id, 2, reason), None);
                             }
                         };
                         let value = if let (Some(sb), Some(bc)) =
@@ -406,21 +406,16 @@ async fn read_one_unbounded(
                             ) {
                                 Ok(v) => v,
                                 Err(e) => {
-                                    return bad_sample(
-                                        id,
-                                        Some(model),
-                                        unit_id,
-                                        2,
-                                        &format!("decode error: {e}"),
-                                    )
+                                    let reason = format!("decode error: {e}");
+                                    return (bad_sample(id, Some(model), unit_id, 2, &reason), None);
                                 }
                             }
                         };
-                        good_sample(id, model, unit_id, bytes, 2, Some(value))
+                        (good_sample(id, model, unit_id, bytes, 2, Some(value)), None)
                     }
                 }
             }
-            Err(e) => bad_sample(id, Some(model), unit_id, 2, &e),
+            Err(e) => failed(2, e),
         }
     }
 }
@@ -466,7 +461,7 @@ async fn write_point(
         if let (Some(sb), Some(bc)) = (addr.start_bit, addr.bit_count) {
             let current = read_registers(ctx, Table::Holding, addr.address, 1)
                 .await
-                .map_err(ConnectorError::Transport)?;
+                .map_err(|e| ConnectorError::Transport(e.reason))?;
             let cur = current.first().copied().unwrap_or(0);
             // A value that does not fit the field fails rather than being cut by the mask.
             let max = (1u64 << bc.min(16)) - 1;
@@ -515,41 +510,31 @@ fn not_connected(models: Vec<(String, Option<ModbusPoint>)>, unit_id: u8) -> Vec
 
 /// Read `models` one request at a time on `ctx`: the shared part of [`Connector::read_points`]
 /// and [`ModbusReader`].
+///
+/// A request that fails at the transport ends the batch with [`ConnectorError::LinkLost`], as a
+/// failed read ends the pass in the C build: the points read so far and the failed one are
+/// published and the link goes down now, whatever was read before. Waiting for another timeout
+/// on each remaining point would stretch the poll cycle. A Modbus exception is an answer, so it
+/// costs only its own point.
 async fn read_models(
     ctx: &mut Context,
     unit_id: u8,
     models: Vec<(String, Option<ModbusPoint>)>,
     timeout: Duration,
-) -> Vec<Sample> {
-    // Set once a request times out: every remaining point of this batch is reported
-    // without retrying, so one dead device cannot stretch a poll cycle by N timeouts.
-    let mut dead = false;
-    let mut out = Vec::with_capacity(models.len());
+) -> Result<Vec<Sample>, ConnectorError> {
+    let mut samples = Vec::with_capacity(models.len());
     for (id, model) in models {
-        let model = match model {
-            Some(m) => m,
-            None => {
-                out.push(bad_sample(&id, None, unit_id, 2, "unknown point"));
-                continue;
-            }
-        };
-        if dead {
-            // The peer already stopped answering this cycle: report the rest without
-            // waiting for another timeout each.
-            out.push(bad_sample(
-                &id,
-                Some(&model),
-                unit_id,
-                if model.address.table.is_bit() { 1 } else { 2 },
-                "skipped: device stopped answering",
-            ));
+        let Some(model) = model else {
+            samples.push(bad_sample(&id, None, unit_id, 2, "unknown point"));
             continue;
+        };
+        let (sample, lost) = read_one(ctx, &id, &model, unit_id, timeout).await;
+        samples.push(sample);
+        if let Some(reason) = lost {
+            return Err(ConnectorError::LinkLost { samples, reason });
         }
-        let (sample, timed_out) = read_one(ctx, &id, &model, unit_id, timeout).await;
-        dead = timed_out;
-        out.push(sample);
     }
-    out
+    Ok(samples)
 }
 
 /// Reads one Modbus device from a task of its own (contract §5.6). Modbus serves one request at
@@ -566,7 +551,7 @@ impl DeviceReader for ModbusReader {
     async fn read_points(&self, points: &[PointRef], _inflight: &InFlight) -> Result<Vec<Sample>, ConnectorError> {
         let models = points.iter().map(|p| (p.id.clone(), self.points.get(&p.id).cloned())).collect();
         let mut ctx = self.ctx.lock().await;
-        Ok(read_models(&mut ctx, self.unit_id, models, self.timeout).await)
+        read_models(&mut ctx, self.unit_id, models, self.timeout).await
     }
 }
 
@@ -614,21 +599,34 @@ async fn build_context(
     }
 }
 
+/// Why a read request failed, and whether the transport did: a Modbus exception is the device's
+/// answer, anything else says the connection can no longer be trusted.
+struct RequestFailure {
+    reason: String,
+    transport: bool,
+}
+
+impl RequestFailure {
+    fn answer(reason: String) -> Self {
+        Self { reason, transport: false }
+    }
+}
+
 async fn read_registers(
     ctx: &mut Context,
     table: Table,
     addr: u16,
     cnt: u16,
-) -> Result<Vec<u16>, String> {
+) -> Result<Vec<u16>, RequestFailure> {
     let result = match table {
         Table::Holding => ctx.read_holding_registers(addr, cnt).await,
         Table::Input => ctx.read_input_registers(addr, cnt).await,
-        _ => return Err("read_registers called on a bit table".into()),
+        _ => return Err(RequestFailure::answer("read_registers called on a bit table".into())),
     };
     match result {
         Ok(Ok(v)) => Ok(v),
-        Ok(Err(exc)) => Err(format!("modbus exception: {exc}")),
-        Err(e) => Err(format!("modbus error: {e}")),
+        Ok(Err(exc)) => Err(RequestFailure::answer(format!("modbus exception: {exc}"))),
+        Err(e) => Err(RequestFailure { reason: format!("modbus error: {e}"), transport: true }),
     }
 }
 
@@ -637,16 +635,16 @@ async fn read_bits(
     table: Table,
     addr: u16,
     cnt: u16,
-) -> Result<Vec<bool>, String> {
+) -> Result<Vec<bool>, RequestFailure> {
     let result = match table {
         Table::Coil => ctx.read_coils(addr, cnt).await,
         Table::DiscreteInput => ctx.read_discrete_inputs(addr, cnt).await,
-        _ => return Err("read_bits called on a register table".into()),
+        _ => return Err(RequestFailure::answer("read_bits called on a register table".into())),
     };
     match result {
         Ok(Ok(v)) => Ok(v),
-        Ok(Err(exc)) => Err(format!("modbus exception: {exc}")),
-        Err(e) => Err(format!("modbus error: {e}")),
+        Ok(Err(exc)) => Err(RequestFailure::answer(format!("modbus exception: {exc}"))),
+        Err(e) => Err(RequestFailure { reason: format!("modbus error: {e}"), transport: true }),
     }
 }
 

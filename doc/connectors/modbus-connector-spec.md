@@ -77,9 +77,13 @@ databits = 8            # 7 | 8
 without it a request to a peer that accepts bytes and never answers — a half-open socket after
 the device or its container vanished, with no RST to end it — waits forever and wedges the
 connector's poll loop (see the SDK's liveness section). On a timeout the point is reported
-`bad` with the reason, the rest of the batch is reported as `skipped` rather than waiting again,
-and the runtime's degraded-link handling re-establishes the transport: a cancelled request
-leaves the connection mid-frame, so it must not be reused.
+`bad` with the reason, the rest of the batch is not read and publishes nothing, and the device is
+`degraded` at once, even when earlier points were read. The runtime then re-establishes the
+transport: a cancelled request leaves the connection mid-frame, so it must not be reused. The
+same goes for any other transport error, but not for a Modbus exception, which is an answer.
+
+A register the device never answers, rather than refusing it with an exception, therefore keeps
+the device `degraded` and reconnecting. Remove that point, or set `enabled = false` on it.
 
 ### 3.2 `device.protocol_address`
 
