@@ -259,6 +259,8 @@ async fn an_unreachable_device_leaves_the_others_connected() {
     // Nothing is read of a device whose connect failed.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(running.statuses("a"), ["connected", "connected"]);
+    let a = running.links("a");
+    assert_eq!(a[0]["since"], a[1]["since"], "the same status, published again by the reload");
     assert_eq!(running.statuses("c"), ["disconnected"]);
     let sampled = |device: &str| {
         let topic = format!("te/device/{device}/ot/bench/sample/p");
@@ -310,6 +312,11 @@ async fn check_reconnect(name: &str, per_device: bool) {
     assert_eq!(running.statuses("a"), ["connected", "degraded", "disconnected", "connected"]);
     let down = &running.links("a")[2];
     assert_timed_out(down, if per_device { "reconnect" } else { "connect" });
+    let links = running.links("a");
+    for pair in links.windows(2) {
+        assert!(pair[0]["since"].as_str().unwrap() < pair[1]["since"].as_str().unwrap(), "{links:?}");
+    }
+    assert!(!links[1]["reason"].as_str().unwrap().is_empty(), "degraded says why: {}", links[1]);
     assert_eq!(down["info"], running.links("a")[0]["info"], "the device descriptor is kept");
     running.stop().await;
 }

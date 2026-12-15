@@ -168,7 +168,7 @@ static void run(const char *name, bool batched, bool workers) {
         if (!at)
             continue;
         char status_word[32] = "";
-        sscanf(at + strlen("device d: link "), "%31s", status_word);
+        sscanf(at + strlen("device d: link "), "%31[a-z]", status_word);
         if (links[0])
             strncat(links, " ", sizeof links - strlen(links) - 1);
         strncat(links, status_word, sizeof links - strlen(links) - 1);

@@ -1490,7 +1490,18 @@ labels live here rather than in the sample envelope.
   fragment name marks the device with that fragment instead of the flow's default
   (`c8y_IsDevice`), and `false` publishes no marker for the device.
 
-  with `status` ∈ `{"connected","disconnected","degraded"}` and an optional `reason`.
+  `status` is one of `connected`, `degraded` and `disconnected`, as defined below.
+
+  `since` is when the device entered that status, and is always present. Publishing the same
+  status again (after a configuration change, or to a broker that lost its retained messages)
+  keeps it, so a consumer can tell how long a device has been down from the latest message
+  alone. A restart of the connector starts a new one: the connector does not know how long the
+  status held before.
+
+  `reason` says why the device is not `connected`: the error of the failed connect or read. It
+  is always present with `degraded` and `disconnected`, and absent with `connected`. It is text
+  for a person to read, and its wording depends on the protocol library, so a consumer MUST NOT
+  match on it.
 
 #### Link status on a lost connection
 

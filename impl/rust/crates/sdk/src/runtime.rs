@@ -103,13 +103,48 @@ async fn bounded<T>(
     }
 }
 
+/// The link status last published for a device.
+#[derive(Clone, Debug)]
+struct LinkState {
+    status: LinkStatus,
+    /// When this status began (§8): publishing it again, for a reload or a broker that lost its
+    /// retained messages, does not change it.
+    since: OffsetDateTime,
+    /// Why, for a status other than `connected`.
+    reason: Option<String>,
+}
+
+impl LinkState {
+    /// The state after `report`, following `previous`.
+    fn next(previous: Option<&LinkState>, report: &LinkReport, now: OffsetDateTime) -> Self {
+        LinkState {
+            status: report.status,
+            since: previous
+                .filter(|p| p.status == report.status)
+                .map_or(now, |p| p.since),
+            reason: match report.status {
+                LinkStatus::Connected => None,
+                LinkStatus::Degraded | LinkStatus::Disconnected => Some(
+                    report.reason.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| {
+                        match report.status {
+                            LinkStatus::Disconnected => "connect failed",
+                            _ => "no point could be read",
+                        }
+                        .to_string()
+                    }),
+                ),
+            },
+        }
+    }
+}
+
 /// Tracks the last published link status per device so the runtime can publish the
 /// contract-required transitions: `degraded` when a whole poll batch fails (e.g. the device
 /// dropped mid-run), back to `connected` when reads recover. A device whose initial connect
 /// failed stays `disconnected` — failing reads add no information there.
 struct LinkTracker {
     protocol: String,
-    states: HashMap<String, LinkStatus>,
+    states: HashMap<String, LinkState>,
     /// Last device descriptor seen per device, attached to a report without one (a transition,
     /// an attempt that was cut off) so the retained link message keeps carrying it.
     infos: HashMap<String, serde_json::Value>,
@@ -137,17 +172,31 @@ impl LinkTracker {
         reports: &[LinkReport],
         config: &ConnectorConfig,
     ) -> Result<(), BoxError> {
-        let mut published = Vec::with_capacity(reports.len());
+        let now = OffsetDateTime::now_utc();
         for report in reports {
-            log_link_report(self.states.get(&report.device).copied(), report);
-            self.states.insert(report.device.clone(), report.status);
+            let previous = self.states.get(&report.device);
+            log_link_report(previous.map(|p| p.status), report);
+            let state = LinkState::next(previous, report, now);
+            self.states.insert(report.device.clone(), state);
             self.stash_info(&report.device, report.info.clone());
-            published.push(LinkReport {
-                info: self.infos.get(&report.device).cloned(),
-                ..report.clone()
-            });
         }
-        publish_links(client, &self.protocol, &published, config).await
+        self.publish_states(client, reports.iter().map(|r| r.device.as_str()), config).await
+    }
+
+    /// Publish the recorded status of `devices`.
+    async fn publish_states(
+        &self,
+        client: &Mqtt,
+        devices: impl Iterator<Item = &str>,
+        config: &ConnectorConfig,
+    ) -> Result<(), BoxError> {
+        for device in devices {
+            let Some(state) = self.states.get(device) else { continue };
+            let payload = link_payload(device, state, self.infos.get(device), config);
+            let topic = format!("te/device/{device}/ot/{}/status/link", self.protocol);
+            publish_retained(client, &topic, payload.to_string()).await?;
+        }
+        Ok(())
     }
 
     /// Record a device descriptor without publishing, so a later transition publish carries
@@ -194,7 +243,7 @@ impl LinkTracker {
     fn disconnected(&self) -> HashSet<String> {
         self.states
             .iter()
-            .filter(|(_, status)| **status == LinkStatus::Disconnected)
+            .filter(|(_, state)| state.status == LinkStatus::Disconnected)
             .map(|(device, _)| device.clone())
             .collect()
     }
@@ -207,8 +256,12 @@ impl LinkTracker {
         report: &LinkReport,
         config: &ConnectorConfig,
     ) {
-        if self.states.get(&report.device) == Some(&report.status) {
-            return;
+        if let Some(state) = self.states.get_mut(&report.device) {
+            if state.status == report.status {
+                // The latest attempt's reason, for when the status is published again.
+                *state = LinkState::next(Some(state), report, state.since);
+                return;
+            }
         }
         if let Err(e) = self
             .publish_reports(client, std::slice::from_ref(report), config)
@@ -228,7 +281,7 @@ impl LinkTracker {
         reason: Option<String>,
         config: &ConnectorConfig,
     ) {
-        let current = self.states.get(device).copied();
+        let current = self.states.get(device).map(|s| s.status);
         let Some(new) = next_link_state(current, healthy) else {
             return;
         };
@@ -247,26 +300,14 @@ impl LinkTracker {
     }
 
     /// Publish every recorded status again, unchanged, for a broker that lost its retained
-    /// messages. Devices a management command removed are skipped, and the failure `reason`
-    /// is not recorded, so a republished status carries none.
+    /// messages.
     async fn republish(
         &self,
         client: &Mqtt,
         config: &ConnectorConfig,
     ) -> Result<(), BoxError> {
-        let mut reports: Vec<LinkReport> = self
-            .states
-            .iter()
-            .filter(|(device, _)| config.devices.iter().any(|d| &d.name == *device))
-            .map(|(device, status)| LinkReport {
-                device: device.clone(),
-                status: *status,
-                reason: None,
-                info: self.infos.get(device).cloned(),
-            })
-            .collect();
-        reports.sort_by(|a, b| a.device.cmp(&b.device));
-        publish_links(client, &self.protocol, &reports, config).await
+        let devices = config.devices.iter().map(|d| d.name.as_str());
+        self.publish_states(client, devices, config).await
     }
 }
 
@@ -3425,36 +3466,23 @@ fn persist_config(path: &Path, doc: &DocumentMut) -> Result<(), String> {
     Ok(())
 }
 
-async fn publish_links(
-    client: &Mqtt,
-    protocol: &str,
-    reports: &[LinkReport],
-    config: &ConnectorConfig,
-) -> Result<(), BoxError> {
-    for report in reports {
-        let topic = format!("te/device/{}/ot/{}/status/link", report.device, protocol);
-        let payload = link_payload(report, config, OffsetDateTime::now_utc());
-        publish_retained(client, &topic, payload.to_string()).await?;
-    }
-    Ok(())
-}
-
 /// The retained link-status payload (§8). Pure, and the device `type` is looked up in the
 /// configuration it is given, so it always describes the configuration the connector is
 /// running right now — including one a management command (§6.3) has just installed.
 fn link_payload(
-    report: &LinkReport,
+    device: &str,
+    state: &LinkState,
+    info: Option<&serde_json::Value>,
     config: &ConnectorConfig,
-    now: OffsetDateTime,
 ) -> serde_json::Value {
     let mut obj = serde_json::Map::new();
     obj.insert(
         "status".into(),
-        serde_json::Value::String(report.status.as_str().into()),
+        serde_json::Value::String(state.status.as_str().into()),
     );
     // The device's declared type (§3.1), so the registration flow can use it as the thin-edge
     // entity type and a consumer can name the device's parameter sets (§5.2) before any sample.
-    if let Some(device_type) = device_type_of(config, &report.device) {
+    if let Some(device_type) = device_type_of(config, device) {
         obj.insert(
             "type".into(),
             serde_json::Value::String(device_type.to_string()),
@@ -3464,7 +3492,7 @@ fn link_payload(
     // parameter twin) can drop the ones a reload removed — a write-only point never samples, so
     // the absence of samples cannot tell it. Omitted for a device the configuration does not
     // know, which is "not listed" rather than "no points".
-    if let Some(device) = config.devices.iter().find(|d| d.name == report.device) {
+    if let Some(device) = config.devices.iter().find(|d| d.name == device) {
         let points = device
             .points
             .iter()
@@ -3477,13 +3505,14 @@ fn link_payload(
             obj.insert("meta".into(), meta.clone());
         }
     }
-    if report.status == LinkStatus::Connected {
-        obj.insert("since".into(), serde_json::Value::String(format_rfc3339_ms(now)));
-    }
-    if let Some(reason) = &report.reason {
+    obj.insert(
+        "since".into(),
+        serde_json::Value::String(format_rfc3339_ms(state.since)),
+    );
+    if let Some(reason) = &state.reason {
         obj.insert("reason".into(), serde_json::Value::String(reason.clone()));
     }
-    if let Some(info) = &report.info {
+    if let Some(info) = info {
         obj.insert("info".into(), info.clone());
     }
     serde_json::Value::Object(obj)
@@ -4174,6 +4203,30 @@ protocol_address = { host = "127.0.0.1" }
         assert_eq!(meta["room"], serde_json::json!("boiler"));
     }
 
+    /// The payload of `report` as a device's first status, published at `now`.
+    fn link_json(report: &LinkReport, config: &ConnectorConfig, now: OffsetDateTime) -> serde_json::Value {
+        let state = LinkState::next(None, report, now);
+        link_payload(&report.device, &state, report.info.as_ref(), config)
+    }
+
+    /// `since` is when the status began, whatever is published since, and every status but
+    /// `connected` says why (§8).
+    #[test]
+    fn link_state_keeps_since_and_always_has_a_reason() {
+        let at = |s: i64| OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(s);
+        let report = |status, reason: Option<&str>| {
+            LinkReport::new("plc-1".to_string(), status, reason.map(str::to_string))
+        };
+        let first = LinkState::next(None, &report(LinkStatus::Disconnected, Some("refused")), at(1));
+        assert_eq!((first.since, first.reason.as_deref()), (at(1), Some("refused")));
+        let again = LinkState::next(Some(&first), &report(LinkStatus::Disconnected, None), at(2));
+        assert_eq!((again.since, again.reason.as_deref()), (at(1), Some("connect failed")));
+        let up = LinkState::next(Some(&again), &report(LinkStatus::Connected, Some("stale")), at(3));
+        assert_eq!((up.since, up.reason), (at(3), None));
+        let down = LinkState::next(None, &report(LinkStatus::Degraded, Some("")), at(4));
+        assert_eq!(down.reason.as_deref(), Some("no point could be read"));
+    }
+
     /// The retained link status carries the device type from the configuration the connector
     /// is running *now*. The regression this pins: the type used to be cached when the runtime
     /// started, so a `define-device` that added a typed device published its link status with
@@ -4199,16 +4252,16 @@ protocol_address = { host = "127.0.0.1" }
         let report = LinkReport::new("plc-1".to_string(), LinkStatus::Connected, None);
         let now = OffsetDateTime::UNIX_EPOCH;
 
-        let payload = link_payload(&report, &config, now);
+        let payload = link_json(&report, &config, now);
         assert_eq!(payload["status"], serde_json::json!("connected"));
         assert_eq!(payload["type"], serde_json::json!("acme-meter-v2"));
         assert!(payload["since"].is_string());
 
         // A device the configuration does not (yet) know, and one that declares no type.
         let unknown = LinkReport::new("plc-9".to_string(), LinkStatus::Connected, None);
-        assert!(link_payload(&unknown, &config, now).get("type").is_none());
+        assert!(link_json(&unknown, &config, now).get("type").is_none());
         config.devices[0].device_type = None;
-        assert!(link_payload(&report, &config, now).get("type").is_none());
+        assert!(link_json(&report, &config, now).get("type").is_none());
 
         // What `define-device` does: the type of the newly configured device is published the
         // moment the reload republishes the link status, not on the next restart.
@@ -4231,7 +4284,7 @@ protocol_address = { host = "127.0.0.1" }
         .unwrap();
         let new_device = LinkReport::new("plc-7".to_string(), LinkStatus::Connected, None);
         assert_eq!(
-            link_payload(&new_device, &added, now)["type"],
+            link_json(&new_device, &added, now)["type"],
             serde_json::json!("acme-boiler-v2")
         );
     }
@@ -4258,10 +4311,10 @@ protocol_address = { host = "127.0.0.2" }
         let plc1 = LinkReport::new("plc-1".to_string(), LinkStatus::Connected, None);
         let plc2 = LinkReport::new("plc-2".to_string(), LinkStatus::Connected, None);
         assert_eq!(
-            link_payload(&plc1, &config, now)["meta"],
+            link_json(&plc1, &config, now)["meta"],
             serde_json::json!({ "registration": { "device_marker": false }, "site": "hall 3" })
         );
-        assert!(link_payload(&plc2, &config, now).get("meta").is_none());
+        assert!(link_json(&plc2, &config, now).get("meta").is_none());
     }
 
     /// The retained link status lists the device's configured points, from the configuration
@@ -4296,21 +4349,21 @@ protocol_address = { host = "127.0.0.1" }
 
         // Every point, readable or not, in configuration order.
         assert_eq!(
-            link_payload(&report, &config, now)["points"],
+            link_json(&report, &config, now)["points"],
             serde_json::json!(["setpoint", "temp"])
         );
 
         // What a reload does: the list follows the configuration it installed.
         config.devices[0].points.remove(0);
         assert_eq!(
-            link_payload(&report, &config, now)["points"],
+            link_json(&report, &config, now)["points"],
             serde_json::json!(["temp"])
         );
 
         // A device the configuration does not know is "not listed", never "no points": a
         // consumer would otherwise drop everything it holds for it.
         let unknown = LinkReport::new("plc-9".to_string(), LinkStatus::Connected, None);
-        assert!(link_payload(&unknown, &config, now).get("points").is_none());
+        assert!(link_json(&unknown, &config, now).get("points").is_none());
     }
 
     /// The point list makes the link status grow with its device. rumqttc refuses a publish
@@ -4329,7 +4382,7 @@ protocol_address = { host = "127.0.0.1" }
         }
         let config: ConnectorConfig = toml::from_str(&toml).unwrap();
         let report = LinkReport::new("plc-1".to_string(), LinkStatus::Connected, None);
-        let size = link_payload(&report, &config, OffsetDateTime::UNIX_EPOCH)
+        let size = link_json(&report, &config, OffsetDateTime::UNIX_EPOCH)
             .to_string()
             .len();
         assert!(size > 10 * 1024, "the case must exceed rumqttc's default: {size}");

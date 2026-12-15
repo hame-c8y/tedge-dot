@@ -476,6 +476,11 @@ add_executable(tedge-dot-stale-reconnect tests/stale_reconnect.c)
 target_link_libraries(tedge-dot-stale-reconnect PRIVATE tedge_dot_sdk)
 add_test(NAME stale-reconnect COMMAND tedge-dot-stale-reconnect)
 
+# The link status message and its `since` and `reason` (contract §8).
+add_executable(tedge-dot-link-status tests/link_status.c)
+target_link_libraries(tedge-dot-link-status PRIVATE tedge_dot_sdk)
+add_test(NAME link-status COMMAND tedge-dot-link-status)
+
 # Command handling shared with the Rust runtime (#170): write-batch is checked
 # before any write, an unsupported verb fails without executing, transitions
 # and the last will are retained at QoS 1, and the will carries a time.
