@@ -1511,12 +1511,11 @@ samples whichever runtime a gateway runs:
 1. **A transport failure** (a read, heartbeat read or push check that fails at the transport)
    takes a `connected` device to `degraded`, and puts it on the reconnect schedule: first after
    1 s, doubling to 60 s. `disconnected` means only that a connect or reconnect attempt failed,
-   one that `operation_timeout` (§8.1) cut off included. So the devices
-   of a server that stops are `degraded` as soon as the failure shows, and `disconnected` about
-   a second later, once the first reconnect is refused; an attempt that gets no answer at all
-   fails only at its timeout.
-   Only the runtime reconnects: a protocol library that retries a lost connection by itself
-   has that switched off, since it would hide the loss and add its own delays.
+   one that `operation_timeout` (§8.1) cut off included. So the devices of a server that stops
+   are `degraded` as soon as the failure shows, and `disconnected` about a second later, once the
+   first reconnect is refused; an attempt that gets no answer at all fails only at its timeout.
+   Only the runtime reconnects: a protocol library that retries a lost connection by itself has
+   that switched off, since it would hide the loss and add its own delays.
    A poll pass in which every point comes back `bad` counts as a transport failure too (some
    modules report a dead transport that way), unless the device has live push delivery: that
    shows the transport works, and a reconnect would only tear it down. Such a device is
@@ -1543,7 +1542,7 @@ samples whichever runtime a gateway runs:
    at startup and after a reload too: one that cannot be reached is `disconnected` and the
    others are `connected`. Devices are connected one after another, so one that does not answer
    delays those after it by at most its connect timeout. A module whose devices share one bus
-   (CAN, CANopen, PROFIBUS) may connect them with one call; its failure then counts for each.
+   (CANopen, PROFIBUS) may connect them with one call; its failure then counts for each.
 
 The C and Rust runtimes pin this with the same sequences (impl/c/tests/link_model.c,
 impl/rust/crates/ot-conformance/tests/link_model.rs), and the OPC UA end-to-end suite times it
