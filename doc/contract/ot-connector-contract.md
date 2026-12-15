@@ -1529,7 +1529,7 @@ therefore bounded on two levels, both configured in `[connector]`:
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `operation_timeout` | `30s` | Upper bound on one protocol-module call (read batch, write, connect, subscribe). Exceeding it is reported as an ordinary transport error, so the `degraded` link and reconnect-with-backoff handling of §8 applies. Must be greater than zero. |
+| `operation_timeout` | `30s` | Upper bound on one protocol-module call (read batch, write, connect, subscribe). Exceeding it is reported as an ordinary transport error, so the `degraded` link and reconnect-with-backoff handling of §8 applies; a connect or reconnect it cuts off is a failed attempt, so it publishes `disconnected`, for every device the call was connecting. Must be greater than zero. |
 | `stall_timeout` | `120s` | How long the loop may make no progress before the connector is considered wedged, cancelled and restarted. The MQTT last will then marks the service `down`, so the outage is visible. Must exceed `operation_timeout`; `0` disables it. |
 
 A connector SHOULD additionally bound its own protocol requests (the Modbus module's

@@ -155,6 +155,37 @@ impl LinkTracker {
         }
     }
 
+    /// The report of a connect attempt on `device` that failed without the module reporting on
+    /// it: `operation_timeout` cut the call off, or the call itself returned an error.
+    fn failed_report(&self, device: &str, error: &ConnectorError) -> LinkReport {
+        LinkReport {
+            device: device.to_string(),
+            status: LinkStatus::Disconnected,
+            reason: Some(error.to_string()),
+            info: self.infos.get(device).cloned(),
+        }
+    }
+
+    /// Publish the outcome of a [`Connector::connect`] of every device. One call connects them
+    /// all, so a call that failed as a whole says of no device that it connected: each is
+    /// published `disconnected` (§8.1). One the module did reach before `operation_timeout` cut
+    /// the call off is corrected by its first healthy read.
+    async fn publish_connect(
+        &mut self,
+        client: &Mqtt,
+        result: Result<Vec<LinkReport>, ConnectorError>,
+        config: &ConnectorConfig,
+    ) -> Result<(), BoxError> {
+        let reports = result.unwrap_or_else(|e| {
+            config
+                .devices
+                .iter()
+                .map(|d| self.failed_report(&d.name, &e))
+                .collect()
+        });
+        self.publish_reports(client, &reports, config).await
+    }
+
     /// Publish a link report only when it changes the recorded status — reconnect attempts
     /// repeat on a backoff schedule and must not re-publish the same retained status.
     async fn publish_if_changed(
@@ -363,7 +394,8 @@ fn awaiting_reconnect(
 /// application-level outage keeps the transport connectable while reads still fail, and
 /// publishing `connected` here would make the retained link status flap. The next healthy
 /// poll batch publishes the `connected` transition (with the stashed device descriptor);
-/// failed attempts publish `disconnected` once via `publish_if_changed`.
+/// failed attempts, those `operation_timeout` cut off included, publish `disconnected` once via
+/// `publish_if_changed`.
 /// Returns true when the transport is back, so the caller can re-arm anything that died with
 /// the old one (push subscriptions).
 async fn attempt_reconnect(
@@ -375,26 +407,17 @@ async fn attempt_reconnect(
     config: &ConnectorConfig,
 ) -> bool {
     debug!(%device, "attempting reconnect");
-    let reports: Vec<LinkReport> = match bounded(
-        limits,
-        "reconnect",
-        connector.reconnect(&device.to_string()),
-    )
-    .await
-    {
-        Ok(report) => vec![report],
-        Err(ConnectorError::Unsupported(_)) => match bounded(limits, "connect", connector.connect()).await {
-            Ok(reports) => reports,
-            Err(e) => {
-                warn!(%device, "reconnect (full connect) failed: {e}");
-                return false;
-            }
-        },
-        Err(e) => {
-            warn!(%device, "reconnect failed: {e}");
-            return false;
-        }
-    };
+    let mut result = bounded(limits, "reconnect", connector.reconnect(&device.to_string()))
+        .await
+        .map(|report| vec![report]);
+    if matches!(result, Err(ConnectorError::Unsupported(_))) {
+        result = bounded(limits, "connect", connector.connect()).await;
+    }
+    // Only `device` is known to be down: the polls of the others tell what became of them.
+    let reports = result.unwrap_or_else(|e| {
+        debug!(%device, "reconnect failed: {e}");
+        vec![links.failed_report(device, &e)]
+    });
     let mut restored = false;
     for report in reports {
         if report.status == LinkStatus::Connected {
@@ -740,10 +763,8 @@ pub async fn run_until_reloadable(
 
     // 4. Connect to devices and publish link status.
     let mut links = LinkTracker::new(&protocol);
-    match bounded(limits, "connect", connector.connect()).await {
-        Ok(reports) => links.publish_reports(&client, &reports, &config).await?,
-        Err(e) => warn!("initial connect failed: {e}"),
-    }
+    let connected = bounded(limits, "connect", connector.connect()).await;
+    links.publish_connect(&client, connected, &config).await?;
     // 5. Set up push delivery for subscribe-capable connectors, then build the polling
     // schedule for everything that is not pushed. The runtime keeps `sample_tx` alive for
     // the whole run so re-subscribing after a config reload reuses the same channel.
@@ -3000,18 +3021,8 @@ async fn commit_config(
 
     // Reconnect with the new configuration and republish link status.
     let _ = bounded(limits, "disconnect", connector.disconnect()).await;
-    match bounded(limits, "connect", connector.connect()).await {
-        Ok(reports) => links.publish_reports(client, &reports, config).await?,
-        Err(e) => {
-            warn!("reconnect after reconfigure failed: {e}");
-            // The retained link status must still describe the configuration now running — its
-            // type and point list (§8) — and nothing else republishes it until a device changes
-            // status: otherwise the twin keeps the points this reload removed. The recorded
-            // statuses are republished as they are, with a fresh `since`; a device the failed
-            // connect left unreachable is corrected by its next poll.
-            links.republish(client, config).await?;
-        }
-    }
+    let connected = bounded(limits, "connect", connector.connect()).await;
+    links.publish_connect(client, connected, config).await?;
     Ok(())
 }
 
