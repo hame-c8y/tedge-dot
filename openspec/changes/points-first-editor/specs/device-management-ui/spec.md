@@ -14,10 +14,13 @@ the drawer. It SHALL add and remove devices and points, and SHALL switch the pro
 settings. Keys the form does not show SHALL be kept, and SHALL be listed read-only as "Also set,
 kept as is" in the Advanced fold of the point, device or connector settings they belong to. A form
 edit SHALL change only the text it concerns, keeping the file's comments and layout, and Apply in a
-drawer SHALL be one such edit. When an edit cannot be written that way, the editor SHALL ask before
-it rewrites the whole file in the config builder's layout. Files SHALL open in the form unless the
-form cannot read them. The form SHALL be the same on a gateway's OT connectors tab and in the editor
-under Management, except for what needs a gateway: last values, device states and scans.
+drawer SHALL be one such edit. A key added to a table SHALL go below the table's last key, above the
+comments that stand before the next table, so that a comment above a point stays with the point, and
+taking the key out again SHALL give the file's text as it was. When an edit cannot be written that
+way, the editor SHALL ask before it rewrites the whole file in the config builder's layout. Files
+SHALL open in the form unless the form cannot read them. The form SHALL be the same on a gateway's
+OT connectors tab and in the editor under Management, except for what needs a gateway: last values,
+device states and scans.
 
 For OPC UA, a device's security SHALL be one choice of policy and mode together, in Device
 settings, and the default for all devices one such choice in Connector settings: *Not set* first,
@@ -38,6 +41,14 @@ security choice.
 #### Scenario: File with comments
 - **WHEN** a user changes a point's unit in its drawer on `opcua-pump.toml`, which has comment lines, and chooses Apply
 - **THEN** only that point's `unit` line changes in the TOML, and every comment line is still there
+
+#### Scenario: Comment above a point
+- **WHEN** `# Flow meter at the outlet` stands directly above the first `[[device.point]]` of Pump01, and a user sets Pump01's poll interval in Device settings
+- **THEN** the TOML holds `poll_interval` above that comment, and the comment still stands directly above its point
+
+#### Scenario: Setting tried and taken back
+- **WHEN** a divider comment, a blank line and a point's own comment stand below Line1's last key, and a user sets Line1's poll interval, applies it, clears it again and applies that
+- **THEN** the TOML is the same as before, with both comments
 
 #### Scenario: New point in a commented file
 - **WHEN** a user adds a point to a device of a commented file
@@ -172,6 +183,12 @@ the content came from: the entry or uploaded file a change was loaded from, or e
 entry whose binary the gateway's `c8y_Configuration_<type>` links to. Points added from a namespace
 scan SHALL return to the tab as a change to the file.
 
+The page's address SHALL name the file the pane shows, so that a reload opens it again, without an
+entry in the browser's history for each file. Check data SHALL open the measurements of the device
+the form shows, and SHALL look for its child device only on the click. For a point library, for a
+file of several devices without a form, such as one with a syntax error, and for a device Cumulocity
+doesn't know, it SHALL open the gateway's child devices.
+
 #### Scenario: Change kept over a reload
 - **WHEN** a user changes Pump01's measurement `flow` to `flowRate` in the form and reloads the page
 - **THEN** the list shows 1 change for `opcua-pump.toml`, and the form still holds `flowRate`
@@ -228,6 +245,18 @@ scan SHALL return to the tab as a change to the file.
 - **WHEN** `c8y_Configuration_tedge-dot-modbus-press` links to the binary of the entry "Press controller, hall 2"
 - **THEN** the pane says "From entry Press controller, hall 2"
 
+#### Scenario: Reload after another file
+- **WHEN** a user opens the tab with `opcua-pump.toml` in its address, selects `modbus-press.toml` and reloads the page
+- **THEN** the pane shows `modbus-press.toml`, and one step back in the browser leaves the tab
+
+#### Scenario: Check data
+- **WHEN** the form of `opcua-pump.toml` shows Pump02 and a user chooses Check data
+- **THEN** the measurements of Pump02's child device open
+
+#### Scenario: Check data of an unknown device
+- **WHEN** the form shows Pump03, which Cumulocity doesn't know yet, and a user chooses Check data
+- **THEN** the list of the gateway's child devices opens
+
 #### Scenario: Points from a namespace scan
 - **WHEN** a user adds points to Pump01 from a namespace scan in the pane of `opcua-pump.toml` and chooses Open in editor
 - **THEN** the tab shows `opcua-pump.toml` with the points in the editor, and Install sends them
@@ -276,7 +305,7 @@ that file. Create SHALL add the file to the list and open it in the pane as an u
 nothing changed on the gateway until Install, and SHALL say that Install declares the file first.
 *Copy from another gateway* SHALL offer the files of that kind that another thin-edge.io gateway has
 a snapshot of, and SHALL request nothing from that gateway. *File already on the gateway* SHALL say
-that it creates and sends nothing, and SHALL instead declare the file, after the confirmation
+Declares the file. Its content stays as it is. It SHALL declare the file, after the confirmation
 "Registering a file on a gateway" describes, and request a snapshot of it, sending nothing else; the
 tab SHALL follow that request and show its result without a reload. A new connector file's service
 name SHALL follow its name, as "Service name of a new connector file" describes, also when it starts
@@ -397,21 +426,21 @@ Cumulocity reports it as unavailable.
 ## ADDED Requirements
 
 ### Requirement: Devices in the editor
-The form of a connector file SHALL open on its first device. While the file has five devices or
-fewer, they SHALL be tabs, each with the device's name and number of points. From six devices on,
-they SHALL be a list beside the points, with a filter by name or address, and each entry SHALL
-show the device's name, its address and, when the editor knows the gateway, its state. On a form
-narrower than 640 pixels, the list SHALL be a select of the devices, each with its number of
-points, with Add device beside it. Add device SHALL be the last tab, the last entry of the list or
-beside the select, and SHALL be offered nowhere else. A file without devices SHALL show only Add
-device.
-Above the points, one line SHALL show where the selected device connects (for OPC UA the
-endpoint, the security and the sign-in; for Modbus the host and port or the serial port, and the
-unit id; for other protocols their address), the device's type, and when Cumulocity last got data
-from it, with Edit, which opens Device settings. A disabled device (`enabled = false`) SHALL say
-so in its tab or entry and in its line. A device's state SHALL be the time Cumulocity last got data
-from its child device, a warning with that time when Cumulocity reports the child device as
-unavailable, or No device yet when the gateway hasn't registered it.
+The form of a connector file SHALL open on its first device, also when another file was open before,
+and after Add device on the added one, once. While the file has five devices or fewer, they SHALL be
+tabs, each with the device's name and number of points. From six devices on, they SHALL be a list
+beside the points, with a filter by name or address, and each entry SHALL show the device's name,
+its address and, when the editor knows the gateway, its state. On a form narrower than 640 pixels,
+the list SHALL be a select of the devices, each with its number of points, with Add device beside
+it. Add device SHALL be the last tab, the last entry of the list or beside the select, and SHALL be
+offered nowhere else. A file without devices SHALL show only Add device. Above the points, one line
+SHALL show where the selected device connects (for OPC UA the endpoint, the security and the
+sign-in; for Modbus the host and port or the serial port, and the unit id; for other protocols their
+address), the device's type, and when Cumulocity last got data from it, with Edit, which opens
+Device settings. A disabled device (`enabled = false`) SHALL say so in its tab or entry and in its
+line. A device's state SHALL be the time Cumulocity last got data from its child device, a warning
+with that time when Cumulocity reports the child device as unavailable, or No device yet when the
+gateway hasn't registered it.
 
 #### Scenario: Where a device connects
 - **WHEN** a user opens an OPC UA file whose device has `endpoint = "opc.tcp://192.168.0.20:4840/"`
@@ -420,6 +449,10 @@ unavailable, or No device yet when the gateway hasn't registered it.
 #### Scenario: Two devices
 - **WHEN** a user opens `opcua-pump.toml`, which has the devices `Pump01` with 24 points and `Pump02` with 9
 - **THEN** the form shows the tabs Pump01 24 and Pump02 9, then Add device, and the points of Pump01
+
+#### Scenario: Another file
+- **WHEN** a user shows the second device of `line1.toml` and then opens `line2.toml`, which has two devices, too
+- **THEN** the form shows the first device of `line2.toml`
 
 #### Scenario: Many devices
 - **WHEN** a user opens `modbus-meters.toml`, which has 18 devices
@@ -473,7 +506,7 @@ back, with the search as it was. Export SHALL download the selected points in th
 lists" describes. Delete, in the bar as in a row, SHALL name the points it removes, ask for
 confirmation and remove their tables as one form edit. It SHALL leave inherited points in place and
 say so, and SHALL not show in the bar while only inherited points are selected. The selection SHALL
-end with Cancel, after Delete, and when another device is shown.
+end with Cancel, after Delete, and when another device or another file is shown.
 
 A table too narrow for its three columns SHALL leave out Last value, and the kind filters SHALL wrap
 when they don't fit on one line.
@@ -525,6 +558,10 @@ when they don't fit on one line.
 #### Scenario: Selection and another device
 - **WHEN** a user selects two points of Pump01 and then shows Pump02
 - **THEN** no point of Pump02 is selected, and the bar is gone
+
+#### Scenario: Selection and another file
+- **WHEN** a user selects the point of `press.toml` and then opens `boiler.toml`, which has one device with one point, too
+- **THEN** no point of `boiler.toml` is selected, and the bar is gone
 
 #### Scenario: Narrow table
 - **WHEN** the points table is too narrow for Point, In Cumulocity and Last value
@@ -579,6 +616,11 @@ structure's own name in reach. A search that hides what is picked SHALL unpick i
 
 Add point SHALL open the drawer on a new point, without arrows. Apply SHALL add the point at the end
 of the device's own, and Cancel SHALL leave the file as it was.
+
+When the user scans a server from Browse, the dialog SHALL start with the point's device. When the
+gateway doesn't have that device yet, or when several devices use the open library, no device SHALL
+be selected, and Scan SHALL stay disabled until the user picks one. The same holds for a scan from
+Create from namespace when the editor opened it for a device.
 
 #### Scenario: Open a point
 - **WHEN** a user clicks the row of `bearingTemperature` of Pump01
@@ -640,6 +682,14 @@ of the device's own, and Cancel SHALL leave the file as it was.
 - **WHEN** a user chooses Browse on a point of a device without a namespace file
 - **THEN** the drawer says so and offers to scan the device or upload a namespace file
 
+#### Scenario: Scan from Browse
+- **WHEN** a user chooses Browse on a point of Pump01, the second device of `line6.toml`, and then Scan address space
+- **THEN** the dialog starts with Pump01
+
+#### Scenario: Scan for a device the gateway doesn't have
+- **WHEN** a user does the same for Pump02, which was added but not installed
+- **THEN** no device is selected, and Scan is disabled until the user picks one
+
 ### Requirement: Adding points to a device
 Add points SHALL offer, besides Add point, the sources Add device has for the protocol, with the
 same names: Browse server for OPC UA, Library, and Paste a list for the protocols "Point lists" has
@@ -681,6 +731,46 @@ ask first, as "Drawers in the editor" describes.
 - **WHEN** a user chooses Add points in the form of the library `pump-v2`
 - **THEN** the menu offers Add point, Browse server and Paste a list, and not Library
 
+### Requirement: Looking for a gateway to scan
+While the scan dialog looks for gateways, it SHALL show that it is loading. Only after a search
+without a search term that found none SHALL it say that no gateway announces
+`c8y_ScanAddressSpace`, and what a gateway needs for it. With a term, it SHALL say No gateway found.
+
+#### Scenario: Search still running
+- **WHEN** a user opens Scan address space and the search for gateways takes three seconds
+- **THEN** the dialog shows that it is loading for these three seconds, and no sentence that there is no gateway
+
+#### Scenario: Search term without a hit
+- **WHEN** a user searches for `zzz`, which no gateway's name contains
+- **THEN** the dialog says No gateway found
+
+### Requirement: Way back from Create from namespace
+Create from namespace SHALL lead back to where it was opened. Opened from the namespaces card of a
+gateway's OT connectors tab, Cancel SHALL open that tab with the file that was open there, and the
+breadcrumb SHALL lead to the tab; opened from the OT connectors page, both SHALL lead to that page.
+This SHALL also hold after a reload. When a reload leaves the page without a namespace file, it
+SHALL say to choose one in the Namespaces list and SHALL link to that list. Back to the editor and
+Cancel SHALL ask first, with the question "Drawers in the editor" describes, but only when ticked
+nodes or changed points would be lost.
+
+When no node matches the search or a filter, the tree SHALL say No node matches.
+
+#### Scenario: Cancel from a gateway's tab
+- **WHEN** a user opens Create from namespace from the Namespaces card below `opcua-pump.toml` on the tab of `gw-1` and chooses Cancel
+- **THEN** the tab of `gw-1` shows with `opcua-pump.toml` open
+
+#### Scenario: Cancel with ticked nodes
+- **WHEN** a user ticks two nodes and chooses Cancel
+- **THEN** the page asks before it drops them, and Keep editing leaves both ticked
+
+#### Scenario: Cancel without a change
+- **WHEN** a user opens the page from the editor for Pump01, whose points are ticked since the file has them, and chooses Back to the editor
+- **THEN** the editor shows without a question
+
+#### Scenario: Reload without a namespace file
+- **WHEN** a user opens the page with Add points, Browse server for a device without a namespace file on the tab of `gw-1`, and reloads it
+- **THEN** the page says to choose a namespace file in the Namespaces list, with a link to the tab of `gw-1`, which holds the list
+
 ### Requirement: What a point becomes in Cumulocity
 The In Cumulocity section of a point's drawer SHALL show the kinds that apply to the point as cards
 and SHALL write the point's `meta` as the flows read it (`flows/README.md`), changing only the keys
@@ -692,12 +782,13 @@ a card sets and keeping the other keys of `meta`:
   `ot-measurement` settings apply. A `group` the point sets SHALL show as its type and fragment,
   marked deprecated, and SHALL be kept. Switching the card off SHALL write `measurement = false`.
 - **Alarm** SHALL offer one card per alarm the point declares, and a way to add one, each with the
-  condition (above, below, equals, not equals, or while the value is true), the value, the
-  hysteresis for above and below, the severity, the text, and under Advanced the type, with the
-  flows' defaults as placeholders: major, `{point} is {value}` and `<point>_alarm`.
+  condition, its limit or values, the hysteresis for above and below, the severity, the text, and
+  under Advanced the type, with the flows' defaults as placeholders: major, `{point} is {value}` and
+  `<point>_alarm`.
 - **Event** SHALL offer one card per event the point declares, and a way to add one, each with when
-  it is raised (on every change, when a condition starts to hold, or for every reading), the text,
-  and under Advanced the type, with the flows' defaults as placeholders.
+  it is raised (on every change, with which a new one starts, when a condition starts to hold, or
+  for every reading), the text, and under Advanced the type, with the flows' defaults as
+  placeholders.
 - **Parameter** SHALL be on by default for a point whose access lets the connector write it, and
   off for a read-only one, as contract §5.2 has it. Switching it off for a writable point SHALL
   write `parameter = false`, and switching it on for a read-only point `parameter = true`, with a
@@ -705,6 +796,17 @@ a card sets and keeping the other keys of `meta`:
   updates, or its fragment, with the names in force as placeholders.
 - **Method** SHALL show for a `call_method` point, instead of the other cards, and SHALL say that
   Cumulocity calls it with a `c8y_CallMethod` operation.
+
+An alarm or event SHALL offer the conditions the point's value, after its map, can meet: while true,
+equals and not equals for a boolean; above, below, equals and not equals for a number; equals and
+not equals for a text; and all of them when the value's type isn't known. A condition the file has
+SHALL show in any case. A new alarm SHALL start with the first of these, without a limit or value. A
+missing limit or value SHALL be a problem at its field, Value needed, which keeps Install and Save
+disabled as any other. A condition that can never hold for the value's type, such as while true for
+a number, or that always holds SHALL be a warning at its card and among the file's warnings, such as
+Never raised: the value is a number, and SHALL not keep the file from being installed. A card SHALL
+also say why the flows skip its alarm or event: a type or a severity that isn't valid, or a type
+another one of the point has.
 
 A card that is on while the file has no entry for it SHALL say why: that a measurement is on by
 default, and a parameter because of the point's access, such as `read_write`. Opening the point
@@ -717,6 +819,14 @@ several alarms or events, not that alarm or event.
 #### Scenario: New alarm
 - **WHEN** a user switches Alarm on for `bearingTemperature` and sets above `80`, hysteresis `2`, severity Critical and the text `Bearing at {value} °C`, and chooses Apply
 - **THEN** the point's `meta` holds `alarm = { severity = "critical", text = "Bearing at {value} °C", when = { above = 80, hysteresis = 2 } }`, keeps its `measurement` table, and the row shows Measurement and Alarm
+
+#### Scenario: Alarm on a number
+- **WHEN** a user switches Alarm on for `flow`, which has `datatype = "float64"`
+- **THEN** the card starts with Above and an empty limit that says Value needed, offers Above, Below, Equals and Not equals, and Install stays disabled until the limit is set
+
+#### Scenario: Condition that never holds
+- **WHEN** the file on the gateway has `alarm = { severity = "major" }`, which is raised while the value is true, for the number `flow`
+- **THEN** the Alarm card shows While true and warns Never raised: the value is a number, the file's warnings name it, and a change to another point can be installed
 
 #### Scenario: Measurement names
 - **WHEN** the point `flow` has `meta = { measurement = { group = "process", series = "flow" } }`
@@ -751,9 +861,13 @@ force as placeholders:
 - **Transmit**: Every reading, or On change (`report` with `on_change`) with the deadband, at most
   once per interval and the settle time, each with a heartbeat (`max_interval`); and in grouped
   output (`[connector] output = "group"`) one value every interval, held or as aggregates (mean;
-  mean, min and max; mean, min, max and last), as `grouping` by sample. Since the connectors refuse
-  aggregates with a `report` policy, choosing aggregates SHALL also switch off the report policy
-  the point inherits.
+  mean, min and max; mean, min, max and last), as `grouping` by sample. The interval SHALL be the
+  one the file sets, also when it uses the older key `batch`. Since the connectors refuse aggregates
+  with a `report` policy, choosing aggregates SHALL also switch off the report policy the point
+  inherits.
+
+Every field for a duration, also in the settings drawers, SHALL drop spaces, so that `10 s` becomes
+`10s` in the file. For anything that is no duration, it SHALL say A number with ms, s, m or h.
 
 The section SHALL say how many values a day the choice sends at most. The point's other grouping
 keys SHALL be in its Advanced fold. A method point SHALL have no Data reporting section, since the
@@ -770,6 +884,14 @@ connectors refuse its keys there.
 #### Scenario: Aggregates in grouped output
 - **WHEN** the file sets `output = "group"` and no `report`, and a user sets Transmit for `bearingTemperature` to mean, min and max every 10 s
 - **THEN** the section says up to 25,920 values a day, and after Apply the point holds `grouping = { aggregate = ["mean", "min", "max"], every = "10s" }`
+
+#### Scenario: Interval with a space
+- **WHEN** a user enters `10 s` as the poll interval of `flow` and chooses Apply
+- **THEN** the point holds `poll_interval = "10s"`, and the editor reports no problem
+
+#### Scenario: Older key for grouping
+- **WHEN** a point has `batch = { group_by = "sample", every = "30s" }`
+- **THEN** Transmit shows Every interval with 30s
 
 #### Scenario: Aggregates under an inherited heartbeat
 - **WHEN** the file sets `output = "group"` and `[connector] report = { max_interval = "30m" }`, and a user sets Transmit for `bearingTemperature` to mean every 10 s and chooses Apply
@@ -806,13 +928,15 @@ A point, Connector settings, Device settings, Library settings and Add device SH
 drawer, as the Codex describes it (`BottomDrawerService`), and not in a modal. A drawer SHALL span
 the content area, and SHALL have a header with its title, a body that scrolls and a footer with its
 buttons, centered as in the Codex and in view whatever the body holds. No drawer SHALL open over
-another: a namespace tree SHALL show inside the drawer that offers it. A click outside a drawer
-SHALL not close it. Cancel SHALL close the drawer and leave the file unchanged. Escape SHALL do the
-same, but SHALL ask first when the drawer holds changes that are not applied, and in Browse SHALL
-only go back to the point. Confirmations, such as Delete device, SHALL stay modals and open over the
-drawer; Escape SHALL then close only the confirmation. An open drawer SHALL take the focus on its
-first field, and a closed one SHALL give it back to the control that opened it, or after a point's
-drawer as "Editor by keyboard and screen reader" describes.
+another: a namespace tree SHALL show inside the drawer that offers it, and its list SHALL reach down
+to the footer on a screen of any height, less what stands below it, such as Save as library, where
+both have room. A click outside a drawer SHALL not close it. Cancel SHALL close the drawer and leave
+the file unchanged. Escape SHALL do the same, but SHALL ask first when the drawer holds changes that
+are not applied, and in Browse SHALL only go back to the point. Confirmations, such as Delete
+device, SHALL stay modals and open over the drawer; Escape SHALL then close only the confirmation.
+An open drawer SHALL take the focus on its first field, and a closed one SHALL give it back to the
+control that opened it, or after a point's drawer as "Editor by keyboard and screen reader"
+describes.
 
 #### Scenario: Settings in a drawer
 - **WHEN** a user chooses Edit on Pump01's line
@@ -829,6 +953,10 @@ drawer as "Editor by keyboard and screen reader" describes.
 #### Scenario: Escape in the namespace tree
 - **WHEN** a user chooses Browse in the drawer of `flow` and then presses Escape
 - **THEN** the drawer shows `flow` again, with the changes made before Browse
+
+#### Scenario: Namespace tree on a high screen
+- **WHEN** a user chooses Browse in the drawer of `flow` on a screen 1300 pixels high
+- **THEN** the list of nodes ends at the footer, with no empty room below it
 
 ### Requirement: Connector settings
 Connector settings SHALL open from the editor in a bottom drawer, with the section titles on the
@@ -900,11 +1028,12 @@ SHALL be optional for every protocol and source, as points can be added to the d
 problem SHALL keep Next disabled there: a point id used twice, a pasted list without a row that can
 be read, or a library name that is missing, not valid or taken. Review SHALL show the device's
 connection, its points with what each becomes in Cumulocity, or that it has none yet and how they
-are added later, how many rows of a pasted list were left out, and the target. Each step SHALL open
-at its top. A choice the drawer shows as made, such as the transport TCP of a Modbus device, SHALL
-be written also when the user didn't touch it. Add SHALL write the device at the end of the target
-file as one form edit and open it in the editor. Nothing SHALL change on the gateway until Install,
-and nothing in the repository until Save, except Save as library.
+are added later, how many of its alarms need a value, how many rows of a pasted list were left out,
+and the target. Each step SHALL open at its top. A choice the drawer shows as made, such as the
+transport TCP of a Modbus device, SHALL be written also when the user didn't touch it. Add SHALL
+write the device at the end of the target file as one form edit and open it in the editor. Nothing
+SHALL change on the gateway until Install, and nothing in the repository until Save, except Save as
+library.
 
 #### Scenario: Second pump
 - **WHEN** a user adds `Pump02` to `opcua-pump.toml` with an endpoint and the library `pump-v2`, and chooses Add
@@ -925,6 +1054,10 @@ and nothing in the repository until Save, except Save as library.
 #### Scenario: Modbus device over TCP
 - **WHEN** a user adds a Modbus device and enters only its name and host
 - **THEN** the file holds `transport = "tcp"` and the host, and the editor's checks find no problem
+
+#### Scenario: Edit after Add device
+- **WHEN** a user adds `Pump02` from `opcua-pump.toml` to `line2.toml`, then shows the first device of `line2.toml` and changes one of its points
+- **THEN** the form stays on that first device
 
 #### Scenario: Other protocol
 - **WHEN** a user adds a device from `opcua-pump.toml` on the tab and picks Modbus
@@ -948,10 +1081,12 @@ only one, and SHALL say in a few words how to go on without points where a sourc
 For points from the server or a list, what each becomes in Cumulocity SHALL be suggested by rules,
 not by AI, and SHALL be changeable before Next: a method becomes a Method, a writable value a
 Parameter without a measurement, a boolean whose name contains `alarm`, `fault`, `error` or `trip`
-an Alarm, any other number or boolean a Measurement, and a text an Event. Save as library SHALL be
-offered to users who can add repository entries: when the device is added, it SHALL save the
-points as a new point library in the repository, and the device SHALL reference that library
-instead of holding the points.
+an Alarm, any other number or boolean a Measurement, and a text an Event. A point set to Alarm SHALL
+get the condition a new alarm starts with, and while that has no limit or value, its row SHALL say
+Value needed, which the user enters in the point's drawer after Add. Save as library SHALL be
+offered to users who can add repository entries: when the device is added, it SHALL save the points
+as a new point library in the repository, and the device SHALL reference that library instead of
+holding the points.
 
 #### Scenario: Points from a namespace file
 - **WHEN** a user picks Browse server for `Pump02`, whose endpoint matches the newest namespace file, and ticks 9 variables
@@ -965,6 +1100,10 @@ instead of holding the points.
 - **WHEN** a user ticks the nodes `Flow` (Double), `Running` (Boolean), `PumpFault` (Boolean), `Mode` (String), `SpeedSetpoint` (Double, writable) and the method `startPump`
 - **THEN** their points are suggested as Measurement, Measurement, Alarm, Event, Parameter and Method, and each suggestion can be changed
 
+#### Scenario: Number as an alarm
+- **WHEN** a user ticks `Pressure` (Double) and `PumpFault` (Boolean) and sets both to Alarm
+- **THEN** the row of `Pressure` says Value needed and that of `PumpFault` doesn't, Review says that 1 alarm needs a value, and after Add the file shows 1 problem at that alarm until the limit is set
+
 #### Scenario: Save as library
 - **WHEN** a user ticks Save as library with the name `pump-v2` and adds the device
 - **THEN** the repository holds the entry `tedge-dot-points.opcua.pump-v2` with the points, and the device holds `points_from = ["pump-v2"]` and no points of its own
@@ -972,7 +1111,10 @@ instead of holding the points.
 ### Requirement: Point lists
 Paste a list SHALL take cells copied from a spreadsheet, separated by tabs, or a CSV file, with a
 header row. The columns SHALL be accepted in any order and case: Point and Address are needed, and
-Type, Unit, Scale, In Cumulocity and Access are optional.
+Type, Unit, Scale, In Cumulocity and Access are optional, which the line below the field SHALL say.
+Name and Tag SHALL count as Point, Register, Node ID and OID as Address, and Factor as Scale; when a
+list has both, the column with the name given here counts. The preview SHALL name the columns it
+doesn't use.
 - **Point**: the point's id, unique in the device.
 - **Address**: for Modbus a table and a 0-based address (`holding 9`, `input 0`, `coil 12`,
   `discrete_input 0`) or a register number of five or six digits as manuals write it (`40001` and
@@ -986,15 +1128,17 @@ Type, Unit, Scale, In Cumulocity and Access are optional.
 - **Access**: `read`, `write` or `read_write`; empty, `read_write` for a parameter and `read` for
   the rest.
 
-Each row SHALL be checked before it is added. A register number SHALL be converted, and the preview
-SHALL show the number pasted below the address it became. A Modbus register row without a type SHALL
-be read as `uint16`, with a warning, and a coil or discrete input as `bool`. A row that cannot be
-read, or whose point an earlier row has, SHALL be left out with the reason. Nothing SHALL be added
-before Next, or before Add in Add points. Download template SHALL give a file with the header row
-and an example row for the protocol, and Export in the points table SHALL write the selected points
-in the same columns, in the table's order, so that a list can go to a spreadsheet and back. Export
-SHALL leave out disabled points and the points a list cannot hold, such as methods, and SHALL not
-show while the selection holds nothing else.
+Each row SHALL be checked before it is added, and SHALL show the type, the unit and the scale it
+got. A register number SHALL be converted, and the preview SHALL show the number pasted below the
+address it became, and for a row left out only the address as pasted. A Modbus register row without
+a type SHALL be read as `uint16`, with a warning, and a coil or discrete input as `bool`. A row that
+cannot be read, or whose point an earlier row has, SHALL be left out with the reason. Nothing SHALL
+be added before Next, or before Add in Add points. Download template SHALL give a file with the
+header row and an example row for the protocol, and Export in the points table SHALL write the
+selected points in the same columns, in the table's order, so that a list can go to a spreadsheet
+and back. A list has no column for an alarm's or event's condition, so a pasted one starts as a new
+one does. Export SHALL leave out disabled points and the points a list cannot hold, such as methods,
+and SHALL not show while the selection holds nothing else.
 
 #### Scenario: Register number
 - **WHEN** a pasted row has the address `30001`
@@ -1012,9 +1156,13 @@ show while the selection holds nothing else.
 - **WHEN** a list has the header `address;unit;point` in CSV
 - **THEN** the rows are read by their headers
 
+#### Scenario: Other column names
+- **WHEN** a list has the header `Tag;Register;Type;Factor;Comment` and the row `flow;40001;uint16;0.1;outlet`
+- **THEN** the preview shows `flow` with holding register 0 and `uint16 · × 0.1`, and says Not used: Comment
+
 #### Scenario: Export and paste
 - **WHEN** a user selects all points of `chiller1`, exports them and pastes the file into Add device for `chiller2`
-- **THEN** the preview holds the same points, with the same addresses and what each becomes in Cumulocity
+- **THEN** the preview holds the same points, with the same addresses and what each becomes in Cumulocity, and an alarm on a number says Value needed, as the list holds no limit
 
 #### Scenario: Only methods selected
 - **WHEN** a user selects only `startPump` and `stopPump`, which are methods
@@ -1033,7 +1181,9 @@ query for the recent minutes, newest first; its active alarms; its recent events
 operations. It SHALL then update them from realtime notifications while the device is shown, SHALL
 not poll, SHALL send no request per point, and SHALL read nothing on the gateway. A measurement
 point these hold no value for SHALL show No current value, as Cumulocity can still hold an older
-one.
+one. The column SHALL say that there is nothing, as No current value, No alarm, No event, Not set
+and Not called do, only once the request for that kind of value has been answered. While it is
+loading, after it failed, and for a device the gateway hasn't registered, the cell SHALL stay empty.
 
 The line above the points SHALL show the newest of these times. Before the gateway has registered
 the device, the line SHALL show No device yet. After an install that adds a device, the editor SHALL
@@ -1058,7 +1208,11 @@ show without a reload. Without a gateway the column SHALL not show.
 
 #### Scenario: Device not registered yet
 - **WHEN** Pump02 was added but not installed
-- **THEN** its line shows No device yet
+- **THEN** its line shows No device yet, and the Last value cells of its points are empty
+
+#### Scenario: Alarms can't be read
+- **WHEN** a user without the permission to read alarms opens Pump01
+- **THEN** its alarm points show an empty cell and not No alarm, and its measurements show their values
 
 #### Scenario: Device just installed
 - **WHEN** an install adds Pump02, and the gateway registers it 5 seconds after it took the file
@@ -1077,7 +1231,8 @@ with the form.
 The TOML view, the diff and the text of a version SHALL take the height left in the pane, whatever
 stands above or below them, such as the steps of an install or a warning, with a minimum height. The
 last line SHALL always be reachable with the mouse wheel: at its end, the wheel SHALL scroll the
-pane or the page around it.
+pane or the page around it. No empty room SHALL show below the last line, also after the window
+changed its size.
 
 #### Scenario: Wide screen
 - **WHEN** a user opens the tab on a screen 2560 pixels wide
@@ -1094,6 +1249,10 @@ pane or the page around it.
 #### Scenario: TOML view below the install steps
 - **WHEN** an install of `opcua-pump.toml` has just ended and its steps show above the TOML view on a screen 900 pixels high
 - **THEN** the mouse wheel over the editor reaches the file's last line, with the steps still showing
+
+#### Scenario: Smaller window
+- **WHEN** a user goes to the last line of `line6.toml` in the TOML view on a large screen and then makes the window smaller
+- **THEN** the view ends with the last line, without empty room below it
 
 ### Requirement: Editor by keyboard and screen reader
 The OT connectors tab and the editor SHALL work with the keyboard alone and SHALL name what they

@@ -6,7 +6,10 @@ import {
   type AlarmSpec,
   type Condition,
   alarmDefaults,
+  alarmNeedsValue,
   alarmsOf,
+  conditionFindings,
+  conditionOps,
   deprecatedMetaKeys,
   eventDefaults,
   eventsOf,
@@ -21,6 +24,10 @@ import {
   withEvents,
   withMeasurement,
   withParameter,
+  needsValue,
+  parseValues,
+  startCondition,
+  withOp,
 } from './point-meta';
 import { writeKeepingLayout } from './toml-write';
 
@@ -307,8 +314,9 @@ meta.alarm = [
     expect(when({ op: 'equals', values: ['fault', 'tripped'] })).toEqual({ equals: ['fault', 'tripped'] });
     expect(when({ op: 'not_equals', values: [0] })).toEqual({ not_equals: 0 });
     expect(when({ op: 'below', value: 5 })).toEqual({ below: 5 });
-    // A limit without a number yet: the flows skip it rather than read "while true".
-    expect(when({ op: 'above', value: Number.NaN })).toEqual({});
+    // A limit not entered yet: the flows skip it rather than read "while true".
+    expect(when({ op: 'above' })).toEqual({ above: '' });
+    expect(when({ op: 'below', value: Number.NaN, hysteresis: 2 })).toEqual({ below: '', hysteresis: 2 });
     // A list of one reads as a value.
     expect(alarmsOf(point('[[point]]\nid = "s"\ndatatype = "string"\nmeta.alarm = { when = { equals = ["FAULT"] } }\n'))[0].when).toEqual({
       op: 'equals',
@@ -363,6 +371,17 @@ meta.alarm = [
     expect(withAlarms(band, [{ ...spec, when: { ...spec.when, value: 85 } as typeof spec.when }])['meta']['alarm']).toEqual({
       when: { above: 85, hysteresis: 2, below: 10 },
     });
+  });
+
+  it('keeps a limit that is not entered yet, with its operator', () => {
+    const open = metaPoint('float32', '{ alarm = [{ when = { above = "" } }, { type = "low", when = { below = "", hysteresis = 1 } }] }');
+    expect(alarmsOf(open)).toEqual([{ when: { op: 'above' } }, { type: 'low', when: { op: 'below', hysteresis: 1 } }]);
+    expect(withAlarms(open, alarmsOf(open))).toEqual(open);
+    expect(alarmNeedsValue(open)).toBe(true);
+    const [first, low] = alarmsOf(open);
+    const entered = withAlarms(open, [{ ...first, when: { op: 'above', value: 0 } }, low]);
+    expect(entered['meta']['alarm'][0]).toEqual({ when: { above: 0 } });
+    expect(needsValue(alarmsOf(entered)[0].when)).toBe(false);
   });
 
   it('says why the flows skip an alarm, and keeps a `when` they cannot use until a condition is set', () => {
@@ -441,7 +460,7 @@ meta.event = [{ type = "overheat", when = { above = 90 } }, { every = false, not
     // "When the value is true" is an `equals = true` condition for an event.
     const becomesTrue = withEvents(mode, [{ when: { op: 'true' } }]);
     expect(becomesTrue['meta']).toEqual({ event: { when: { equals: true } } });
-    expect(eventsOf(becomesTrue)).toEqual([{ when: { op: 'true' } }]);
+    expect(eventsOf({ ...becomesTrue, datatype: 'bool', map: undefined })).toEqual([{ when: { op: 'true' } }]);
     const two = withEvents(mode, [{ type: 'a' }, { type: 'b', every: true }]);
     expect(two['meta']['event']).toEqual([{ type: 'a' }, { type: 'b', every: true }]);
     expect(withEvents(two, [])).toEqual(mode);
@@ -649,5 +668,75 @@ protocol_address = { endpoint = "opc.tcp://192.168.0.20:4840/" }
       alarm: [{ type: 'pump_fault', severity: 'major', when: { equals: 'FAULT' } }],
     });
     expect(fewer!.split('\n').filter((line, i) => line !== text.split('\n')[i])).toHaveLength(1);
+  });
+});
+
+describe('conditions a value can meet', () => {
+  it('offers what the value can meet, all when it is not known, and what the file has', () => {
+    expect(conditionOps('boolean')).toEqual(['true', 'equals', 'not_equals']);
+    expect(conditionOps('number')).toEqual(['above', 'below', 'equals', 'not_equals']);
+    expect(conditionOps('string')).toEqual(['equals', 'not_equals']);
+    expect(conditionOps(undefined)).toEqual(['true', 'above', 'below', 'equals', 'not_equals']);
+    expect(conditionOps('number', 'true')).toEqual(['true', 'above', 'below', 'equals', 'not_equals']);
+  });
+
+  it('starts with the first of them, and with nothing entered', () => {
+    expect(startCondition('boolean')).toEqual({ op: 'true' });
+    expect(startCondition('number')).toEqual({ op: 'above' });
+    expect(startCondition('string')).toEqual({ op: 'equals', values: [] });
+    expect(startCondition(undefined)).toEqual({ op: 'true' });
+    expect([undefined, 'number', 'string'].map(k => needsValue(startCondition(k as never)))).toEqual([false, true, true]);
+  });
+
+  it('keeps the value when another operator takes one', () => {
+    expect(withOp({ op: 'above', value: 80, hysteresis: 2 }, 'below')).toEqual({ op: 'below', value: 80, hysteresis: 2 });
+    expect(withOp({ op: 'above', value: 80 }, 'equals')).toEqual({ op: 'equals', values: [80] });
+    expect(withOp({ op: 'equals', values: ['A', 3] }, 'above')).toEqual({ op: 'above', value: 3 });
+    // Nothing to keep: the limit is empty, not 0.
+    expect(withOp({ op: 'true' }, 'above')).toEqual({ op: 'above' });
+    expect(withOp({ op: 'above' }, 'not_equals')).toEqual({ op: 'not_equals', values: [] });
+  });
+
+  it('reads typed values as the point sends them', () => {
+    expect(parseValues('1, 2.5,x', 'number')).toEqual([1, 2.5, 'x']);
+    expect(parseValues('1, true, STOP', 'string')).toEqual(['1', 'true', 'STOP']);
+    expect(parseValues('true, false, 1', 'boolean')).toEqual([true, false, '1']);
+    expect(parseValues('true, 1, x')).toEqual([true, 1, 'x']);
+    expect(parseValues(' , ')).toEqual([]);
+  });
+
+  const alarm = (datatype: string, when: string) => alarmsOf(metaPoint(datatype, `{ alarm = { ${when} } }`))[0].warning;
+  const event = (datatype: string, when: string) => eventsOf(metaPoint(datatype, `{ event = { ${when} } }`))[0].warning;
+
+  it('warns of a condition the value never meets, or always does', () => {
+    expect(alarm('float32', '')).toBe('Never raised: the value is a number');
+    expect(alarm('bool', '')).toBeUndefined();
+    expect(alarm('string', 'when = { above = 1 }')).toBe('Never raised: the value is text');
+    expect(alarm('bool', 'when = { above = 0 }')).toBe('Never raised: the value is a boolean');
+    expect(alarm('uint16', 'when = { equals = "1" }')).toBe('Never raised: the value is a number');
+    expect(alarm('uint16', 'when = { equals = ["1", 2] }')).toBeUndefined();
+    expect(alarm('uint16', 'when = { not_equals = "1" }')).toBe('Always raised: the value is a number');
+    // Any of the conditions raises it.
+    expect(alarm('float32', 'when = { equals = true, below = 5 }')).toBeUndefined();
+    expect(event('float32', '')).toBeUndefined();
+    expect(event('float32', 'when = { equals = true }')).toBe('Never raised: the value is a number');
+    // A value map's output counts, and a point whose value isn't known gets no warning.
+    expect(alarmsOf(point('[[point]]\nid = "s"\ndatatype = "uint16"\nmap = { cases = [{ from = 1, to = "ON" }] }\nmeta.alarm = { when = { equals = "ON" } }\n'))[0].warning).toBeUndefined();
+    expect(alarmsOf({ id: 'x', meta: { alarm: {} } })[0].warning).toBeUndefined();
+  });
+
+  it('says one thing at a time: what is missing or not valid first', () => {
+    expect(alarm('float32', 'when = { above = "" }')).toBeUndefined();
+    const [skipped] = alarmsOf(metaPoint('float32', '{ alarm = { severity = "bad" } }'));
+    expect([skipped.problem, skipped.warning]).toEqual(['Severity not valid', undefined]);
+  });
+
+  it('gives the checks each condition at its path', () => {
+    const p = metaPoint('float32', '{ alarm = ["x", { when = { above = "" } }, { type = "b" }], event = { when = { not_equals = [] } } }');
+    expect(conditionFindings(p)).toEqual([
+      { path: '/meta/alarm/1/when/above', message: 'Value needed', blocks: true },
+      { path: '/meta/alarm/2', message: 'Never raised: the value is a number', blocks: false },
+      { path: '/meta/event/when/not_equals', message: 'Value needed', blocks: true },
+    ]);
   });
 });

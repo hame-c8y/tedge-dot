@@ -10,17 +10,24 @@ import {
   type AlarmSpec,
   type Condition,
   type EventSpec,
+  VALUE_NEEDED,
   alarmDefaults,
   alarmsOf,
+  conditionOps,
   eventDefaults,
   eventsOf,
   kindsOf,
   measurementCard,
+  needsValue,
   parameterCard,
   parameterSets,
+  parseValues,
+  startCondition,
+  valueKind,
   withAlarms,
   withEvents,
   withMeasurement,
+  withOp,
   withParameter,
 } from '../../shared/point-meta';
 import { FormInputComponent, FormState, type InputOption } from '../form-parts';
@@ -28,41 +35,21 @@ import { KINDS } from './points-table.component';
 
 type Op = Condition['op'];
 const CARD_COLUMNS = 'col-xs-12 col-sm-6';
-const ALARM_WHEN: InputOption[] = [
-  { value: 'true', label: gettext('While true') },
-  { value: 'above', label: gettext('Above') },
-  { value: 'below', label: gettext('Below') },
-  { value: 'equals', label: gettext('Equals') },
-  { value: 'not_equals', label: gettext('Not equals') },
-];
-const EVENT_WHEN: InputOption[] = [{ value: 'change', label: gettext('On change') }, ...ALARM_WHEN.slice(1)];
-
-/** A condition with another operator, keeping the value where the operators share one. */
-export function withOp(when: Condition | undefined, op: Op): Condition {
-  if (op === 'true') {
-    return { op };
-  }
-  if (op === 'above' || op === 'below') {
-    const value = when && 'value' in when ? when.value : when && 'values' in when && typeof when.values[0] === 'number' ? when.values[0] : 0;
-    return { op, value, ...(when && 'hysteresis' in when && when.hysteresis !== undefined ? { hysteresis: when.hysteresis } : {}) };
-  }
-  const values = when && 'values' in when ? when.values : when && 'value' in when ? [when.value] : [];
-  return { op, values };
-}
-
-/** Values typed as a list: numbers and booleans as such, the rest as text. */
-export function parseValues(text: string): (string | number | boolean)[] {
-  return text
-    .split(',')
-    .map(v => v.trim())
-    .filter(Boolean)
-    .map(v => (v === 'true' ? true : v === 'false' ? false : Number.isFinite(Number(v)) ? Number(v) : v));
-}
+const WHEN: Readonly<Record<Op, string>> = {
+  true: gettext('While true'),
+  above: gettext('Above'),
+  below: gettext('Below'),
+  equals: gettext('Equals'),
+  not_equals: gettext('Not equals'),
+};
+/** An event is raised once, when the condition starts to hold. */
+const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becomes true') };
 
 /**
  * In Cumulocity: the cards of what a point becomes, read from and written to its `meta` with
  * point-meta.ts (design.md "What a point becomes in Cumulocity"). Empty fields keep the flows'
- * defaults, shown as placeholders. A method shows only its card.
+ * defaults, shown as placeholders. When offers what the point's value can meet, and an alarm or
+ * event that is skipped, or never or always raised, says so. A method shows only its card.
  */
 @Component({
   selector: 'tdot-point-cards',
@@ -122,7 +109,7 @@ export function parseValues(text: string): (string | number | boolean)[] {
             </div>
             @for (a of alarms(); track $index; let i = $index) {
               <div class="row d-flex flex-wrap m-t-8" [class.separator-top]="i > 0">
-                <tdot-input [label]="'When' | translate" kind="choice" [options]="alarmWhen" [value]="a.when.op" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: withOp(a.when, $any($event)) })" />
+                <tdot-input [label]="'When' | translate" kind="choice" [options]="alarmWhen(a)" [value]="a.when.op" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: withOp(a.when, $any($event)) })" />
                 @switch (a.when.op) {
                   @case ('true') {}
                   @case ('above') {
@@ -132,12 +119,13 @@ export function parseValues(text: string): (string | number | boolean)[] {
                     <ng-container *ngTemplateOutlet="threshold; context: { $implicit: a, i: i }" />
                   }
                   @default {
-                    <tdot-input [label]="'Values' | translate" [value]="valuesText(a.when)" [hint]="'Comma-separated' | translate" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: { op: $any(a.when.op), values: parseValues($any($event) ?? '') } })" />
+                    <tdot-input [label]="'Values' | translate" [value]="valuesText(a.when)" [hint]="'Comma-separated' | translate" [error]="valueError(a.when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: { op: $any(a.when.op), values: parseValues($any($event) ?? '', valueKind()) } })" />
                   }
                 }
                 <tdot-input [label]="'Severity' | translate" kind="choice" [options]="severities" [value]="a.severity" [placeholder]="alarmDefault().severity" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { severity: $any($event) })" />
                 <tdot-input [label]="'Text' | translate" [value]="a.text" [placeholder]="alarmDefault().text" [readonly]="readonly()" columns="col-xs-12 col-sm-8" (valueChange)="setAlarm(i, { text: $any($event) })" />
                 <tdot-input [label]="'Type' | translate" [value]="a.type" [placeholder]="alarmDefault().type" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { type: $any($event) })" />
+                <ng-container *ngTemplateOutlet="note; context: { $implicit: a }" />
                 @if (alarms().length > 1) {
                   <div class="col-xs-12">
                     @if (isNew('alarm', alarms(), a)) {
@@ -155,8 +143,14 @@ export function parseValues(text: string): (string | number | boolean)[] {
             }
           </div></div>
         </div>
+        <!-- Skipped, or never or always raised: it doesn't keep the file from being installed. -->
+        <ng-template #note let-spec>
+          @if (spec.problem ?? spec.warning; as text) {
+            <p class="col-xs-12 small text-warning-dark"><i c8yIcon="exclamation-triangle"></i> {{ text | translate }}</p>
+          }
+        </ng-template>
         <ng-template #threshold let-a let-i="i">
-          <tdot-input [label]="'Value' | translate" kind="number" [value]="a.when.value" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: { op: a.when.op, value: $any($event) ?? 0, hysteresis: a.when.hysteresis } })" />
+          <tdot-input [label]="'Value' | translate" kind="number" [value]="a.when.value" [error]="valueError(a.when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: { op: a.when.op, value: $any($event), hysteresis: a.when.hysteresis } })" />
           <tdot-input [label]="'Hysteresis' | translate" kind="number" [value]="a.when.hysteresis" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: { op: a.when.op, value: a.when.value, hysteresis: $any($event) } })" />
         </ng-template>
 
@@ -175,12 +169,12 @@ export function parseValues(text: string): (string | number | boolean)[] {
             </div>
             @for (e of events(); track $index; let i = $index) {
               <div class="row d-flex flex-wrap m-t-8" [class.separator-top]="i > 0">
-                <tdot-input [label]="'When' | translate" kind="choice" [options]="eventWhen" [value]="e.when?.op ?? 'change'" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEventWhen(i, $any($event))" />
+                <tdot-input [label]="'When' | translate" kind="choice" [options]="eventWhen(e)" [value]="e.when?.op ?? 'change'" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEventWhen(i, $any($event))" />
                 @if (e.when; as when) {
                   @if (when.op === 'above' || when.op === 'below') {
-                    <tdot-input [label]="'Value' | translate" kind="number" [value]="$any(when).value" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { when: { op: $any(when.op), value: $any($event) ?? 0 } })" />
+                    <tdot-input [label]="'Value' | translate" kind="number" [value]="$any(when).value" [error]="valueError(when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { when: { op: $any(when.op), value: $any($event) } })" />
                   } @else if (when.op !== 'true') {
-                    <tdot-input [label]="'Values' | translate" [value]="valuesText(when)" [hint]="'Comma-separated' | translate" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { when: { op: $any(when.op), values: parseValues($any($event) ?? '') } })" />
+                    <tdot-input [label]="'Values' | translate" [value]="valuesText(when)" [hint]="'Comma-separated' | translate" [error]="valueError(when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { when: { op: $any(when.op), values: parseValues($any($event) ?? '', valueKind()) } })" />
                   }
                 }
                 <tdot-input [label]="'Text' | translate" [value]="e.text" [placeholder]="eventDefault().text" [readonly]="readonly()" columns="col-xs-12 col-sm-8" (valueChange)="setEvent(i, { text: $any($event) })" />
@@ -192,6 +186,7 @@ export function parseValues(text: string): (string | number | boolean)[] {
                     <span>{{ 'Every sample' | translate }}</span>
                   </label>
                 </div>
+                <ng-container *ngTemplateOutlet="note; context: { $implicit: e }" />
                 @if (events().length > 1 && isNew('event', events(), e)) {
                   <div class="col-xs-12">
                     <span class="tag tag--warning">{{ 'New' | translate }}</span>
@@ -256,13 +251,13 @@ export class PointCardsComponent {
   readonly kinds = KINDS;
   readonly cardColumns = CARD_COLUMNS;
   readonly fieldColumns = 'col-xs-12 col-sm-4';
-  readonly alarmWhen = ALARM_WHEN;
-  readonly eventWhen = EVENT_WHEN;
   readonly severities: InputOption[] = ALARM_SEVERITIES.map(s => ({ value: s, label: s }));
   readonly withOp = withOp;
   readonly parseValues = parseValues;
 
   readonly id = computed(() => String(this.point()['id'] ?? ''));
+  /** What the point's value is, which decides the conditions it can meet. */
+  readonly valueKind = computed(() => valueKind(this.point()));
   readonly isMethod = computed(() => this.point()['access'] === 'call_method' || (kindsOf(this.point()).length === 1 && kindsOf(this.point())[0] === 'method'));
   readonly measurement = computed(() => measurementCard(this.point()));
   readonly names = computed(() => measurementNamesInForce(this.context()));
@@ -306,8 +301,22 @@ export class PointCardsComponent {
     this.write(withMeasurement(this.own(), { on: card.on, type: card.type, fragment: card.fragment, series: card.series, group: card.group, ...change }));
   }
 
+  /** The conditions an alarm can have, with the one it has. */
+  alarmWhen(alarm: AlarmSpec): InputOption[] {
+    return conditionOps(this.valueKind(), alarm.when.op).map(value => ({ value, label: WHEN[value] }));
+  }
+
+  eventWhen(event: EventSpec): InputOption[] {
+    return [{ value: 'change', label: gettext('On change') }, ...conditionOps(this.valueKind(), event.when?.op).map(value => ({ value, label: EVENT_WHEN[value] }))];
+  }
+
+  /** What a limit's or values' field says while it is empty. */
+  valueError(when: Condition): string | undefined {
+    return !this.readonly() && needsValue(when) ? VALUE_NEEDED : undefined;
+  }
+
   toggleAlarms(on: boolean): void {
-    this.write(withAlarms(this.own(), on ? [{ when: { op: 'true' } }] : []));
+    this.write(withAlarms(this.own(), on ? [{ when: startCondition(this.valueKind()) }] : []));
   }
 
   setAlarm(i: number, change: Partial<AlarmSpec>): void {
@@ -315,7 +324,7 @@ export class PointCardsComponent {
   }
 
   addAlarm(): void {
-    this.write(withAlarms(this.own(), [...this.alarms(), { when: { op: 'true' } }]));
+    this.write(withAlarms(this.own(), [...this.alarms(), { when: startCondition(this.valueKind()) }]));
   }
 
   removeAlarm(i: number): void {

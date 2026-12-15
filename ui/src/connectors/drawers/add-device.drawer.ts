@@ -13,7 +13,7 @@ import { type ScanChoice, scanChoices } from '../../shared/namespace-match';
 import { type PointChange, checkedPoints, clashingIds } from '../../shared/namespace-points';
 import { NamespaceService } from '../../shared/namespace.service';
 import { isValidConnectorName, normalizeName } from '../../shared/naming';
-import type { PointKind } from '../../shared/point-meta';
+import { type PointKind, alarmNeedsValue } from '../../shared/point-meta';
 import { LIST_PROTOCOLS, type ListRow, parsePointList } from '../../shared/point-list';
 import { type SignIn, signInOf, withoutOtherChoices } from '../../shared/point-views';
 import { libraryRows } from '../../shared/points-model';
@@ -23,7 +23,7 @@ import { FORM_COLUMNS, FormInputComponent, FormState, type InputOption, PROTOCOL
 import { DeviceConnectionComponent } from '../points/device-connection.component';
 import { NamespaceTreeComponent } from '../points/namespace-tree.component';
 import { type NewPoint, NewPointsComponent, PointListFieldComponent, SOURCE_LABELS } from '../points/new-points.component';
-import { DRAWER_COLUMNS, DrawerFrameComponent } from './drawer-parts';
+import { DRAWER_COLUMNS, DrawerFrameComponent, FillDrawerDirective } from './drawer-parts';
 import { EditorDrawer } from './editor-drawer';
 
 /** What Add device gives back: the device table, where it goes and the library it saved. */
@@ -58,7 +58,7 @@ function scratchOf(protocol: string): Config {
  */
 @Component({
   selector: 'tdot-add-device',
-  imports: [CoreModule, StepperModule, SharedRepositoryModule, DrawerFrameComponent, DeviceConnectionComponent, FormInputComponent, NamespaceTreeComponent, NewPointsComponent, PointListFieldComponent],
+  imports: [CoreModule, StepperModule, SharedRepositoryModule, DrawerFrameComponent, FillDrawerDirective, DeviceConnectionComponent, FormInputComponent, NamespaceTreeComponent, NewPointsComponent, PointListFieldComponent],
   providers: [FormState, { provide: FORM_COLUMNS, useValue: DRAWER_COLUMNS }],
   host: { style: 'display: contents' },
   template: `
@@ -142,7 +142,7 @@ function scratchOf(protocol: string): Config {
                 @if (index(); as ix) {
                   <div class="row">
                     <div class="col-xs-12 col-md-6">
-                      <tdot-namespace-tree [index]="ix" mode="check" [selection]="selection()" style="height: 45vh" (selectionChange)="selection.set($any($event))" />
+                      <tdot-namespace-tree [index]="ix" mode="check" [selection]="selection()" tdotFillDrawer (selectionChange)="selection.set($any($event))" />
                     </div>
                     <div class="col-xs-12 col-md-6">
                       <ng-container *ngTemplateOutlet="pointList" />
@@ -215,6 +215,9 @@ function scratchOf(protocol: string): Config {
               }
               @if (leftOut(); as rows) {
                 <span class="text-warning-dark">· {{ rows }} {{ (rows === 1 ? 'row left out' : 'rows left out') | translate }}</span>
+              }
+              @if (unfinished(); as n) {
+                <span class="text-warning-dark">· {{ n }} {{ (n === 1 ? 'alarm needs a value' : 'alarms need a value') | translate }}</span>
               }
             </dd>
             <dt>{{ 'File' | translate }}</dt>
@@ -408,6 +411,8 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
   });
   /** Pasted rows with an error, which Review names once more. */
   readonly leftOut = computed(() => (this.source() === 'list' ? this.parsed().rows.filter(r => !r.point).length : 0));
+  /** Alarms without their limit or value yet, which the point's drawer takes once the device is in the file. */
+  readonly unfinished = computed(() => this.points().filter(alarmNeedsValue).length);
   readonly reviewLibrary = computed(() => (this.source() === 'library' ? this.library() : normalizeName(this.libraryName())));
 
   readonly draft = computed<NewDeviceDraft>(() => {

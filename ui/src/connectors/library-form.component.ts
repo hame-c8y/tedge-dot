@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import { Component, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import type { IManagedObject } from '@c8y/client';
 import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
@@ -8,6 +8,7 @@ import type { PointSource } from '../shared/add-device';
 import { type Installed, changedKeys } from '../shared/file-changes';
 import type { FileCheckOptions } from '../shared/file-checks';
 import { addLibraryPoint } from '../shared/form-model';
+import type { LibraryUser } from '../shared/namespace-match';
 import { exportPointList } from '../shared/point-list';
 import { type PointView, contextOf, pointView } from '../shared/point-views';
 import { libraryRows, removalText, withNewLibraryPoints, withoutLibraryPoints } from '../shared/points-model';
@@ -45,6 +46,7 @@ import { saveCsv } from './points/save-csv';
     <tdot-points-table
       [rows]="views()"
       [of]="fileName() ? fileName() + '.toml' : ('this library' | translate)"
+      [deviceKey]="file()"
       [protocol]="protocol()"
       [inLibrary]="true"
       [errorKeys]="errorKeys()"
@@ -70,15 +72,17 @@ export class LibraryFormComponent {
   readonly problems = input<readonly FieldProblem[]>([], { alias: 'errors' });
   /** Whether the protocol can no longer change: once the library is saved, its type names it. */
   readonly protocolFixed = input(false);
+  /** Which file this is: with another one, no point is selected. */
+  readonly file = input<string>();
   /** The file's name without `.toml`. */
   readonly fileName = input('');
   /** How the host checks the file, so that Library settings check their copy the same way. */
   readonly checkOptions = input<FileCheckOptions>();
   /** On a gateway's tab: what the gateway has, for the marks of what is not installed yet. */
   readonly installed = input<Installed>();
-  /** On a gateway's tab: the gateway, and the servers of its devices that use the library, for Browse. */
+  /** On a gateway's tab: the gateway, and its devices that use the library, for Browse. */
   readonly gateway = input<IManagedObject>();
-  readonly endpoints = input<readonly string[]>([]);
+  readonly users = input<readonly LibraryUser[]>([]);
   /** Writes an edit into the file; resolves with whether it went in. */
   readonly write = input.required<(config: Config) => Promise<boolean>>();
   /** Add points, Browse server (OPC UA libraries). */
@@ -135,6 +139,11 @@ export class LibraryFormComponent {
       problems: () => this.problems(),
       apply: next => void this.write()(next),
     });
+    // Another file's rows have the same keys.
+    effect(() => {
+      this.file();
+      this.serverTypes.set(new Map());
+    });
   }
 
   openPoint({ key, from }: OpenPoint): void {
@@ -179,7 +188,7 @@ export class LibraryFormComponent {
       kind: 'library',
       checkOptions: this.checkOptions(),
       gateway: this.gateway(),
-      libraryEndpoints: this.endpoints(),
+      libraryDevices: this.users(),
       installed: installed && libraryRows(installed.config),
       serverTypes: this.serverTypes,
       write: config => this.write()(config),

@@ -12,7 +12,7 @@
  */
 import { emitToml, parseToml, type Config } from '../generated/config-builder';
 import { type NamespaceIndex, subtree } from './namespace-file';
-import { emitLibraryToml, writeKeepingLayout } from './toml-write';
+import { emitLibraryToml, sameConfig, writeKeepingLayout } from './toml-write';
 
 const OPCUA_NS = 'http://opcfoundation.org/UA/';
 
@@ -308,6 +308,11 @@ export function matchTarget(index: NamespaceIndex, target: TargetPoints): Target
 /** The selection a target starts with: its points that the file has, checked. */
 export function initialSelection(match: TargetMatch): Map<string, PointChange> {
   return new Map([...match.existing.keys()].map(k => [k, {}]));
+}
+
+/** Whether the points ticked or their changes differ from `start`, what the targets chosen so far gave. */
+export function selectionChanged(selection: Selection, start: Selection): boolean {
+  return !sameConfig(Object.fromEntries(selection), Object.fromEntries(start));
 }
 
 /**

@@ -14,7 +14,8 @@ settings of a device or the whole file, open in bottom drawers.
 - A point's drawer has cards for Measurement, Alarm, Event, Parameter and Method that write the
   point's `meta` as the flows read it, and *Read by* and *Transmit* choices instead of `report` and
   `grouping` keys. Empty fields show the value in force and where it comes from. Arrows go to the
-  next point and keep what you changed.
+  next point and keep what you changed. An alarm or event offers only the conditions the point's
+  value can meet, asks for a missing limit, and says when its condition can never hold.
 - For OPC UA, **Browse** picks a point's node, or a structure's field, in a namespace file of the
   device's server, also in a point library that a device of the gateway uses. It offers only what
   fits the point's access.
@@ -23,11 +24,12 @@ settings of a device or the whole file, open in bottom drawers.
   points as a new point library. Points can also be added later, as for a server that can be scanned
   only after the install.
 - **Add points** adds points to a device from the same sources: **Browse server**, **Library** and
-  **Paste a list**. It leaves out pasted points the device already has.
+  **Paste a list**. It leaves out pasted points the device already has. A list can also have columns
+  such as Tag, Register or Factor, and the preview names the ones it doesn't use.
 - A device has its own cyclic read rate, in **Advanced** of its settings, between the connector's
   defaults and a point's own.
 - **Export** writes the selected points as a list that a spreadsheet opens and that pastes back
-  unchanged.
+  unchanged, except for the limit of an alarm.
 - On the OT connectors tab, each point shows its last value in Cumulocity, updated as data comes
   in, and what isn't installed yet is marked: the number of changes opens a list of them by device
   and point, changed points stand out in the table, and a new card says **New**.
@@ -42,6 +44,11 @@ settings of a device or the whole file, open in bottom drawers.
   when it has no room.
 - The tab and the editor work with the keyboard alone, and a screen reader hears which point is
   open. Warning text and alarm severities are easier to read.
+- **Check data** opens the measurements of the device the form shows, and a reload of the tab keeps
+  the file that is open.
+- **Create from namespace** leads back to where it was opened, and asks before it drops ticked nodes.
+  The scan dialog says that there is no gateway only once it has looked.
+- A setting added to a device no longer comes between a comment and the point below it.
 
 The file format and its checks stay the same, and a form edit still keeps the file's comments and
 layout. Add device sends nothing to the gateway: a new device is installed with its file.

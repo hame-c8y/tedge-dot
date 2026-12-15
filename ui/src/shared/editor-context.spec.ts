@@ -1,4 +1,4 @@
-import { entryRoute, gatewayTabRoute, newFileRoute, readEditorContext } from './editor-context';
+import { entryRoute, fromTabParams, gatewayTabRoute, newFileRoute, pickerOrigin, readEditorContext } from './editor-context';
 import { connectorFile, libraryFile } from './naming';
 
 const params = (values: Record<string, string>) => ({ get: (name: string) => values[name] ?? null });
@@ -42,5 +42,15 @@ describe('editor context', () => {
     expect(newFileRoute('connector', '42')).toEqual({ commands: ['/ot-connectors', 'new'], queryParams: { gateway: '42' } });
     expect(entryRoute(9001, '42')).toEqual({ commands: ['/ot-connectors', '9001'], queryParams: { gateway: '42' } });
     expect(gatewayTabRoute('42')).toEqual({ commands: ['/device', '42', 'ot-connectors'], queryParams: {} });
+    expect(gatewayTabRoute('42', 'tedge-dot-line1').queryParams).toEqual({ file: 'tedge-dot-line1' });
+  });
+
+  it('leads from Create from namespace back to where it was opened', () => {
+    const tab = { commands: ['/device', '42', 'ot-connectors'], queryParams: { file: 'tedge-dot-line1' } };
+    expect(pickerOrigin(params(fromTabParams('42', 'tedge-dot-line1')))).toEqual(tab);
+    expect(pickerOrigin(params(fromTabParams('42', null)))).toEqual({ ...tab, queryParams: {} });
+    const page = { commands: ['/ot-connectors'], queryParams: {} };
+    expect(pickerOrigin(params(fromTabParams(undefined, 'tedge-dot-line1')))).toEqual(page);
+    expect(pickerOrigin(params({ gateway: '../x', file: 'a' }))).toEqual(page);
   });
 });

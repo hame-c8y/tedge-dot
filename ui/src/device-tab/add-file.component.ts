@@ -233,7 +233,7 @@ export class AddFileComponent {
       { id: 'entry', label: 'Repository entry' },
       { id: 'upload', label: 'Upload a file' },
       { id: 'copy', label: 'Copy from another gateway' },
-      { id: 'gateway', label: 'File already on the gateway', text: 'Nothing is created or sent.' },
+      { id: 'gateway', label: 'File already on the gateway', text: 'Declares the file. Its content stays as it is.' },
     ];
     return this.fixed ? all.filter(s => s.id !== 'gateway') : all;
   });

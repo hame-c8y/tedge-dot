@@ -1,5 +1,5 @@
 import { Component, ElementRef, OnInit, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { IManagedObject } from '@c8y/client';
 import { AlertService, CoreModule } from '@c8y/ngx-components';
 import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
@@ -153,6 +153,7 @@ import { statusLabel } from './labels';
 })
 export class DeviceTabComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly bsModal = inject(BsModalService);
   private readonly pending = inject(PendingFileService);
   private readonly alert = inject(AlertService);
@@ -178,6 +179,13 @@ export class DeviceTabComponent implements OnInit {
       const selected = untracked(() => this.selected());
       if (files.length && (!selected || !files.some(f => f.file.type === selected)) && this.files.loaded()) {
         untracked(() => this.selected.set(files[0].file.type));
+      }
+    });
+    // The address names the open file, so that a reload opens it again; no history entry per file.
+    effect(() => {
+      const file = this.selected();
+      if (file && file !== this.route.snapshot.queryParamMap.get('file')) {
+        void this.router.navigate([], { relativeTo: this.route, queryParams: { file }, queryParamsHandling: 'merge', replaceUrl: true });
       }
     });
     // A note goes with its change.

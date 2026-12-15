@@ -222,7 +222,7 @@ type TableRow = PointView & { search: string };
                 }
               </span>
             } @else {
-              <span class="text-muted">{{ noValue(context.item.kinds) | translate }}</span>
+              <span class="text-muted">{{ noValue(context.item.kinds) ?? '' | translate }}</span>
             }
           </ng-container>
         </c8y-column>
@@ -370,7 +370,7 @@ export class PointsTableComponent {
   readonly rows = input.required<readonly PointView[]>();
   /** The device the points are of, or the library: the title names it. */
   readonly of = input('');
-  /** Changes with the device shown: the row keys are positions, so a selection ends with it. */
+  /** Changes with the device or library shown: the row keys are positions, so a selection ends with it. */
   readonly deviceKey = input<unknown>();
   readonly protocol = input('');
   /** The points of a library, which takes none from another library. */
@@ -380,6 +380,8 @@ export class PointsTableComponent {
   readonly changedKeys = input<ReadonlySet<string>>(new Set());
   /** With a gateway: the last values by row key. Without, the column doesn't show. */
   readonly lastValues = input<ReadonlyMap<string, readonly LastValue[]>>();
+  /** The kinds the last values were read for. Where a kind's weren't, its empty cell says nothing. */
+  readonly valuesRead = input<ReadonlySet<PointKind>>();
   /** Asks before the own points among these rows are removed; resolves with whether they were. */
   readonly confirmRemove = input<(keys: string[]) => Promise<boolean>>(() => Promise.resolve(false));
 
@@ -509,7 +511,7 @@ export class PointsTableComponent {
         this.kind.set(undefined);
       }
     });
-    // Another device: the keys are positions, which stand for other points there.
+    // Another device or library: the keys are positions, which stand for other points there.
     effect(() => {
       this.deviceKey();
       untracked(() => {
@@ -568,9 +570,12 @@ export class PointsTableComponent {
     return !document.activeElement || document.activeElement === document.body;
   }
 
-  /** What the Last value cell says when Cumulocity has nothing for the point's first kind. */
-  noValue(kinds: readonly PointKind[]): string {
-    return NO_VALUE[kinds[0]] ?? gettext('Not sent');
+  /** What the Last value cell says when Cumulocity has nothing for the point's first kind; undefined while that isn't known. */
+  noValue(kinds: readonly PointKind[]): string | undefined {
+    if (!kinds.length) {
+      return gettext('Not sent');
+    }
+    return this.valuesRead()?.has(kinds[0]) ? NO_VALUE[kinds[0]] : undefined;
   }
 
   iconOf(kind: PointKind): string {

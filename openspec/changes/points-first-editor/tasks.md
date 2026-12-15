@@ -147,3 +147,30 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 - [x] 18.3 No current value in place of No value for a measurement; how last values load stays as it is
 - [x] 18.4 Spec, design, user doc and release note
 - [x] 18.5 Walk 18.1 and 18.2 in the app with the mouse, and look at the new text at 1440 px with the main menu open and on a phone; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 19. From the first-time-user test: the pages merged before
+
+- [x] 19.1 Scan dialog: loading while it looks for gateways; "No gateway announces…" only after a finished search without a term, "No gateway found." with one
+- [x] 19.2 Create from namespace leads back to where it was opened, with Cancel and the breadcrumb, also after a reload; a link to the Namespaces list when no namespace file is chosen; tests
+- [x] 19.3 "No node matches." in Create from namespace
+- [x] 19.4 Cancel and Back to the editor ask the drawers' question when ticked nodes or changed points would be lost; tests
+- [x] 19.5 Check data opens the measurements of the shown device, looked up on the click; the child devices for a library and an unknown device
+- [x] 19.6 `?file=` in the address follows the open file, without entries in the browser's history
+- [x] 19.7 A new key goes below its table's last key, above the comments before the next table; set and cleared, it gives the original text; tests
+- [x] 19.8 Spec, design, user doc and release note
+- [x] 19.9 Walk 19.1 to 19.7 in the app with mouse and wheel, at 1440 x 900 and 390 px; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 20. From the first-time-user test: this change's own parts
+
+- [x] 20.1 Alarms and events offer the conditions the value can meet and start without a limit; a missing limit or value is a problem, a condition that never or always holds a warning; the model's problem texts at their card; the same start in Add device and pasted lists, with the number of alarms that need a value in Review; tests
+- [x] 20.2 Point lists: Name, Tag, Register, Node ID, OID and Factor as column names, the columns not used, the columns the field takes, and type, unit and scale in each row; tests
+- [x] 20.3 A scan from Browse starts with the point's device, or with none when the gateway doesn't have it or several devices use the library; tests
+- [x] 20.4 No current value, No alarm, No event, Not set and Not called only once that kind was read, with no added request
+- [x] 20.5 Add file: "Declares the file. Its content stays as it is." for a file already on the gateway
+- [x] 20.6 Every shows the interval of the older key `batch`; tests
+- [x] 20.7 Duration fields drop spaces and say what fits; the contract's schema stays; tests
+- [x] 20.8 No empty room below the TOML view's last line after a change of size
+- [x] 20.9 The node list reaches down to the footer in Browse and Add device
+- [x] 20.10 The selection ends with the file, for connector files and point libraries; another file opens on its first device; the device Add device put in another file opens once and not after every edit
+- [x] 20.11 Spec, design, user doc and release note
+- [x] 20.12 Walk 20.1 to 20.10 in the app with mouse and wheel, at 1440 x 900 and 390 px; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`

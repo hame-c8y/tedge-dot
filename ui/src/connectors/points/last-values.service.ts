@@ -10,6 +10,7 @@ import {
 import { Subscription } from 'rxjs';
 
 import type { Config } from '../../generated/config-builder';
+import type { PointKind } from '../../shared/point-meta';
 import {
   type DeviceData,
   type Request,
@@ -74,6 +75,11 @@ export class LastValuesService {
   readonly data = signal<ReadonlyMap<string, DeviceData>>(new Map());
   /** Whether each device's child exists, by device name: false is No device yet. */
   readonly known = signal<ReadonlyMap<string, boolean>>(new Map());
+  /**
+   * The kinds Cumulocity answered for in full, by device name: only for these, nothing in `data`
+   * means there is nothing. A device that was never shown, isn't registered or couldn't be read has none.
+   */
+  readonly read = signal<ReadonlyMap<string, ReadonlySet<PointKind>>>(new Map());
 
   private gatewayId?: string;
   private serial?: Promise<string | undefined>;
@@ -156,6 +162,7 @@ export class LastValuesService {
     this.showing++;
     this.data.set(new Map());
     this.known.set(new Map());
+    this.read.set(new Map());
   }
 
   private async get(request: Request): Promise<{ status: number; body: unknown }> {
@@ -204,6 +211,10 @@ export class LastValuesService {
     this.known.update(m => new Map(m).set(name, known));
   }
 
+  private setRead(name: string, kinds: readonly PointKind[]): void {
+    this.read.update(m => new Map(m).set(name, new Set(kinds)));
+  }
+
   private update(name: string, change: (data: DeviceData) => DeviceData): void {
     this.data.update(m => new Map(m).set(name, change(m.get(name) ?? emptyData())));
   }
@@ -240,21 +251,33 @@ export class LastValuesService {
       if (!child || !current()) {
         return;
       }
+      // What the user may not read, or Cumulocity failed to give, stays out of `read`.
+      const read: PointKind[] = [];
+      const answered = (request: Request, ...kinds: PointKind[]) =>
+        this.get(request).then(r => {
+          if (r.status === 200) {
+            read.push(...kinds);
+          }
+          return r.body;
+        });
       const [mo, alarms, events, operations] = await Promise.all([
-        this.get(managedObjectRequest(child)).then(r => r.body as Config | undefined),
-        this.get(alarmsRequest(child)).then(r => listOf(r.body, 'alarms')),
-        this.get(eventsRequest(child)).then(r => listOf(r.body, 'events')),
-        this.get(operationsRequest(child)).then(r => listOf(r.body, 'operations')),
+        answered(managedObjectRequest(child), 'parameter').then(body => body as Config | undefined),
+        answered(alarmsRequest(child), 'alarm').then(body => listOf(body, 'alarms')),
+        answered(eventsRequest(child), 'event').then(body => listOf(body, 'events')),
+        answered(operationsRequest(child), 'method').then(body => listOf(body, 'operations')),
       ]);
       let latest = mo ? latestFromManagedObject(mo) : new Map();
       if (!mo || !hasLatestValues(mo)) {
         // A tenant without latest values: the newest readings of the last minutes.
-        latest = latestFromMeasurements(listOf((await this.get(measurementsRequest(child, new Date()))).body, 'measurements'));
+        latest = latestFromMeasurements(listOf(await answered(measurementsRequest(child, new Date()), 'measurement'), 'measurements'));
+      } else {
+        read.push('measurement');
       }
       if (!current()) {
         return;
       }
       this.update(name, () => ({ mo, latest, alarms, events, operations }));
+      this.setRead(name, read);
       this.live.add(this.measurementsRt.onCreate$(child).subscribe(m => this.update(name, data => withMeasurement(data, m as Config))));
       this.live.add(this.alarmsRt.onAll$(child).subscribe(({ data: a }) => this.update(name, data => withAlarm(data, a as Config))));
       this.live.add(this.eventsRt.onAll$(child).subscribe(({ data: e }) => this.update(name, data => withEvent(data, e as Config))));
@@ -264,6 +287,7 @@ export class LastValuesService {
       // Not readable: the device shows no values; Reload or another device tries again.
       if (current()) {
         this.shown = undefined;
+        this.setRead(name, []);
       }
     }
   }

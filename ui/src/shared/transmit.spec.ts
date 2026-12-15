@@ -11,9 +11,11 @@ import {
 import {
   canSubscribe,
   formatDuration,
+  isDurationPath,
   isOff,
   parseDuration,
   readByOf,
+  tidyDuration,
   type Transmit,
   transmitInForce,
   valuesPerDay,
@@ -351,6 +353,12 @@ describe('durations', () => {
     expect(parseDuration(' 2 s\t')).toBe(2_000);
     expect(parseDuration('0')).toBe(0);
     expect(parseDuration('18446744073709551615ms')).toBe(18446744073709551615);
+  });
+
+  it('drops the spaces people type, for the fields that take a duration', () => {
+    expect([' 10 s', '1.5 m', '500ms'].map(tidyDuration)).toEqual(['10s', '1.5m', '500ms']);
+    expect(['/connector/poll_interval', '/device/0/report/min_interval', 'every'].map(isDurationPath)).toEqual([true, true, true]);
+    expect(isDurationPath('/device/0/name')).toBe(false);
   });
 
   it('refuses what the connectors refuse', () => {

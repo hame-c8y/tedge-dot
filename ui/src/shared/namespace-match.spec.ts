@@ -1,6 +1,6 @@
 import type { NamespaceMetadata } from './namespace-file';
 import { parseToml } from '../generated/config-builder';
-import { endpointsUsing, sameEndpoint, scanChoices, withBrowsedNode } from './namespace-match';
+import { devicesUsing, endpointsOf, sameEndpoint, scanChoices, withBrowsedNode } from './namespace-match';
 
 const meta = (endpoint: string, scannedAt: string, extra: Partial<NamespaceMetadata> = {}) =>
   ({ formatVersion: 1, protocol: 'opcua', endpoint, scannedAt, namespaces: [], tool: 'tedge-dot-opcua-scan', nodes: 1, points: 1, truncated: false, scope: { root: 'i=85', include: [], exclude: [], types: [] }, ...extra }) as NamespaceMetadata;
@@ -69,24 +69,27 @@ describe('scanChoices', () => {
   });
 });
 
-describe('endpointsUsing', () => {
+describe('devicesUsing', () => {
   const file = (protocol: string, devices: string) => parseToml(`[connector]\nprotocol = "${protocol}"\n${devices}`);
   const device = (name: string, host: string, libraries: string) =>
     `[[device]]\nname = "${name}"\nprotocol_address = { endpoint = "opc.tcp://${host}:4840" }\npoints_from = [${libraries}]\n`;
 
-  it('lists the servers of the devices that use the library, in order and once', () => {
+  it('lists the devices that use the library in order, and each of their servers once', () => {
     const configs = [
       file('opcua', device('Mixer', 'mixer', '"mixer"') + device('Pump01', 'pump01', '"base", "pump"')),
       file('modbus', device('Meter', 'meter', '"pump"')),
       file('opcua', device('Pump02', 'pump02', '"pump"') + device('Pump01b', 'pump01', '"pump"')),
     ];
-    expect(endpointsUsing(configs, 'opcua', 'pump')).toEqual(['opc.tcp://pump01:4840', 'opc.tcp://pump02:4840']);
-    expect(endpointsUsing(configs, 'opcua', 'valve')).toEqual([]);
+    const users = devicesUsing(configs, 'opcua', 'pump');
+    expect(users.map(u => u.name)).toEqual(['Pump01', 'Pump02', 'Pump01b']);
+    expect(endpointsOf(users)).toEqual(['opc.tcp://pump01:4840', 'opc.tcp://pump02:4840']);
+    expect(devicesUsing(configs, 'opcua', 'valve')).toEqual([]);
   });
 
-  it('skips paths, devices without an endpoint and files without devices', () => {
+  it('skips paths and files without devices, and has no server for a device without one', () => {
     const configs = [{}, file('opcua', ''), file('opcua', '[[device]]\nname = "a"\npoints_from = ["pump"]\n' + device('b', 'b', '"points/pump.toml"'))];
-    expect(endpointsUsing(configs, 'opcua', 'pump')).toEqual([]);
+    expect(devicesUsing(configs, 'opcua', 'pump')).toEqual([{ name: 'a' }]);
+    expect(endpointsOf(devicesUsing(configs, 'opcua', 'pump'))).toEqual([]);
   });
 });
 

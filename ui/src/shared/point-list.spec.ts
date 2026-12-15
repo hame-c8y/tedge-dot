@@ -484,6 +484,26 @@ describe('leaveOutTaken', () => {
   });
 });
 
+describe('column names', () => {
+  const columns = (...header: string[]) => parsePointList(tsv(header, header.map((_, i) => ['flow', '40001', 'uint16', '0.5'][i] ?? 'x')), 'modbus');
+
+  it('also reads the names spreadsheets use', () => {
+    for (const header of [['Tag', 'Register', 'Type', 'Factor'], ['NAME', 'Address', 'Data type', 'Scale']]) {
+      const { rows, unused } = columns(...header);
+      expect(rows[0].point).toMatchObject({ id: 'flow', address: { table: 'holding', address: 0 }, transform: { multiplier: 0.5 } });
+      expect(unused).toBeUndefined();
+    }
+    expect(parsePointList(tsv(['Tag', 'Node ID', 'Type'], ['flow', 'ns=2;s=Flow', 'float64']), 'opcua').rows[0].point?.['address']).toEqual({ node_id: 'ns=2;s=Flow' });
+    expect(parsePointList(tsv(['Name', 'OID', 'Type'], ['up', '1.3.6.1.2.1.1.3.0', 'uint32']), 'snmp').rows[0].point?.['address']).toEqual({ oid: '1.3.6.1.2.1.1.3.0' });
+  });
+
+  it("takes the list's own name when there are two, and names the columns it does not use", () => {
+    const { rows, unused } = parsePointList(tsv(['Name', 'Register', 'Point', 'Address', 'Type', 'Comment', ''], ['Oil flow', '7', 'flow', '40001', 'uint16', 'left', '']), 'modbus');
+    expect(rows[0].point).toMatchObject({ id: 'flow', address: { table: 'holding', address: 0 } });
+    expect(unused).toEqual(['Name', 'Register', 'Comment']);
+  });
+});
+
 describe('canList', () => {
   it('leaves out methods and disabled points', () => {
     const point = { id: 'flow', datatype: 'float64', address: { node_id: 'ns=2;s=Flow' } };
@@ -565,6 +585,13 @@ protocol_address = { transport = "tcp", host = "10.0.4.31", port = 502, unit_id 
     expect(rows.map(r => [r.reason, r.warnings])).toEqual(Array(CHILLER1.length).fill([undefined, []]));
     expect(pointsOf(rows)).toEqual(CHILLER1);
     expect(rows.map(r => kindsOf(r.point!))).toEqual(CHILLER1.map(kindsOf));
+  });
+
+  it("pastes a number's alarm without its limit, which a list has no column for", () => {
+    const pressure = { id: 'pressure', datatype: 'uint16', access: 'read', address: { table: 'holding', address: 30, count: 1 }, meta: { alarm: { when: { above: 80 } }, measurement: false } };
+    const [row] = rowsOf(exportPointList('modbus', tableRows([pressure])));
+    expect(row.warnings).toEqual(['Value needed']);
+    expect(alarmsOf(row.point!)).toEqual([{ when: { op: 'above' } }]);
   });
 
   it('gives the same OPC UA points when pasted back, quoting what needs it', () => {

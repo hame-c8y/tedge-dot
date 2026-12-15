@@ -5,7 +5,8 @@ import { gettext } from '@c8y/ngx-components/gettext';
 import type { Config } from '../../generated/config-builder';
 import type { PointSource } from '../../shared/add-device';
 import { type ParsedList, listTemplate } from '../../shared/point-list';
-import { type PointKind, kindsOf } from '../../shared/point-meta';
+import { type PointKind, VALUE_NEEDED, alarmNeedsValue, kindsOf } from '../../shared/point-meta';
+import { newPointSub } from '../../shared/point-views';
 import { pointAddress } from '../../shared/points-model';
 import { kindChoices } from '../../shared/suggest';
 import { saveCsv } from './save-csv';
@@ -41,10 +42,14 @@ export interface NewPoint {
   editable: boolean;
 }
 
+/** A long address breaks, so that the columns after it stay in a narrow drawer. */
+const ADDRESS_WRAPS = 'td.text-monospace { overflow-wrap: anywhere; }';
+
 /** The points a source gives, before they are in the file: what each is and what it becomes. */
 @Component({
   selector: 'tdot-new-points',
   imports: [CoreModule],
+  styles: ADDRESS_WRAPS,
   template: `
     <table class="table table-condensed small">
       <thead>
@@ -61,8 +66,8 @@ export interface NewPoint {
         @for (p of points(); track p.key) {
           <tr>
             <td>
-              {{ p.point['id'] }}<br />
-              <span class="text-muted">{{ p.point['datatype'] }}{{ p.point['unit'] ? ' · ' + p.point['unit'] : '' }}</span>
+              {{ p.point['id'] }}
+              <small class="d-block text-muted">{{ sub(p.point) }}</small>
             </td>
             <td class="text-monospace">{{ address(p.point) }}</td>
             <td>
@@ -76,6 +81,9 @@ export interface NewPoint {
                 </div>
               } @else {
                 {{ kinds(p.point) | translate }}
+              }
+              @if (needsValue(p.point)) {
+                <small class="d-block text-warning-dark">{{ valueNeeded | translate }}</small>
               }
             </td>
             @if (notes()?.size) {
@@ -99,6 +107,9 @@ export class NewPointsComponent {
   readonly kindLabel = KIND_LABEL;
   readonly kinds = kindText;
   readonly choices = kindChoices;
+  readonly sub = newPointSub;
+  readonly needsValue = alarmNeedsValue;
+  readonly valueNeeded = VALUE_NEEDED;
   readonly address = (point: Config) => pointAddress(this.protocol(), point);
 }
 
@@ -109,6 +120,7 @@ export class NewPointsComponent {
 @Component({
   selector: 'tdot-point-list-field',
   imports: [CoreModule],
+  styles: ADDRESS_WRAPS,
   template: `
     <div class="d-flex a-i-center gap-8 m-b-8">
       <span class="text-muted">{{ 'Rows from a spreadsheet' | translate }}</span>
@@ -116,7 +128,7 @@ export class NewPointsComponent {
     </div>
     <c8y-form-group>
       <textarea class="form-control text-monospace" rows="6" [attr.aria-label]="'Point list' | translate" [value]="text()" (input)="text.set($any($event.target).value)"></textarea>
-      <c8y-messages [helpMessage]="'Needs Point and Address. Other columns are optional.' | translate">
+      <c8y-messages [helpMessage]="'Needs Point and Address. Optional: Type, Unit, Scale, In Cumulocity, Access.' | translate">
         @if (parsed().error; as e) {
           <c8y-message>{{ e }}</c8y-message>
         }
@@ -126,7 +138,10 @@ export class NewPointsComponent {
       <p class="m-b-8" role="status">
         {{ added() }} {{ (added() === 1 ? 'point' : 'points') | translate }}
         @if (parsed().rows.length - added(); as rows) {
-          <span class="text-warning-dark">· {{ rows }} {{ (rows === 1 ? 'row left out' : 'rows left out') | translate }}</span>
+          <span class="text-warning-dark">· {{ rows }} {{ (rows === 1 ? 'row left out' : 'rows left out') | translate }} </span>
+        }
+        @if (parsed().unused; as columns) {
+          <span class="text-warning-dark">· {{ 'Not used' | translate }}: {{ columns.join(', ') }}</span>
         }
       </p>
       <table class="table table-condensed table-striped small">
@@ -143,10 +158,15 @@ export class NewPointsComponent {
           @for (row of parsed().rows; track row.line) {
             <tr [class.text-danger]="!!row.reason">
               <td>{{ row.line }}</td>
-              <td>{{ row.cells['point'] }}</td>
+              <td>
+                {{ row.cells['point'] }}
+                @if (row.point; as point) {
+                  <small class="d-block text-muted">{{ sub(point) }}</small>
+                }
+              </td>
               <td class="text-monospace">
                 {{ row.point ? address(row.point) : row.cells['address'] }}
-                @if (row.pasted) {
+                @if (row.point && row.pasted) {
                   <br /><span class="text-muted">{{ row.pasted }}</span>
                 }
               </td>
@@ -165,6 +185,7 @@ export class PointListFieldComponent {
   readonly parsed = input.required<ParsedList>();
 
   readonly kinds = kindText;
+  readonly sub = newPointSub;
   readonly address = (point: Config) => pointAddress(this.protocol(), point);
   readonly added = computed(() => this.parsed().rows.filter(r => r.point).length);
 

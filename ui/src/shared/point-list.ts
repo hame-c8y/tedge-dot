@@ -4,7 +4,8 @@
  * (spec "Point lists", design.md "Pasted lists").
  *
  * A list has a header row naming its columns, in any order and case: Point and Address are
- * needed; Type, Unit, Scale, In Cumulocity and Access are optional. Cells are separated by tabs
+ * needed; Type, Unit, Scale, In Cumulocity and Access are optional. Some are also known by other
+ * names, such as Tag or Register, and a column no point uses is named in `unused`. Cells are separated by tabs
  * (cells copied from a spreadsheet), commas or semicolons, whichever splits the header row into
  * Point and Address, and quoted as RFC 4180 has it. Each row is checked as the connector checks a
  * point: the address as its spec has it (doc/connectors/modbus-connector-spec.md §3.3, with the
@@ -16,7 +17,7 @@
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
 import { type Config, SCHEMA, protocolInfo } from '../generated/config-builder';
-import { type PointKind, isMethod, measurable, measurementCard } from './point-meta';
+import { type PointKind, VALUE_NEEDED, alarmNeedsValue, isMethod, measurable, measurementCard } from './point-meta';
 import { suggestForPoint, withKind } from './suggest';
 
 type ColumnKey = 'point' | 'address' | 'type' | 'unit' | 'scale' | 'kind' | 'access';
@@ -50,6 +51,8 @@ export interface ListRow {
 
 export interface ParsedList {
   rows: ListRow[];
+  /** The headers of the columns no point uses, as pasted. */
+  unused?: string[];
   /** a problem with the whole text, such as no Point or Address column */
   error?: string;
 }
@@ -83,19 +86,18 @@ const DATATYPE_NAMES: Readonly<Record<string, string>> = {
 
 const NUMBER_DATATYPES = ['int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64', 'float32', 'float64'];
 
-/** The header of each column in lower case without spaces, and the keys files use for them. */
-const HEADERS: Readonly<Record<string, ColumnKey>> = {
-  point: 'point',
-  pointid: 'point',
-  id: 'point',
-  address: 'address',
-  type: 'type',
-  datatype: 'type',
-  unit: 'unit',
-  scale: 'scale',
-  multiplier: 'scale',
-  incumulocity: 'kind',
-  access: 'access',
+/**
+ * The names each column goes by, in lower case without spaces: its header, the keys files use and
+ * what spreadsheets often say. In a list with two of them, the earlier one here counts.
+ */
+const HEADERS: Readonly<Record<ColumnKey, readonly string[]>> = {
+  point: ['point', 'pointid', 'id', 'tag', 'name'],
+  address: ['address', 'nodeid', 'oid', 'register'],
+  type: ['type', 'datatype'],
+  unit: ['unit'],
+  scale: ['scale', 'multiplier', 'factor'],
+  kind: ['incumulocity'],
+  access: ['access'],
 };
 
 /** Separators in the order they are tried on the header row. */
@@ -243,13 +245,14 @@ function readRecords(text: string, separator: string): RawRecord[] {
 
 /** The column each known header is in; the first of two with the same header counts. */
 function columnsOf(cells: readonly string[]): Map<ColumnKey, number> {
+  const headers = cells.map(cell => cell.toLowerCase().replace(/[^a-z]/g, ''));
   const columns = new Map<ColumnKey, number>();
-  cells.forEach((cell, i) => {
-    const key = HEADERS[cell.toLowerCase().replace(/[^a-z]/g, '')];
-    if (key && !columns.has(key)) {
-      columns.set(key, i);
+  for (const [key, names] of Object.entries(HEADERS) as [ColumnKey, readonly string[]][]) {
+    const name = names.find(n => headers.includes(n));
+    if (name) {
+      columns.set(key, headers.indexOf(name));
     }
-  });
+  }
   return columns;
 }
 
@@ -446,10 +449,15 @@ function readRow(protocol: string, line: number, cells: Record<string, string>, 
   if ((kind === 'alarm' || kind === 'event') && access === 'write') {
     return leftOut('Write-only points are not read');
   }
+  const setUp = withKind(point, kind ?? suggestForPoint(point));
+  // A list has no column for an alarm's limit: the point's drawer takes it.
+  if (alarmNeedsValue(setUp)) {
+    warnings.push(VALUE_NEEDED);
+  }
   return {
     line,
     cells,
-    point: withKind(point, kind ?? suggestForPoint(point)),
+    point: setUp,
     ...(kind ? { kind } : {}),
     ...(where.pasted ? { pasted: where.pasted } : {}),
     warnings,
@@ -475,6 +483,9 @@ export function parsePointList(text: string, protocol: string): ParsedList {
   if (missing.length) {
     return { rows: [], error: `No ${missing.join(' or ')} column` };
   }
+  const used = new Set(columns.values());
+  const headers = readRecords(lines[first], separator)[0].cells.map(cell => cell.trim());
+  const unused = headers.filter((header, i) => header && !used.has(i));
   const seen = new Map<string, number>();
   const rows: ListRow[] = [];
   for (const record of readRecords(lines.slice(first).join('\n'), separator).slice(1)) {
@@ -490,7 +501,7 @@ export function parsePointList(text: string, protocol: string): ParsedList {
     }
     rows.push(readRow(protocol, first + record.line, cells, seen));
   }
-  return { rows };
+  return { rows, ...(unused.length ? { unused } : {}) };
 }
 
 /**
@@ -543,7 +554,7 @@ export function listAddress(protocol: string, point: Config): string | undefined
 }
 
 /** The factor a transform scales by, as the Scale cell writes it; '' without one. An offset has no cell. */
-function scaleOf(transform: unknown): string {
+export function scaleOf(transform: unknown): string {
   if (!isTable(transform)) {
     return '';
   }

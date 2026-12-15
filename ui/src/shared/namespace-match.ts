@@ -58,17 +58,27 @@ export function scanChoices(stored: readonly StoredScan[], protocol: string, end
     }));
 }
 
-/**
- * The endpoints of the devices that use the library `name` of `protocol`, in the order of the
- * connector files `configs` and their devices, without repeats.
- */
-export function endpointsUsing(configs: readonly Config[], protocol: string | undefined, name: string): string[] {
-  const devices = configs
+/** A device that uses a point library. */
+export interface LibraryUser {
+  name: string;
+  endpoint?: string;
+}
+
+/** The devices that use the library `name` of `protocol`, in the order of the connector files `configs` and their devices. */
+export function devicesUsing(configs: readonly Config[], protocol: string | undefined, name: string): LibraryUser[] {
+  return configs
     .filter(c => c['connector']?.['protocol'] === protocol)
     .flatMap(c => (Array.isArray(c['device']) ? (c['device'] as Config[]) : []))
-    .filter(d => referencedLibraries({ device: [d] }).includes(name));
-  const endpoints = devices.map(d => d['protocol_address']?.['endpoint']);
-  return [...new Set(endpoints.filter((e): e is string => typeof e === 'string' && e !== ''))];
+    .filter(d => referencedLibraries({ device: [d] }).includes(name))
+    .map(d => {
+      const endpoint = d['protocol_address']?.['endpoint'];
+      return { name: String(d['name'] ?? ''), ...(typeof endpoint === 'string' && endpoint ? { endpoint } : {}) };
+    });
+}
+
+/** The devices' endpoints, in their order and without repeats. */
+export function endpointsOf(devices: readonly LibraryUser[]): string[] {
+  return [...new Set(devices.flatMap(d => d.endpoint ?? []))];
 }
 
 /**

@@ -110,6 +110,7 @@ export type DeviceForFile = AddDeviceResult;
               [errorKeys]="errorKeys()"
               [changedKeys]="changedKeys()"
               [lastValues]="lastValues()"
+              [valuesRead]="valuesRead()"
               [confirmRemove]="confirmRemove"
               (open)="openPoint($event)"
               (add)="addPointHere()"
@@ -135,6 +136,8 @@ export class ConnectorFormComponent {
   readonly catalog = input<LibraryCatalog>();
   /** The gateway, when the host knows it: last values and device states show only with one. */
   readonly gateway = input<IManagedObject>();
+  /** Which file this is: with another one, its first device shows, with no point selected. */
+  readonly file = input<string>();
   /** The file's name without `.toml`. */
   readonly fileName = input('');
   /** How the host checks the file, so that the drawers check their copy the same way. */
@@ -155,14 +158,16 @@ export class ConnectorFormComponent {
   readonly deviceForFile = output<DeviceForFile>();
   /** Add device's Save as library created this library in the repository. */
   readonly libraryCreated = output<KnownLibrary>();
+  /** The form shows `openDevice` now: the host drops it, so that a later edit doesn't open it again. */
+  readonly deviceOpened = output<void>();
 
   readonly devicePanelId = `tdot-device-panel-${nextPanelId++}`;
   private readonly width = hostWidth();
   /** Too narrow for the device list beside the table. */
   readonly compact = computed(() => isCompactForm(this.width()));
   readonly selected = signal(0);
-  /** Changes with the device shown, also when one before it went away: row keys are positions. */
-  readonly deviceKey = computed(() => `${this.selected()}/${this.devices().length}`);
+  /** Changes with the file and the device shown, also when one before it went away: row keys are positions. */
+  readonly deviceKey = computed(() => `${this.file() ?? ''}/${this.selected()}/${this.devices().length}`);
   /** The data type the server reports, for points set with Browse. */
   readonly serverTypes = signal<ReadonlyMap<string, string>>(new Map());
 
@@ -241,6 +246,9 @@ export class ConnectorFormComponent {
     return values;
   });
 
+  /** The kinds the shown device's values were read for: for the others, the table doesn't say that there are none. */
+  readonly valuesRead = computed(() => this.live.read().get(this.deviceName()));
+
   readonly confirmRemove = async (keys: string[]): Promise<boolean> => {
     const rows = this.rows().filter(r => keys.includes(r.key));
     const own = rows.filter(r => !r.inherited);
@@ -267,6 +275,11 @@ export class ConnectorFormComponent {
       problems: () => this.problems(),
       apply: next => void this.write()(next),
     });
+    // Another file opens on its first device, unless there is one to open (below).
+    effect(() => {
+      this.file();
+      untracked(() => this.selected.set(0));
+    });
     // A device that went away: the last one shows.
     effect(() => {
       const count = this.devices().length;
@@ -286,7 +299,10 @@ export class ConnectorFormComponent {
       const name = this.openDevice();
       const index = name === undefined ? -1 : this.devices().findIndex(d => d['name'] === name);
       if (index >= 0) {
-        untracked(() => this.selectDevice(index));
+        untracked(() => {
+          this.selectDevice(index);
+          this.deviceOpened.emit();
+        });
       }
     });
     // With a gateway: the shown device's values, and the states of the others, at most six at a time.

@@ -3,6 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   EventBinaryService,
   EventService,
+  FetchClient,
   IEvent,
   IManagedObject,
   IOperation,
@@ -28,10 +29,11 @@ import {
   libraryNeed,
   timeOf,
 } from '../shared/gateway-files';
+import { type Request, childIdOf, childRequest, gatewaySerialRequest, serialOf } from '../shared/last-values';
 import type { InstallResult, InstallSteps, LibraryToSend, Step } from '../shared/install-flow';
 import { type KnownLibrary, LibraryCatalog, referencedLibraryFiles } from '../shared/libraries';
 import { type ManagedFile, REGISTRATION_TYPE, fileOfType, isConnectorType, isLibraryType } from '../shared/naming';
-import { endpointsUsing } from '../shared/namespace-match';
+import { type LibraryUser, devicesUsing } from '../shared/namespace-match';
 import { INSTALL_BINARY_TYPE, type SendRecord, binaryIdOf, uploadsToDelete } from '../shared/uploads';
 import { waitFor } from '../shared/wait';
 
@@ -74,6 +76,7 @@ export class GatewayFilesService {
   private readonly ops = inject(ConnectorOperationsService);
   private readonly realtime = inject(OperationRealtimeService, { optional: true });
   private readonly appState = inject(AppStateService);
+  private readonly fetchClient = inject(FetchClient);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly device = signal<IManagedObject>({ id: '' } as IManagedObject);
@@ -135,6 +138,20 @@ export class GatewayFilesService {
   /** The update for each operation that ended, by id (see onOperation). */
   private readonly ended = new Map<string, Promise<void>>();
   private loadingTexts = new Map<string, Promise<string | undefined>>();
+
+  /** The child device the gateway registered for `name`; undefined when Cumulocity doesn't know it, or can't say. */
+  async childDeviceId(name: string): Promise<string | undefined> {
+    const get = async (request: Request) => {
+      const res = await this.fetchClient.fetch(request.path, { params: request.params, headers: { accept: 'application/json' } });
+      return res.status === 200 ? await res.json() : undefined;
+    };
+    try {
+      const serial = serialOf(await get(gatewaySerialRequest(String(this.device().id))));
+      return serial ? childIdOf(await get(childRequest(serial, name))) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   /** Starts with `device` and follows its operations until the tab goes away. */
   start(device: IManagedObject): void {
@@ -267,10 +284,10 @@ export class GatewayFilesService {
     return Array.isArray(devices) ? devices.map((d: { name?: unknown }) => String(d?.name ?? '')) : [];
   }
 
-  /** The servers of the devices here that use the library `f`, unsent changes included: Browse opens their namespace files. */
-  endpointsOfLibrary(f: GatewayFile): string[] {
+  /** The devices here that use the library `f`, unsent changes included: Browse opens their servers' namespace files. */
+  devicesOfLibrary(f: GatewayFile): LibraryUser[] {
     const configs = this.files().flatMap(o => (o.file.kind === 'connector' ? [this.configOf(o) ?? {}] : []));
-    return f.file.kind === 'library' ? endpointsUsing(configs, f.file.protocol, f.file.name) : [];
+    return f.file.kind === 'library' ? devicesUsing(configs, f.file.protocol, f.file.name) : [];
   }
 
   /** A file's newest text parsed, the unsent change first; undefined when there is none or it can't be read. */

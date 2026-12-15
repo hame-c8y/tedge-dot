@@ -14,6 +14,7 @@ import { NamespaceService } from '../../shared/namespace.service';
 import { canAddEntries } from '../../shared/permissions';
 import { ScanDialogComponent } from '../../namespaces/scan-dialog.component';
 import { UploadNamespaceComponent } from '../../namespaces/upload-namespace.component';
+import { FillDrawerDirective } from '../drawers/drawer-parts';
 import { FormInputComponent, type InputOption } from '../form-parts';
 import { NamespaceTreeComponent } from './namespace-tree.component';
 
@@ -35,7 +36,7 @@ export interface PickedNode {
  */
 @Component({
   selector: 'tdot-node-browser',
-  imports: [CoreModule, FormInputComponent, NamespaceTreeComponent],
+  imports: [CoreModule, FillDrawerDirective, FormInputComponent, NamespaceTreeComponent],
   host: { class: 'd-block' },
   template: `
     @if (loading()) {
@@ -60,7 +61,7 @@ export interface PickedNode {
         </div>
       }
       @if (index(); as ix) {
-        <tdot-namespace-tree [index]="ix" mode="pick" [method]="method()" [picked]="picked()" [current]="current()" style="height: 50vh" (pick)="picked.set($event)" />
+        <tdot-namespace-tree [index]="ix" mode="pick" [method]="method()" [picked]="picked()" [current]="current()" tdotFillDrawer (pick)="picked.set($event)" />
       }
     }
   `,
@@ -74,6 +75,8 @@ export class NodeBrowserComponent implements OnInit {
   /** The servers whose namespace files come first, in this order. */
   readonly endpoints = input<readonly string[]>([]);
   readonly ofLibrary = input(false);
+  /** The device to scan for the point: its own, or the only one that uses its library. */
+  readonly device = input<string>();
   /** The point as the device gets it, and the namespace table its address is numbered in. */
   readonly point = input<Config>();
   readonly pointNamespaces = input<readonly string[]>();
@@ -142,7 +145,7 @@ export class NodeBrowserComponent implements OnInit {
 
   scan(): void {
     this.bsModal.show(ScanDialogComponent, {
-      initialState: { gateway: this.gateway(), onScanned: () => void this.load(), onOpen: () => void this.load() },
+      initialState: { gateway: this.gateway(), preferredDevice: this.device(), chooseDevice: true, onScanned: () => void this.load(), onOpen: () => void this.load() },
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });

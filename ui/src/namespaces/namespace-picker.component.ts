@@ -1,15 +1,17 @@
 import { ScrollingModule } from '@angular/cdk/scrolling';
 import { Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { IManagedObject, InventoryService } from '@c8y/client';
-import { AlertService, CoreModule } from '@c8y/ngx-components';
+import { AlertService, CoreModule, ModalService, Status } from '@c8y/ngx-components';
+import { gettext } from '@c8y/ngx-components/gettext';
 import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 
 import { type Config, parseToml, protocolInfo } from '../generated/config-builder';
 import { FormHelpComponent } from '../connectors/form-parts';
 import { HELP } from '../generated/help';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
+import { type Route, pickerOrigin } from '../shared/editor-context';
 import { packagedLibraries } from '../shared/libraries';
 import { NODE_CLASSES, type NamespaceIndex, type NodeClass, type TreeFilter, indexNamespace, treeRows, visibleNodes, whyNoPoints } from '../shared/namespace-file';
 import {
@@ -28,6 +30,7 @@ import {
   matchTarget,
   newLibraryText,
   resultPoints,
+  selectionChanged,
   toggleNode,
   writeDevice,
   writeLibrary,
@@ -42,6 +45,7 @@ import { ScanDialogComponent } from './scan-dialog.component';
 import { UploadNamespaceComponent } from './upload-namespace.component';
 import { BsModalService } from 'ngx-bootstrap/modal';
 import { managedEntriesQuery } from '../shared/queries';
+import { tidyDuration } from '../shared/transmit';
 
 type TargetKind = 'new-library' | 'library' | 'device' | 'editor';
 
@@ -58,7 +62,7 @@ interface ConnectorChoice {
  */
 @Component({
   selector: 'tdot-namespace-picker',
-  imports: [CoreModule, SharedRepositoryModule, ScrollingModule, FormHelpComponent],
+  imports: [CoreModule, SharedRepositoryModule, ScrollingModule, FormHelpComponent, RouterLink],
   providers: [ConnectorOperationsService],
   styles: `
     .tdot-tree, .tdot-points { height: 60vh; }
@@ -83,12 +87,17 @@ interface ConnectorChoice {
   template: `
     <c8y-title>{{ 'Create from namespace' | translate }}</c8y-title>
     <c8y-breadcrumb>
-      <c8y-breadcrumb-item [icon]="'plug'" [label]="'OT connectors' | translate" [path]="'/ot-connectors'"></c8y-breadcrumb-item>
+      <c8y-breadcrumb-item [icon]="'plug'" [label]="'OT connectors' | translate" [path]="origin().commands.join('/')"></c8y-breadcrumb-item>
       <c8y-breadcrumb-item [label]="'Create from namespace' | translate"></c8y-breadcrumb-item>
     </c8y-breadcrumb>
 
     @if (loadError(); as e) {
-      <div class="alert alert-danger" role="alert">{{ e }}</div>
+      <div class="alert alert-danger" role="alert">
+        {{ e }}
+        @if (!context()) {
+          <a class="m-l-8" [routerLink]="origin().commands" [queryParams]="origin().queryParams">{{ 'Open the Namespaces list' | translate }}</a>
+        }
+      </div>
     }
     @if (context(); as ctx) {
       <div class="card">
@@ -260,6 +269,9 @@ interface ConnectorChoice {
                 <input class="form-control input-sm" style="max-width: 10em" [placeholder]="'Data type' | translate" [ngModel]="filterType()" (ngModelChange)="filterType.set($event)" />
               </div>
             </div>
+            @if (!rows().length) {
+              <p class="text-muted p-l-16 p-r-16 m-b-8" role="status">{{ 'No node matches.' | translate }}</p>
+            }
             <cdk-virtual-scroll-viewport class="tdot-tree" itemSize="30">
               <div *cdkVirtualFor="let row of rows(); trackBy: trackRow" class="tdot-row p-l-8" [class.active]="row.id === focused()" (click)="focused.set(row.id)">
                 <span [style.width.px]="row.depth * 16"></span>
@@ -419,7 +431,10 @@ export class NamespacePickerComponent {
   private readonly alert = inject(AlertService);
   private readonly pickerContext = inject(PickerContextService);
   private readonly bsModal = inject(BsModalService);
+  private readonly modal = inject(ModalService);
 
+  /** Where the page was opened: a gateway's tab, or the OT connectors page. */
+  readonly origin = signal<Route>(pickerOrigin(this.route.snapshot.queryParamMap));
   /** Opened from the editor (`?from=editor`): the file and device the points go to. */
   readonly context = signal<PickerContext | undefined>(undefined);
   /** In the editor's context: the namespace files that fit, best first. */
@@ -467,6 +482,8 @@ export class NamespacePickerComponent {
 
   // --- selection and target ----------------------------------------------------------------
   readonly selection = signal<Selection>(new Map());
+  /** The points the targets chosen so far have in the file: ticked by the page, not by the user. */
+  private start: Selection = new Map();
   readonly marked = signal<ReadonlySet<string>>(new Set());
   readonly targetKind = signal<TargetKind>('new-library');
   readonly libraryName = signal('');
@@ -565,6 +582,7 @@ export class NamespacePickerComponent {
 
   private async load(id: string): Promise<void> {
     this.namespaceId = id;
+    this.origin.set(pickerOrigin(this.route.snapshot.queryParamMap));
     this.index.set(undefined);
     this.loadError.set(undefined);
     this.noScan.set(false);
@@ -657,7 +675,7 @@ export class NamespacePickerComponent {
 
   /** In the editor's context: shows another namespace file, keeping the context. */
   openScan(id: string): void {
-    void this.router.navigate(['/ot-connectors', 'namespace', id], { queryParams: { from: 'editor' } });
+    void this.router.navigate(['/ot-connectors', 'namespace', id], { queryParams: { from: 'editor' }, queryParamsHandling: 'merge' });
   }
 
   scanLabel(s: StoredNamespace): string {
@@ -667,7 +685,8 @@ export class NamespacePickerComponent {
 
   scan(): void {
     this.bsModal.show(ScanDialogComponent, {
-      initialState: { preferredDevice: this.context()?.device, onScanned: (id: string) => this.openScan(id), onOpen: (id: string) => this.openScan(id) },
+      // For the editor's device, no other one is selected; opened from the list, there is none to prefer.
+      initialState: { preferredDevice: this.context()?.device, chooseDevice: !!this.context(), onScanned: (id: string) => this.openScan(id), onOpen: (id: string) => this.openScan(id) },
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });
@@ -757,7 +776,7 @@ export class NamespacePickerComponent {
   applyBulk(): void {
     const change: PointChange = {};
     if (this.bulk.mode) change.mode = this.bulk.mode;
-    if (this.bulk.interval?.trim()) change.interval = this.bulk.interval.trim();
+    if (this.bulk.interval?.trim()) change.interval = tidyDuration(this.bulk.interval);
     if (this.bulk.access) change.access = this.bulk.access;
     if (this.bulk.measurementType?.trim()) change.measurementType = this.bulk.measurementType.trim();
     if (this.bulk.measurementFragment?.trim()) change.measurementFragment = this.bulk.measurementFragment.trim();
@@ -791,9 +810,11 @@ export class NamespacePickerComponent {
     // The target's points that the file has start checked; other checks stay.
     const keep = new Map(this.selection());
     if (index && target) {
-      for (const [key, change] of initialSelection(matchTarget(index, target))) {
+      const given = initialSelection(matchTarget(index, target));
+      for (const [key, change] of given) {
         if (!keep.has(key)) keep.set(key, change);
       }
+      this.start = new Map([...this.start, ...given]);
     }
     this.selection.set(keep);
   }
@@ -948,12 +969,28 @@ export class NamespacePickerComponent {
     );
   }
 
-  cancel(): void {
-    if (this.context()) {
-      this.handBack(this.context()!.text);
+  /** Back to the editor, or to where the page was opened; asks first when ticked points or their changes get lost. */
+  async cancel(): Promise<void> {
+    if (selectionChanged(this.selection(), this.start) && !(await this.confirmDrop())) {
       return;
     }
-    void this.router.navigate(['/ot-connectors']);
+    const context = this.context();
+    if (context) {
+      this.handBack(context.text);
+      return;
+    }
+    const { commands, queryParams } = this.origin();
+    void this.router.navigate(commands, { queryParams });
+  }
+
+  private confirmDrop(): Promise<boolean> {
+    return this.modal
+      .confirm(gettext('Drop the changes?'), gettext('The changes on this page are not applied yet.'), Status.WARNING, {
+        ok: gettext('Drop changes'),
+        cancel: gettext('Keep editing'),
+      })
+      .then(ok => ok !== false)
+      .catch(() => false);
   }
 
   /** For the template: the id of the file being edited. */

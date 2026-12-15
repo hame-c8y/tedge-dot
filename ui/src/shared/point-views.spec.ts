@@ -9,6 +9,7 @@ import {
   pointSub,
   pointTags,
   pointView,
+  newPointSub,
   reportingText,
   signInOf,
   transmitText,
@@ -97,6 +98,11 @@ describe('what the table shows', () => {
     expect(pointSub({ datatype: 'float64', unit: '°C' })).toBe('float64 · °C');
     expect(pointSub({ access: 'call_method' })).toBe('');
     expect(pointSub({})).toBe('');
+  });
+
+  it('adds the scale for a point that is not in the file yet', () => {
+    expect(newPointSub({ datatype: 'int16', unit: '°C', transform: { multiplier: 0.1 } })).toBe('int16 · °C · × 0.1');
+    expect(newPointSub({ datatype: 'bool', transform: { offset: 2 } })).toBe('bool');
   });
 
   it('writes durations as people read them', () => {

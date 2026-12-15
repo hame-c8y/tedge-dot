@@ -1,6 +1,6 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { IManagedObject, InventoryService } from '@c8y/client';
-import { CoreModule } from '@c8y/ngx-components';
+import { AlertService, CoreModule } from '@c8y/ngx-components';
 import { BsModalRef } from 'ngx-bootstrap/modal';
 
 import { type ExistingScan, type ScanScope, canScan, currentScan, needsPause, scanDevices, scopeProblem } from '../shared/namespace-scan';
@@ -34,12 +34,18 @@ const NODE_CLASSES = ['Variable', 'Method', 'Object'];
                 [placeholder]="'Search gateways that can scan, by name' | translate" />
             </c8y-form-group>
             <div class="list-group">
-              @for (g of gateways(); track g.id) {
-                <button type="button" class="list-group-item" [class.active]="picked()?.id === g.id" (click)="pick(g)">{{ g['name'] }}</button>
-              } @empty {
-                <p class="text-muted">
-                  {{ 'No gateway announces c8y_ScanAddressSpace. It needs tedge-dot with the scan operation and opcua-scan.' | translate }}
-                </p>
+              @if (searching()) {
+                <c8y-loading></c8y-loading>
+              } @else {
+                @for (g of gateways(); track g.id) {
+                  <button type="button" class="list-group-item" [class.active]="picked()?.id === g.id" (click)="pick(g)">{{ g['name'] }}</button>
+                } @empty {
+                  @if (searched() !== undefined) {
+                    <p class="text-muted">
+                      {{ (searched() ? 'No gateway found.' : 'No gateway announces c8y_ScanAddressSpace. It needs tedge-dot with the scan operation and opcua-scan.') | translate }}
+                    </p>
+                  }
+                }
               }
             </div>
           }
@@ -47,6 +53,9 @@ const NODE_CLASSES = ['Variable', 'Method', 'Object'];
             <c8y-form-group>
               <label for="tdot-scan-device">{{ 'OPC UA device' | translate }}</label>
               <select id="tdot-scan-device" class="form-control" [ngModel]="device()" (ngModelChange)="device.set($event)">
+                @if (!device()) {
+                  <option value="" disabled>{{ 'Choose a device' | translate }}</option>
+                }
                 @for (d of devices(); track d.id) {
                   <option [value]="d['name']">{{ d['name'] }}</option>
                 }
@@ -164,11 +173,14 @@ export class ScanDialogComponent implements OnInit {
   private readonly inventory = inject(InventoryService);
   private readonly namespaces = inject(NamespaceService);
   private readonly modalRef = inject(BsModalRef);
+  private readonly alert = inject(AlertService);
 
   /** Set by the opener: the gateway to scan on; else the dialog asks. */
   gateway?: IManagedObject;
   /** Set by the opener: the device to preselect when the gateway has it. */
   preferredDevice?: string;
+  /** Nothing is selected when the gateway doesn't have `preferredDevice`, or none is named: the user chooses. */
+  chooseDevice = false;
   /** Set by the opener: called with the new namespace file's id. */
   onScanned?: (id: string) => void;
   /** Set by the opener: opens a namespace file in the picker. */
@@ -179,6 +191,10 @@ export class ScanDialogComponent implements OnInit {
   readonly nodeClasses = NODE_CLASSES;
   readonly types = signal<string[]>(['Variable', 'Method']);
   readonly gateways = signal<IManagedObject[]>([]);
+  readonly searching = signal(false);
+  /** The term of the last search that finished; undefined before one did, and after a failed one. */
+  readonly searched = signal<string | undefined>(undefined);
+  private lastSearch = 0;
   readonly picked = signal<IManagedObject | undefined>(undefined);
   readonly devices = signal<IManagedObject[]>([]);
   readonly device = signal('');
@@ -207,8 +223,26 @@ export class ScanDialogComponent implements OnInit {
   }
 
   async search(term: string): Promise<void> {
-    const { data } = await this.inventory.list({ query: scanGatewaysQuery(term), pageSize: 20, withParents: false });
-    this.gateways.set(data.filter(canScan));
+    const search = ++this.lastSearch;
+    this.searching.set(true);
+    try {
+      const { data } = await this.inventory.list({ query: scanGatewaysQuery(term), pageSize: 20, withParents: false });
+      // A slower answer to an earlier term doesn't replace a later one's.
+      if (search === this.lastSearch) {
+        this.gateways.set(data.filter(canScan));
+        this.searched.set(term.trim());
+      }
+    } catch (e) {
+      if (search === this.lastSearch) {
+        this.gateways.set([]);
+        this.searched.set(undefined);
+        this.alert.addServerFailure(e);
+      }
+    } finally {
+      if (search === this.lastSearch) {
+        this.searching.set(false);
+      }
+    }
   }
 
   async pick(gateway: IManagedObject): Promise<void> {
@@ -226,7 +260,7 @@ export class ScanDialogComponent implements OnInit {
     const devices = scanDevices(data as (IManagedObject & { name?: string })[]);
     this.devices.set(devices);
     const preferred = devices.find(d => d['name'] === this.preferredDevice);
-    this.device.set((preferred ?? devices[0])?.['name'] ?? '');
+    this.device.set((preferred ?? (this.chooseDevice ? undefined : devices[0]))?.['name'] ?? '');
   }
 
   toggleType(c: string): void {

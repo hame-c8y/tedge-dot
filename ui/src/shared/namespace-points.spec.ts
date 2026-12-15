@@ -17,6 +17,7 @@ import {
   pointKey,
   proposedPoint,
   resultPoints,
+  selectionChanged,
   toggleNode,
   translateNodeId,
   writeDevice,
@@ -53,6 +54,18 @@ describe('selecting points', () => {
     expect(checkState(index, selection, `${L}.Motor`)).toBe('none');
     selection = toggleNode(index, toggleNode(index, selection, L), L);
     expect(selection.size).toBe(0);
+  });
+
+  it('tells whether leaving would lose something', () => {
+    const start = new Map([[TEMP, {}]]);
+    expect(selectionChanged(new Map(), new Map())).toBe(false);
+    expect(selectionChanged(new Map(start), start)).toBe(false);
+    expect(selectionChanged(toggleNode(index, start, `${L}.Motor`), start)).toBe(true);
+    expect(selectionChanged(new Map(), start)).toBe(true);
+    const renamed = changePoints(start, [TEMP], { name: 'Oil' });
+    expect(selectionChanged(renamed, start)).toBe(true);
+    // Ticked and unticked again: nothing to lose.
+    expect(selectionChanged(toggleNode(index, toggleNode(index, start, `${L}.Motor`), `${L}.Motor`), start)).toBe(false);
   });
 
   it('takes a method only when it is ticked itself', () => {

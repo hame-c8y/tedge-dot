@@ -8,7 +8,7 @@ import { newKinds } from '../../shared/file-changes';
 import { exampleIn, extraKeys } from '../../shared/form-model';
 import { type PointContext, deviceTypeInForce, hintFor, isGrouped, pollInterval, samplingInterval } from '../../shared/in-force';
 import type { LastValue } from '../../shared/last-values';
-import { withBrowsedNode } from '../../shared/namespace-match';
+import { type LibraryUser, endpointsOf, withBrowsedNode } from '../../shared/namespace-match';
 import { linkSecurity } from '../../shared/opcua-security';
 import { deprecatedMetaKeys, isMethod, otherMetaKeys } from '../../shared/point-meta';
 import { contextOf, durationText, readInterval, transmitOf } from '../../shared/point-views';
@@ -81,7 +81,7 @@ const READ_BY: InputOption[] = [
       @if (browsing()) {
         <div role="region" tabindex="-1" style="outline: none" [attr.aria-label]="'Browse' | translate" #browseRegion>
           <p class="legend form-block">{{ 'Browse' | translate }}</p>
-          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [gateway]="gateway" [method]="method()" [point]="row()?.point" [pointNamespaces]="addressNamespaces()" />
+          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [device]="scanDevice()" [gateway]="gateway" [method]="method()" [point]="row()?.point" [pointNamespaces]="addressNamespaces()" />
         </div>
       } @else {
         <!-- Another point gets new fields: none keeps what was typed for the last one. -->
@@ -232,8 +232,8 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   write: (config: Config) => Promise<boolean> = () => Promise.resolve(false);
   /** Called with the shown row's key, once the row is in the file. */
   shows?: (key: string) => void;
-  /** In a point library: the servers of the gateway's devices that use it. */
-  libraryEndpoints: readonly string[] = [];
+  /** In a point library: the gateway's devices that use it. */
+  libraryDevices: readonly LibraryUser[] = [];
   /** The gateway, when the host knows it: Browse opens the scans of its servers. */
   gateway?: IManagedObject;
   /** A row's last values, read as signals so that they stay live. */
@@ -277,7 +277,14 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   /** The servers Browse looks for: the device's, or those of the devices that use the library. */
   readonly endpoints = computed<readonly string[]>(() => {
     const endpoint = this.device === undefined ? undefined : getAt(this.copy(), `/device/${this.device}/protocol_address/endpoint`);
-    return this.device === undefined ? this.libraryEndpoints : endpoint ? [String(endpoint)] : [];
+    return this.device === undefined ? endpointsOf(this.libraryDevices) : endpoint ? [String(endpoint)] : [];
+  });
+  /** The device Browse would scan: the point's, or the only one that uses the library. */
+  readonly scanDevice = computed<string | undefined>(() => {
+    if (this.device !== undefined) {
+      return String(getAt(this.copy(), `/device/${this.device}/name`) ?? '') || undefined;
+    }
+    return this.libraryDevices.length === 1 ? this.libraryDevices[0].name : undefined;
   });
   /** The namespace table the address is numbered in: the library's while an override keeps its address. */
   readonly addressNamespaces = computed<string[] | undefined>(() => {

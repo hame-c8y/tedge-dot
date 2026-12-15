@@ -1,3 +1,4 @@
+import { parseToml } from '../generated/config-builder';
 import { checkFile } from './file-checks';
 import { LibraryCatalog } from './libraries';
 
@@ -57,6 +58,44 @@ describe('checkFile', () => {
   it("keeps a library's fixed protocol", () => {
     expect(checkFile('library', LIBRARY, { protocol: 'modbus' }).fields).toEqual([]);
     expect(checkFile('library', LIBRARY, { protocol: 'opcua' }).fields.map(f => f.path)).toEqual(['/library/protocol']);
+  });
+
+  describe('alarm and event conditions', () => {
+    const library = (points: string) => parseToml(`[library]\nprotocol = "opcua"\n\n${points}`);
+    const withBase = new LibraryCatalog([
+      {
+        protocol: 'opcua',
+        name: 'pump-base',
+        source: 'repository',
+        config: library('[[point]]\nid = "flow"\ndatatype = "float64"\naddress = { node_id = "ns=2;s=Flow" }\nmeta.alarm = { when = { above = "" } }\n'),
+      },
+    ]);
+
+    it('asks for a missing value and warns of a condition that never holds', () => {
+      const text = PUMP('[]').trimEnd() + '\n  meta = { alarm = [{ when = { above = "" } }, { type = "stopped" }] }\n';
+      const r = checkFile('connector', text, { catalog });
+      expect(r.fields).toEqual([
+        { path: '/device/0/point/0/meta/alarm/0/when/above', message: 'Value needed', label: 'device "Pump01" › point "flow" › meta › alarm › 0 › when › above' },
+      ]);
+      expect(r.warnings.map(w => [w.path, w.message])).toEqual([['/device/0/point/0/meta/alarm/1', 'Never raised: the value is a number']]);
+      // Without a catalog, too.
+      expect(checkFile('connector', text).fields).toEqual(r.fields);
+    });
+
+    it('checks a library, and in a device only what the file itself declares', () => {
+      const text = '[library]\nprotocol = "opcua"\n\n[[point]]\nid = "flow"\ndatatype = "float64"\naddress = { node_id = "ns=2;s=Flow" }\nmeta.event = { when = { equals = true } }\n';
+      const r = checkFile('library', text);
+      expect(r.fields).toEqual([]);
+      expect(r.warnings.map(w => w.path)).toEqual(['/point/0/meta/event']);
+      expect(checkFile('connector', PUMP('["pump-base"]'), { catalog: withBase }).fields).toEqual([]);
+    });
+
+    it("reads a point that patches a library's as the device gets it", () => {
+      const patch = PUMP('["pump-base"]').replace(/ {2}mode[^]*$/, '  meta = { event = { when = { equals = true } } }\n');
+      const r = checkFile('connector', patch, { catalog: withBase });
+      expect(r.fields).toEqual([]);
+      expect(r.warnings.map(w => [w.path, w.message])).toEqual([['/device/0/point/0/meta/event', 'Never raised: the value is a number']]);
+    });
   });
 
   it('reports a syntax error', () => {

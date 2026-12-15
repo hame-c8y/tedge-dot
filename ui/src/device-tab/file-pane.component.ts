@@ -10,8 +10,10 @@ import { PopoverDirective } from 'ngx-bootstrap/popover';
 
 import { FileEditorComponent } from '../connectors/file-editor.component';
 import type { DeviceForFile } from '../connectors/connector-form.component';
+import type { Config } from '../generated/config-builder';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import type { Draft } from '../shared/drafts';
+import { fromTabParams } from '../shared/editor-context';
 import { type VersionChanges, installedOf, versionChanges } from '../shared/file-changes';
 import { type FileCheckOptions, checkFile } from '../shared/file-checks';
 import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash, versionWarnings } from '../shared/gateway-checks';
@@ -130,7 +132,7 @@ const SLOW_AFTER = 15_000;
           <div class="d-flex flex-wrap a-i-center text-nowrap tdot-status">
             <span>{{ paneStatus() }}</span>
             @if (f.status.kind === 'written') {
-              <a class="small" [routerLink]="['/device', device().id, 'child-devices']">{{ 'Check data' | translate }}</a>
+              <button type="button" class="btn btn-link btn-sm p-0" (click)="checkData()">{{ 'Check data' | translate }}</button>
             }
             @if (f.status.kind !== 'new') {
               <button type="button" class="btn btn-link btn-sm p-0" [disabled]="f.status.kind === 'reading' || f.status.kind === 'installing'" (click)="sync()">
@@ -258,6 +260,7 @@ const SLOW_AFTER = 15_000;
               <tdot-file-editor
                 [class.tdot-fill]="view() === 'toml'"
                 [kind]="f.file.kind"
+                [file]="f.file.type"
                 [text]="text()"
                 (textChange)="onText($event)"
                 [checks]="checks()"
@@ -270,13 +273,14 @@ const SLOW_AFTER = 15_000;
                 [checkOptions]="checkOptions()"
                 [gateway]="device().id ? device() : undefined"
                 [gatewayFiles]="connectorFiles()"
-                [libraryEndpoints]="libraryEndpoints()"
+                [libraryDevices]="libraryDevices()"
                 [canAddEntries]="canAdd"
                 (pointsFromNamespace)="fromNamespace($event)"
                 [openDevice]="openDevice()"
                 [installed]="installed()"
                 (deviceForFile)="deviceForFile.emit($event)"
                 (libraryCreated)="files.addLibrary($event)"
+                (deviceOpened)="files.openDevice.set(undefined)"
               />
             }
           }
@@ -605,7 +609,7 @@ export class FilePaneComponent {
       .flatMap(f => (f.file.kind === 'connector' ? [{ name: f.file.name, protocol: this.files.protocolOfFile(f), devices: this.files.devicesOfFile(f) }] : []))
   );
   /** A library's: the servers of the devices here that use it. */
-  readonly libraryEndpoints = computed(() => this.files.endpointsOfLibrary(this.file()));
+  readonly libraryDevices = computed(() => this.files.devicesOfLibrary(this.file()));
   /** The device the form opens with, once: Add device put it in this file from another one. */
   readonly openDevice = computed(() => {
     const open = this.files.openDevice();
@@ -678,6 +682,7 @@ export class FilePaneComponent {
   });
   readonly maskedHistory = computed(() => maskSecrets(this.historyText() ?? ''));
 
+  private readonly editor = viewChild(FileEditorComponent);
   private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
   private readonly version = viewChild<ElementRef<HTMLElement>>('version');
   private lastType?: string;
@@ -741,6 +746,19 @@ export class FilePaneComponent {
 
   focusChanges(): void {
     setTimeout(() => this.changesRegion()?.nativeElement.focus({ preventScroll: true }));
+  }
+
+  /**
+   * The measurements of the device the form shows, or the file's only one while there is no form.
+   * The gateway's child devices for a library, for several devices without a form, and for a device
+   * Cumulocity doesn't know yet.
+   */
+  async checkData(): Promise<void> {
+    const devices: Config[] = this.file().file.kind === 'connector' ? (this.checks().config?.['device'] ?? []) : [];
+    const name = this.editor()?.shownDevice() ?? (devices.length === 1 ? String(devices[0]['name'] ?? '') : '');
+    const gateway = String(this.device().id);
+    const child = name ? await this.files.childDeviceId(name) : undefined;
+    void this.router.navigate(child ? ['/device', child, 'measurements'] : ['/device', gateway, 'child-devices']);
   }
 
   show(view: View): void {
@@ -1003,7 +1021,8 @@ export class FilePaneComponent {
       gatewayId: String(this.device().id),
       tabType: f.file.type,
     });
-    void this.router.navigate(['/ot-connectors', 'namespace'], { queryParams: { from: 'editor' } });
+    // The gateway and the file are in the address, too: after a reload, the page still leads back here.
+    void this.router.navigate(['/ot-connectors', 'namespace'], { queryParams: { from: 'editor', ...fromTabParams(String(this.device().id), f.file.type) } });
   }
 
   /** The one question of the install of `fileName`. */

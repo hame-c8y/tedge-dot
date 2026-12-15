@@ -12,6 +12,7 @@ import type { PointLookup } from './last-values';
 import type { LibraryCatalog } from './libraries';
 import { pairOf } from './opcua-security';
 import { type PointKind, alarmDefaults, alarmsOf, eventDefaults, eventsOf, parameterCard, parameterSets } from './point-meta';
+import { scaleOf } from './point-list';
 import type { PointRow } from './points-model';
 import { type Transmit, formatDuration, parseDuration, readByOf, transmitInForce } from './transmit';
 
@@ -58,6 +59,12 @@ export function pointSub(point: Config): string {
     return '';
   }
   return [point['datatype'], point['unit']].filter(v => typeof v === 'string' && v).join(' · ');
+}
+
+/** The same with the scale, for a point that is not in the file yet. */
+export function newPointSub(point: Config): string {
+  const scale = scaleOf(point['transform']);
+  return [pointSub(point), scale && `× ${scale}`].filter(Boolean).join(' · ');
 }
 
 /** What In Cumulocity shows for a point, one tag a kind. */

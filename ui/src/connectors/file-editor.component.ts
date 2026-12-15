@@ -10,6 +10,7 @@ import type { Installed } from '../shared/file-changes';
 import type { FileCheckOptions, FileChecks } from '../shared/file-checks';
 import { commentLines } from '../shared/form-model';
 import type { KnownLibrary, LibraryCatalog } from '../shared/libraries';
+import type { LibraryUser } from '../shared/namespace-match';
 import { type FileKind, isValidConnectorName, normalizeName } from '../shared/naming';
 import { packagedClash, serviceNameOf, setServiceName } from '../shared/service-name';
 import { secretRanges } from '../shared/secrets';
@@ -56,11 +57,12 @@ export interface FormEdit {
               [config]="r.config!"
               [errors]="r.fields"
               [protocolFixed]="protocolFixed()"
+              [file]="file()"
               [fileName]="fileName()"
               [checkOptions]="checkOptions()"
               [installed]="installed()"
               [gateway]="gateway()"
-              [endpoints]="libraryEndpoints()"
+              [users]="libraryDevices()"
               [write]="write"
               (pointsFromNamespace)="pointsFromNamespace.emit(undefined)"
             />
@@ -75,6 +77,7 @@ export interface FormEdit {
             [errors]="r.fields"
             [catalog]="catalog()"
             [gateway]="gateway()"
+            [file]="file()"
             [fileName]="fileName()"
             [checkOptions]="checkOptions()"
             [gatewayFiles]="gatewayFiles()"
@@ -85,6 +88,7 @@ export interface FormEdit {
             (pointsFromNamespace)="pointsFromNamespace.emit($event)"
             (deviceForFile)="deviceForFile.emit($event)"
             (libraryCreated)="libraryCreated.emit($event)"
+            (deviceOpened)="deviceOpened.emit()"
           />
         }
       }
@@ -168,6 +172,7 @@ export interface FormEdit {
          bottom of a small screen. */
       .tdot-cursor {
         position: absolute;
+        top: 0;
         left: 0;
         width: 1px;
         height: 20px;
@@ -201,6 +206,8 @@ export class FileEditorComponent {
   private readonly modal = inject(ModalService);
 
   readonly kind = input.required<FileKind>();
+  /** Which file this is, where the host shows one after another: with another one, the form starts over. */
+  readonly file = input<string>();
   readonly text = model('');
   /** The checks of `text`, which the host computes: it decides what a problem is. */
   readonly checks = input.required<FileChecks>();
@@ -216,8 +223,8 @@ export class FileEditorComponent {
   readonly gateway = input<IManagedObject>();
   /** On a gateway's tab: its connector files, which Add device can add a device to. */
   readonly gatewayFiles = input<readonly GatewayFileChoice[]>([]);
-  /** On a gateway's tab, for a library: the servers of the devices there that use it, for Browse. */
-  readonly libraryEndpoints = input<readonly string[]>([]);
+  /** On a gateway's tab, for a library: the devices there that use it, for Browse. */
+  readonly libraryDevices = input<readonly LibraryUser[]>([]);
   /** Whether the user may add repository entries, for Add device's Save as library. */
   readonly canAddEntries = input(false);
   /** The device the form opens with, by name. */
@@ -238,6 +245,8 @@ export class FileEditorComponent {
   readonly deviceForFile = output<DeviceForFile>();
   /** Add device's Save as library created this library in the repository. */
   readonly libraryCreated = output<KnownLibrary>();
+  /** The form shows `openDevice` now. */
+  readonly deviceOpened = output<void>();
 
   readonly editorOptions: Monaco.editor.IStandaloneEditorConstructionOptions = {
     language: TOML_LANGUAGE_ID,
@@ -269,6 +278,9 @@ export class FileEditorComponent {
 
   private monaco?: typeof Monaco;
   private editor?: Monaco.editor.IStandaloneCodeEditor;
+  private readonly form = viewChild(ConnectorFormComponent);
+  /** The name of the device the form shows; undefined in the TOML view and for a library. */
+  readonly shownDevice = computed(() => this.form()?.deviceName() || undefined);
   private readonly cursor = viewChild<ElementRef<HTMLElement>>('cursor');
   private secretDecorations?: Monaco.editor.IEditorDecorationsCollection;
 
@@ -370,6 +382,8 @@ export class FileEditorComponent {
     if (at && mark) {
       mark.style.top = `${at.top}px`;
       mark.scrollIntoView({ block: 'nearest' });
+      // Back to the top: in an editor that gets smaller later, the mark would hold room open below it.
+      mark.style.top = '';
     }
   }
 

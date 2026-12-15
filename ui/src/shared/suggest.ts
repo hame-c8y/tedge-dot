@@ -22,6 +22,7 @@ import {
   isWritable,
   measurable,
   parameterCard,
+  startCondition,
   valueKind,
   withAlarms,
   withEvents,
@@ -115,7 +116,8 @@ export function suggestForPoint(point: Config): PointKind {
  * The point set up as `kind`, written with point-meta's card writers; the flows' defaults (type,
  * severity, text) stay unwritten:
  * - measurement: the measurement on, so a new point's meta stays as it is;
- * - alarm: one alarm while the value is true (no `when`), the measurement off;
+ * - alarm: one alarm with the condition its card starts with (a boolean's "while true", which is no
+ *   `when`; a number's "above" without its limit), the measurement off;
  * - event: one event on every change, the measurement off;
  * - parameter: the measurement off, and `meta.parameter = true` for a read-only point;
  * - method: the point as it is.
@@ -138,7 +140,7 @@ export function withKind(point: Config, kind: PointKind): Config {
   }
   const alarms = alarmsOf(next).length;
   if (kind === 'alarm' && !alarms) {
-    next = withAlarms(next, [{ when: { op: 'true' } }]);
+    next = withAlarms(next, [{ when: startCondition(valueKind(next)) }]);
   } else if (kind !== 'alarm' && alarms) {
     next = withAlarms(next, []);
   }

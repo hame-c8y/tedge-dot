@@ -11,6 +11,7 @@ import LIBRARY_SCHEMA from '../generated/point-library.schema.json';
 import { type LibraryCatalog, type LibrarySource } from '../shared/libraries';
 import { displayValue, extraKeys, labelOf, shapeFields, splitList, type FieldChoice, type FieldKind, type ShapeField } from '../shared/form-model';
 import { isSecretKey } from '../shared/secrets';
+import { isDurationPath, tidyDuration } from '../shared/transmit';
 import { type FieldProblem } from '../shared/validation';
 
 // The parts every form of the editor is made of: the file being edited (FormState), a field, a
@@ -315,7 +316,7 @@ export class FormFieldComponent {
       const items = splitList(text);
       return items.length ? items : undefined;
     }
-    return coerce(text, this.kind());
+    return coerce(isDurationPath(this.path()) ? tidyDuration(text) : text, this.kind());
   }
 }
 

@@ -156,26 +156,33 @@ cards. The sections:
   **Use node** sets the point's address and data type, the unit when the point has none, and shows
   the type the server reports next to the data type; **Back** changes nothing. Without a namespace
   file, Browse offers to upload one and, on the tab of a gateway that can scan, to scan the device.
+  The scan starts with the point's device; when the gateway doesn't have it yet, or several devices
+  use the library, choose one.
 - **In Cumulocity**: one card for each thing the point can become, with a switch. Each card writes
   the point's `meta` as the flows read it ([flows/README.md](../flows/README.md)), changing only
   the keys it sets. A card that is on without an entry in the file says why: *On by default*, or
   *On because access is read_write*:
   - *Measurement*: off writes `meta.measurement = false`; type, fragment and series write
     `meta.measurement = { type, fragment, series }`. Text points can't be measurements.
-  - *Alarm*: `meta.alarm`, one table for one alarm and a list for more. *When* is while the
-    value is true (no `when`), above or below a limit with a hysteresis, equal or not equal to
-    values. Severity, text and type are optional; empty ones use the flows' defaults.
-  - *Event*: `meta.event`, raised on every change of the value, when it becomes true, or when it
-    is above, below, equal or not equal; *Every sample* writes `every = true`.
+  - *Alarm*: `meta.alarm`, one table for one alarm and a list for more. *When* offers what the value
+    can meet: while a boolean is true (no `when`), a number above or below a limit with a
+    hysteresis, or any value equal or not equal to others. A new alarm starts without a limit or
+    value, and *Value needed* keeps Install and Save disabled until you enter one. A condition that
+    can never hold, such as while true for a number, shows *Never raised* with the reason; you can
+    still install the file. Severity, text and type are optional; empty ones use the flows'
+    defaults.
+  - *Event*: `meta.event`, raised on every change of the value, when it becomes true, or when it is
+    above, below, equal or not equal, as for an alarm; *Every sample* writes `every = true`.
   - *Parameter*: `meta.parameter`, a setting Cumulocity shows and can change, with its set, group,
     key and fragment.
   - A method point (`access = "call_method"`) has only the *Method* card: Cumulocity calls it
     with a `c8y_CallMethod` operation.
 - **Data reporting**, for points with a value: *Read by* (Subscription or Cyclic read for OPC UA,
-  the poll interval for the other protocols) with its interval, and *Transmit*: Every reading,
-  On change (with a deadband, a minimum interval, a debounce and a heartbeat), or, in grouped
-  output, Every interval with the aggregates mean, min, max and last. The drawer estimates how
-  many values a day that sends.
+  the poll interval for the other protocols) with its interval, and *Transmit*: Every reading, On
+  change (with a deadband, a minimum interval, a debounce and a heartbeat), or, in grouped output,
+  Every interval with the aggregates mean, min, max and last. The drawer estimates how many values a
+  day that sends. An interval is a number with `ms`, `s`, `m` or `h`, such as `10s`; the form drops
+  a space between them.
 - **Advanced**: the name, the description, enabled, scaling (multiplier and offset), the Modbus
   byte and word order, and the keys the form has no field for, listed as "Also set, kept as is".
 
@@ -244,14 +251,15 @@ The editor's dialogs that confirm something, such as deleting points, stay dialo
 
   For points from the server, and list rows without an In Cumulocity cell, the step suggests what
   each becomes in Cumulocity, by rules: a method a Method, a writable value a Parameter without a
-  measurement, a boolean whose name has a word starting with *alarm*, *fault*, *error* or *trip*
-  an Alarm, another number or boolean a Measurement, and a text an Event. Change a server point's
-  suggestion in its row; a list sets it in its In Cumulocity column. Users who may add
-  repository entries can tick **Save as library**: Add then creates the library
-  `tedge-dot-points.<protocol>.<name>` in the repository first, and the device references it
-  instead of holding the points. If the library can't be saved, nothing is added.
+  measurement, a boolean whose name has a word starting with *alarm*, *fault*, *error* or *trip* an
+  Alarm, another number or boolean a Measurement, and a text an Event. Change a server point's
+  suggestion in its row; a list sets it in its In Cumulocity column. An alarm on a number or a text
+  says *Value needed*: enter its limit or value in the point's drawer after **Add**. Users who may
+  add repository entries can tick **Save as library**: Add then creates the library
+  `tedge-dot-points.<protocol>.<name>` in the repository first, and the device references it instead
+  of holding the points. If the library can't be saved, nothing is added.
 - **Review** shows the connection, the points with what each becomes, or *None yet* and how to add
-  them, how many rows of a list were left out, and the file.
+  them, how many alarms need a value, how many rows of a list were left out, and the file.
 
 **Add** writes the device at the end of the file as one edit and opens it. On another file of the
 gateway, that file opens with the device as a change; a new file becomes a new file on the tab.
@@ -262,9 +270,11 @@ library Save as library creates.
 
 Paste a list and **Export**, in the bar of a selection, use the same columns: **Point**,
 **Address**, **Type**, **Unit**, **Scale**, **In Cumulocity** and **Access**. Point and Address are
-needed; the other columns are optional and may come in any order, with headers in any case. Cells
-are separated by tabs, as a spreadsheet copies them, or the file is CSV with `,` or `;`. Lists work
-for Modbus, OPC UA and SNMP.
+needed; the other columns are optional and may come in any order, with headers in any case. **Name**
+and **Tag** also count as Point, **Register**, **Node ID** and **OID** as Address, and **Factor** as
+Scale. The preview names the columns it doesn't use, such as a comment. Cells are separated by tabs,
+as a spreadsheet copies them, or the file is CSV with `,` or `;`. Lists work for Modbus, OPC UA and
+SNMP.
 
 ```text
 Point,Address,Type,Unit,Scale,In Cumulocity,Access
@@ -280,21 +290,24 @@ type reads a `uint16` and says so; coils and discrete inputs are `bool`. Scale b
 `transform.multiplier`. Without an Access, a point is read, or read and written when it is a
 parameter the connector can write.
 
-The preview checks every row and says why a row is left out, such as a missing type for OPC UA
-and SNMP, writing to an input register, or an id used twice. **Download template** gives the
-header and an example row for the protocol. **Export** writes the selected points with a comma, so a
-list goes to a spreadsheet and back unchanged; for all of a device's points, select all rows
-first. Points a list can't hold, such as methods, Modbus bit fields and SNMP traps, are left out.
+The preview checks every row, shows the type, unit and scale it got, and says why a row is left out,
+such as a missing type for OPC UA and SNMP, writing to an input register, or an id used twice.
+**Download template** gives the header and an example row for the protocol. **Export** writes the
+selected points with a comma, so a list goes to a spreadsheet and back unchanged; for all of a
+device's points, select all rows first. A list has no column for an alarm's condition: an alarm on a
+number comes back with *Value needed*. Points a list can't hold, such as methods, Modbus bit fields
+and SNMP traps, are left out.
 
 #### Last values
 
-On a gateway's OT connectors tab, the points table shows each point's last value as Cumulocity
-holds it, and the point's drawer shows it below its cards: a measurement's value and time, an alarm
-that stands with its severity and since when, the newest event, a parameter's value and a
-method's newest call. The values come from the child device thin-edge.io registers for each
-device, with the external ID `<gateway's c8y_Serial>:device:<device name>`, and follow the
-point's names in force. The shown device's values update as Cumulocity gets new data; the other
-devices are read once for their states.
+On a gateway's OT connectors tab, the points table shows each point's last value as Cumulocity holds
+it, and the point's drawer shows it below its cards: a measurement's value and time, an alarm that
+stands with its severity and since when, the newest event, a parameter's value and a method's newest
+call. The values come from the child device thin-edge.io registers for each device, with the
+external ID `<gateway's c8y_Serial>:device:<device name>`, and follow the point's names in force.
+The shown device's values update as Cumulocity gets new data; the other devices are read once for
+their states. A cell is empty while the values load, when they can't be read, and for a device
+Cumulocity doesn't know yet.
 
 The latest measurements come from the device's managed object where the tenant provides them, else
 from the newest 100 measurements the device sent with a time in the last 10 minutes. A point with
@@ -307,12 +320,13 @@ Under Management, the editor has no gateway, so it shows no last values or devic
 
 #### Writes and passwords
 
-A form edit changes only the lines it concerns, so the file keeps its comments and layout. New
-devices and points are added at the end of their device's section in the config builder's
-layout. Removing a device or point also removes the comments inside its section. If an edit
-cannot be written into the file that way, the editor asks before it rewrites the whole file in the
-standard layout, and says how many comment lines that drops. Files open in the form, except files
-with a syntax error, which open in TOML with the error marked.
+A form edit changes only the lines it concerns, so the file keeps its comments and layout. A comment
+directly above a device or a point stays with it. New devices and points are added at the end of
+their device's section in the config builder's layout. Removing a device or point also removes the
+comments inside its section. If an edit cannot be written into the file that way, the editor asks
+before it rewrites the whole file in the standard layout, and says how many comment lines that
+drops. Files open in the form, except files with a syntax error, which open in TOML with the error
+marked.
 
 Passwords, tokens and communities a file holds as plain text are hidden on screen: the form shows
 them as a password field with a button that shows the value, the TOML view blurs them until you
@@ -443,8 +457,9 @@ Choose where the points go:
   point, and the target's other points, settings and comments stay. New points are written in the
   target's namespace numbering; a namespace it lacks is appended to its table.
 
-**Open in editor** opens the result unsaved, with a note on what changed. Check it and save it as
-any other entry, then send it to the gateway.
+**Open in editor** opens the result unsaved, with a note on what changed. **Cancel** leads back to
+where you opened the page, such as a gateway's tab, and asks first when you would lose ticked nodes
+or changed points. Check it and save it as any other entry, then send it to the gateway.
 
 When a scan's connector file and device are in the repository, the picker starts with that device
 as the target, so a scan made from a gateway lands in the right file without choosing it.
@@ -452,11 +467,11 @@ as the target, so a scan made from a gateway lands in the right file without cho
 You can also start from the file: in the editor of an OPC UA connector file, **Add points** above
 the points table has **Browse server**; an OPC UA library has it too. The picker opens with the
 device's scan (one made from the same connector file first, then the newest; choose another at the
-top) and the file you are editing as the target, unsaved changes included. If the device has no
-scan yet, scan it or upload a file from there. **Open in editor** brings you back with the points
-added; **Back to the editor** brings you back unchanged. To set the address of a single point,
-use **Browse** in its drawer; to add a device with points from a scan, use
-[Add device](#add-device).
+top) and the file you are editing as the target, unsaved changes included. If the device has no scan
+yet, scan it or upload a file from there. **Open in editor** brings you back with the points added;
+**Back to the editor** brings you back unchanged, and asks first when you have ticked or changed
+something. To set the address of a single point, use **Browse** in its drawer; to add a device with
+points from a scan, use [Add device](#add-device).
 
 ## The OT connectors tab
 
@@ -478,14 +493,16 @@ shows its status:
 - **Not read**: Cumulocity has no content for the file yet. Selecting it reads it.
 - **1 change**, **2 changes** and so on: unsent changes in this browser.
 
-Selecting a file opens it in the pane, in the editor's **Form** and **TOML** views with the
-editor's checks. Above them, the pane shows the file's status, path and service, and where its
-content came from, such as a repository entry. **Check data** opens the gateway's child devices,
-and **Sync from gateway** reads the file again; when a read fails, the pane shows the gateway's
-reason. **Changes** compares your changes with the gateway's file, with their number. **History**
-lists the file's newest snapshots. Select one to see what changed since the one before it, by device
-and point, with its text below. **Open in editor** makes that version a change, which you install
-like any other; it asks first when it would replace unsent changes.
+Selecting a file opens it in the pane, in the editor's **Form** and **TOML** views with the editor's
+checks. The page's address names the open file, so a reload or a bookmark opens it again. Above
+them, the pane shows the file's status, path and service, and where its content came from, such as a
+repository entry. **Check data** opens the measurements of the device the form shows, or the
+gateway's child devices for a point library and for a device Cumulocity doesn't know yet, and **Sync
+from gateway** reads the file again; when a read fails, the pane shows the gateway's reason.
+**Changes** compares your changes with the gateway's file, with their number. **History** lists the
+file's newest snapshots. Select one to see what changed since the one before it, by device and
+point, with its text below. **Open in editor** makes that version a change, which you install like
+any other; it asks first when it would replace unsent changes.
 
 There is no *Get snapshot* step: the tab shows what Cumulocity already has, the file of the last
 successful send or the newest snapshot. It asks the gateway for a snapshot only for a selected
@@ -563,7 +580,7 @@ gateway already manages. Start from:
 - a file **copied from another gateway**: the newest snapshot of one of its files of the kind.
   Nothing is requested from that gateway.
 - a **file already on the gateway**, such as a packaged `modbus.toml`. The file is declared and
-  read, not created or sent. If the gateway has no such file, the tab shows it as **Not on
+  read. Its content stays as it is. If the gateway has no such file, the tab shows it as **Not on
   gateway**.
 
 *Create* adds the file to the list as a change, marked **New**, and *Install* declares and sends

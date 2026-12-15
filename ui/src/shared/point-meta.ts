@@ -309,7 +309,7 @@ export function withMeasurement(
 /** When an alarm stands or an event is raised: one condition of the `when` table, as the cards edit it. */
 export type Condition = (
   | { op: 'true' } // an alarm without `when` (while the value is true), an event `when = { equals = true }`
-  | { op: 'above' | 'below'; value: number; hysteresis?: number }
+  | { op: 'above' | 'below'; value?: number; hysteresis?: number } // without a value: not entered yet
   | { op: 'equals' | 'not_equals'; values: (string | number | boolean)[] }
 ) & {
   /** Keys of the `when` table this condition does not cover, such as a second limit, kept. */
@@ -326,6 +326,8 @@ export interface AlarmSpec {
   extra?: Config;
   /** Why the flows skip this alarm, such as "Severity not valid"; read only, never written. */
   problem?: string;
+  /** What the condition never or always does with the point's value; read only, never written. */
+  warning?: string;
 }
 
 /** One event of `meta.event`, as its card edits it. */
@@ -339,6 +341,72 @@ export interface EventSpec {
   extra?: Config;
   /** Why the flows skip this event, such as "Condition not valid"; read only, never written. */
   problem?: string;
+  /** What the condition never or always does with the point's value; read only, never written. */
+  warning?: string;
+}
+
+/** The operators of a condition, in the order the cards offer them. */
+const OPS: readonly Condition['op'][] = ['true', 'above', 'below', 'equals', 'not_equals'];
+
+/** The operators a value can meet: the flows compare by type, so a number is never `true`. */
+const OPS_OF: Readonly<Record<ValueKind, readonly Condition['op'][]>> = {
+  boolean: ['true', 'equals', 'not_equals'],
+  number: ['above', 'below', 'equals', 'not_equals'],
+  string: ['equals', 'not_equals'],
+};
+
+/** The operators to offer for a value of `kind`, all when that isn't known, with the one the file has. */
+export function conditionOps(kind: ValueKind | undefined, current?: Condition['op']): Condition['op'][] {
+  return OPS.filter(op => !kind || OPS_OF[kind].includes(op) || op === current);
+}
+
+/** What a new alarm starts with: the first operator the value can meet, with nothing entered. */
+export function startCondition(kind: ValueKind | undefined): Condition {
+  return withOp(undefined, conditionOps(kind)[0]);
+}
+
+/** A condition with another operator, keeping the value where the operators share one. */
+export function withOp(when: Condition | undefined, op: Condition['op']): Condition {
+  if (op === 'true') {
+    return { op };
+  }
+  if (op === 'above' || op === 'below') {
+    const value = when && 'values' in when ? when.values.find(v => typeof v === 'number') : when && 'value' in when ? when.value : undefined;
+    const hysteresis = when && 'hysteresis' in when ? when.hysteresis : undefined;
+    return { op, ...(typeof value === 'number' ? { value } : {}), ...(hysteresis !== undefined ? { hysteresis } : {}) };
+  }
+  return { op, values: when && 'values' in when ? when.values : when && 'value' in when && when.value !== undefined ? [when.value] : [] };
+}
+
+/** Values typed as a list, each of the type the point's value has where it can be, as the flows compare by type. */
+export function parseValues(text: string, kind?: ValueKind): (string | number | boolean)[] {
+  return text
+    .split(',')
+    .map(v => v.trim())
+    .filter(Boolean)
+    .map(v => {
+      if (kind !== 'number' && kind !== 'string' && (v === 'true' || v === 'false')) {
+        return v === 'true';
+      }
+      return kind !== 'boolean' && kind !== 'string' && Number.isFinite(Number(v)) ? Number(v) : v;
+    });
+}
+
+/** Whether the condition still needs its limit or values. */
+export function needsValue(when: Condition | undefined): boolean {
+  return when?.op === 'above' || when?.op === 'below'
+    ? when.value === undefined || !Number.isFinite(when.value)
+    : when?.op === 'equals' || when?.op === 'not_equals'
+      ? !when.values.length
+      : false;
+}
+
+/** What the field of a condition says while its limit or values are missing. */
+export const VALUE_NEEDED = 'Value needed';
+
+/** Whether one of the point's alarms still needs its limit or values. */
+export function alarmNeedsValue(point: Config): boolean {
+  return alarmsOf(point).some(a => needsValue(a.when));
 }
 
 /** The severities ot-alarm accepts, as written. */
@@ -359,8 +427,9 @@ function without(table: Config, keys: readonly string[]): Config | undefined {
 /**
  * A `when` table as a condition, or undefined when it names none the flows know (ot-alarm
  * `conditionOf`): `equals` or `not_equals` with a value or a list, `above` or `below` with a
- * number. The flows raise while ANY of its conditions holds; the first of these, in the flows'
- * order, is the condition, and the other keys stay in its `extra`.
+ * number, or with the empty text of a limit not entered yet. The flows raise while ANY of its
+ * conditions holds; the first of these, in the flows' order, is the condition, and the other keys
+ * stay in its `extra`.
  */
 function readCondition(when: unknown): Condition | undefined {
   if (!isTable(when)) {
@@ -374,10 +443,10 @@ function readCondition(when: unknown): Condition | undefined {
   }
   for (const op of ['above', 'below'] as const) {
     const value = when[op];
-    if (typeof value === 'number' && Number.isFinite(value)) {
+    if (value === '' || (typeof value === 'number' && Number.isFinite(value))) {
       const hysteresis = typeof when['hysteresis'] === 'number' ? (when['hysteresis'] as number) : undefined;
       const extra = without(when, hysteresis === undefined ? [op] : [op, 'hysteresis']);
-      return { op, value, ...(hysteresis !== undefined ? { hysteresis } : {}), ...(extra ? { extra } : {}) };
+      return { op, ...(value === '' ? {} : { value }), ...(hysteresis !== undefined ? { hysteresis } : {}), ...(extra ? { extra } : {}) };
     }
   }
   return undefined;
@@ -386,8 +455,9 @@ function readCondition(when: unknown): Condition | undefined {
 /**
  * The `when` table of a condition, or undefined for none. An alarm's "while the value is true" is
  * no `when`; an event's is `equals = true` (raised when the value becomes true). `equals` and
- * `not_equals` write a single value when there is one, a list otherwise. A limit without a number
- * writes an empty `when`, which the flows skip, rather than none, which would mean "while true".
+ * `not_equals` write a single value when there is one, a list otherwise. A limit not entered yet is
+ * written as an empty text, which the flows skip: the file keeps the operator, and its checks ask
+ * for the value.
  */
 function conditionTable(condition: Condition | undefined, event: boolean): Config | undefined {
   if (!condition) {
@@ -403,9 +473,7 @@ function conditionTable(condition: Condition | undefined, event: boolean): Confi
       break;
     case 'above':
     case 'below':
-      if (Number.isFinite(condition.value)) {
-        table[condition.op] = condition.value;
-      }
+      table[condition.op] = needsValue(condition) ? '' : condition.value;
       if (typeof condition.hysteresis === 'number' && Number.isFinite(condition.hysteresis)) {
         table['hysteresis'] = condition.hysteresis;
       }
@@ -526,14 +594,36 @@ function entryProblem(entry: Config, defaultType: string, severity: boolean): st
   return undefined;
 }
 
+const VALUE_TEXT: Readonly<Record<ValueKind, string>> = { number: 'a number', boolean: 'a boolean', string: 'text' };
+
+/**
+ * Whether a `when` table, or an alarm without one, can never hold for a value of `kind`, or always
+ * does: the flows compare with `===` and take limits only for numbers (ot-alarm `evaluate`), so
+ * `equals = "1"` never meets the number 1 and `not_equals = "1"` always does. Undefined when it
+ * depends on the value, or the value's kind isn't known.
+ */
+function conditionWarning(when: unknown, kind: ValueKind | undefined): string | undefined {
+  if (!kind || !isTable(when)) {
+    return undefined;
+  }
+  const lists = (key: string) => listOf(when[key]).some(value => kindOfValue(value) === kind);
+  if (when['not_equals'] !== undefined) {
+    return lists('not_equals') ? undefined : `Always raised: the value is ${VALUE_TEXT[kind]}`;
+  }
+  const limited = kind === 'number' && (typeof when['above'] === 'number' || typeof when['below'] === 'number');
+  return limited || lists('equals') ? undefined : `Never raised: the value is ${VALUE_TEXT[kind]}`;
+}
+
 /**
  * The specs of `meta[key]` with the problem of each entry: its own, or a type an earlier usable
- * entry of the point has, as the flows keep only the first declaration of a type.
+ * entry of the point has, as the flows keep only the first declaration of a type. An entry without
+ * one, whose condition has its value, gets the warning of a condition that never or always holds.
  */
-function specsOf<S extends { problem?: string }>(point: Config, key: 'alarm' | 'event', read: (entry: Config) => S): S[] {
+function specsOf<S extends { when?: Condition; problem?: string; warning?: string }>(point: Config, key: 'alarm' | 'event', read: (entry: Config) => S): S[] {
   const id = String(point['id'] ?? '');
   const defaultType = `${id}_${key}`;
   const taken = new Set<string>();
+  const kind = valueKind(point);
   return entriesOf(point, key).map(entry => {
     // A copy, so a spec's lists and tables are not the point's.
     const spec = read(structuredClone(entry));
@@ -545,6 +635,11 @@ function specsOf<S extends { problem?: string }>(point: Config, key: 'alarm' | '
     }
     if (problem) {
       spec.problem = problem;
+    } else if (!needsValue(spec.when)) {
+      const warning = conditionWarning(entry['when'] ?? (key === 'alarm' ? { equals: true } : undefined), kind);
+      if (warning) {
+        spec.warning = warning;
+      }
     }
     return spec;
   });
@@ -558,6 +653,33 @@ export function alarmsOf(point: Config): AlarmSpec[] {
 /** The events the point declares (a table or a list of tables), in order, each with its problem if the flows skip it. */
 export function eventsOf(point: Config): EventSpec[] {
   return specsOf(point, 'event', readEvent);
+}
+
+/** What the file's checks say about an alarm's or event's condition, at its path below the point. */
+export interface ConditionFinding {
+  path: string;
+  message: string;
+  /** A missing value is a problem; a condition that never or always holds, a warning. */
+  blocks: boolean;
+}
+
+/** The conditions of the point's alarms and events that need a value, or never or always hold. */
+export function conditionFindings(point: Config): ConditionFinding[] {
+  const findings: ConditionFinding[] = [];
+  for (const key of ['alarm', 'event'] as const) {
+    const specs = key === 'alarm' ? alarmsOf(point) : eventsOf(point);
+    const list = metaOf(point)[key];
+    // A spec per table: where the list holds something else too, its index differs.
+    const places = Array.isArray(list) ? list.flatMap((entry, i) => (isTable(entry) ? [`/meta/${key}/${i}`] : [])) : [`/meta/${key}`];
+    specs.forEach((spec, i) => {
+      if (needsValue(spec.when)) {
+        findings.push({ path: `${places[i]}/when/${spec.when!.op}`, message: VALUE_NEEDED, blocks: true });
+      } else if (spec.warning) {
+        findings.push({ path: places[i], message: spec.warning, blocks: false });
+      }
+    });
+  }
+  return findings;
 }
 
 /**

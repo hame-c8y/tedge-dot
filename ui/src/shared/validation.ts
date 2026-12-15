@@ -8,7 +8,7 @@
  *
  * What only the gateway knows, such as which point libraries exist there, is out of reach.
  */
-import { parseToml, validateConfig, validateLibrary, type Config, type FieldError } from '../generated/config-builder';
+import { SCHEMA, parseToml, validateConfig, validateLibrary, type Config, type FieldError } from '../generated/config-builder';
 
 export interface TomlSyntaxError {
   /** 1-based. */
@@ -38,7 +38,7 @@ export function validateConnectorFile(text: string): ValidationResult {
   } catch (e) {
     return { syntax: syntaxError(e), fields: [] };
   }
-  const fields = validateConfig(config).map(f => ({ ...f, label: describePointer(config, f.path) }));
+  const fields = validateConfig(config).map(f => ({ ...worded(f), label: describePointer(config, f.path) }));
   return { fields, config };
 }
 
@@ -66,7 +66,15 @@ export function validateLibraryFile(text: string): ValidationResult {
       seen.set(id, index);
     }
   });
-  return { fields: fields.map(f => ({ ...f, label: describePointer(config, f.path) })), config };
+  return { fields: fields.map(f => ({ ...worded(f), label: describePointer(config, f.path) })), config };
+}
+
+/** The schema's messages of a duration that isn't one, which quote its pattern. */
+const DURATION_MESSAGES = ['duration', 'report_duration'].map(name => `must match pattern "${SCHEMA.$defs[name].pattern}"`);
+
+/** A field's error, with a duration's form in words in place of its pattern. */
+function worded(error: FieldError): FieldError {
+  return DURATION_MESSAGES.includes(error.message) ? { ...error, message: 'A number with ms, s, m or h' } : error;
 }
 
 export function isValid(result: ValidationResult): boolean {

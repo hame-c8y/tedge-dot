@@ -139,10 +139,12 @@ The TOML view had a height of its own, the screen's minus a fixed 520 pixels for
 it. With the steps of an install above it, that was more than the pane had left, and Monaco kept the
 mouse wheel, so the last lines were out of reach. The pane's content is now a flex column, and the
 TOML view, the diff and a version's text take what is left in it, at least 320 pixels (240 for a
-version), or below 992 pixels 60% of the screen. When the minimum applies, the pane scrolls. Monaco
-gets `alwaysConsumeMouseWheel: false`, so the wheel goes on to the pane, or below 992 pixels to the
-page, at the end of the file. Under Management, where the page scrolls, the editor keeps its own
-height.
+version), or below 992 pixels 60% of the screen. When the minimum applies, the pane scrolls. The
+anchor that brings the cursor into view sits at the cursor's place in the text only while it is
+used: left there, it kept the old height after the window got smaller, and the pane scrolled into
+empty room. Monaco gets `alwaysConsumeMouseWheel: false`, so the wheel goes on to the pane, or below
+992 pixels to the page, at the end of the file. Under Management, where the page scrolls, the editor
+keeps its own height.
 
 ### One form for both hosts
 
@@ -170,6 +172,14 @@ need goes into plain modules, each with Jest tests:
 | `layout.ts` | Whether Last value fits the table's width, and the width from which the device list shows |
 | `file-changes.ts` | The changes between two versions of a file by device and point, in a few words each, and their number |
 
+The tab shows one file after another in the same form, and a row, like the shown device, is known by
+its position. Without the file in it, `deviceKey` was the same for two files with as many devices,
+and a selection went on to another file's points, ready for Delete. The pane therefore passes the
+file's type, and with another one the form starts over. The form itself stays, so that the child
+devices it looked up for last values need no second request. Add device on another file names the
+device to open; the form reports when it shows it, and the pane drops the name, or every later edit
+would open that device again.
+
 ### Writes keep the file's layout
 
 Every change goes through `FormState.set` and `writeKeepingLayout`, as today. Every drawer works on
@@ -178,6 +188,14 @@ TOML view. Delete of several points, Delete device and Add are one edit each. A 
 table, which `writeKeepingLayout` appends at the end of the file; a new point is appended at the end
 of its device, as today. When the edit cannot keep the layout, the editor asks before it rewrites
 the file, as today.
+
+toml-patch appends a new key at the end of its table, below the comments there, and TOML doesn't say
+whose comment stands between two tables. It also takes a comment right above a key as the key's own,
+and removes it with the key. A comment above a point belongs to the point, and one that ends a
+section, such as a divider, must not get lost when a setting is tried and taken back.
+`separateInsertedKeys` therefore moves the new key up to the table's last key, above all comments
+and blank lines there. Clearing the key then gives the text back byte for byte, which the tests
+check for each place a comment can have.
 
 ### What a point becomes in Cumulocity
 
@@ -193,12 +211,34 @@ The point's drawer reads the kinds from the point and writes only the keys a car
 
 A card leaves a key empty unless the user sets it, so the flows' defaults keep applying and show as
 placeholders. Removing the last key of a table removes the table, and an empty `meta` goes, as
-`setAt` already prunes empty tables. `group` in `meta.measurement` is shown as the type and
-fragment it sets, marked deprecated, and is kept unless the user sets a type or fragment, which
-writes those keys and removes `group`, as the flows read them first. Alarm conditions map to
-`when` as `above` and `below` with `hysteresis`, `equals` and `not_equals`, and "while the value is
-true" as no `when`. The deprecated reporting keys in `meta` (`on_change`, `deadband`,
-`min_interval`, `debounce`) are listed under Also set, with the deprecation.
+`setAt` already prunes empty tables. `group` in `meta.measurement` is shown as the type and fragment
+it sets, marked deprecated, and is kept unless the user sets a type or fragment, which writes those
+keys and removes `group`, as the flows read them first. Alarm conditions map to `when` as `above`
+and `below` with `hysteresis`, `equals` and `not_equals`, and "while the value is true" as no
+`when`. The deprecated reporting keys in `meta` (`on_change`, `deadband`, `min_interval`,
+`debounce`) are listed under Also set, with the deprecation.
+
+**Conditions a value can meet.** The flows compare with `===` and take limits only for numbers, so
+"while true" on a number never raises an alarm, and "not equals" without a value raises one at once.
+The first build offered every condition for every point and started a limit at 0, which the first
+positive value passes. `conditionOps` now gives the conditions for the value's kind (`valueKind`),
+and the limit starts empty. `withKind` in `suggest.ts` starts an alarm the same way, so a list and
+Add device give what the card gives.
+
+An empty limit has to be somewhere between two sessions: the drawer's copy is a config, and the form
+reads the card back from it. It is written as `above = ""`. The contract doesn't check `meta`, the
+flows skip such a condition, and the editor's own check makes it a problem, so it never reaches a
+gateway through the plugin. Leaving the key out would lose the choice Above, and an empty `when`
+would read as no condition the form knows. Values typed into Equals get the type the point's value
+has, as `"1"` never equals 1.
+
+`conditionFindings` in `point-meta.ts` gives a missing value as a problem and a condition that never
+or always holds as a warning. A warning doesn't block, since files with such an alarm are on
+gateways today and everything else in them must stay installable. Only conditions the file itself
+declares count: an alarm of a library is fixed in the library. `checkFile` reads a point that
+patches a library's as the device gets it, for the type of its value. What was already a `problem`
+of an alarm in the model, such as a severity that isn't valid, shows at its card only, as the flows'
+README covers it and the file's other checks don't.
 
 ### Data reporting
 
@@ -234,6 +274,12 @@ editor cannot see: the placeholders show the flow's defaults and the hint says s
 An Advanced fold opens when its drawer opens if a key inside it is set or has a problem. Its open
 state then belongs to the user until the drawer closes or shows another point, so fixing a problem
 doesn't close it under the cursor.
+
+**Durations.** The form shows `1 s` in its hints and the connectors accept a space, but the
+contract's pattern doesn't. The contract stays, as other tools read it. The fields drop the spaces
+instead (`tidyDuration`), and the schema's message, which quotes the pattern, gets words in
+`validation.ts`. Every reads `grouping` and the older `batch`, as `withTransmit` already wrote them:
+the field was empty before and looked as if nothing was set.
 
 ### The point's drawer
 
@@ -286,12 +332,16 @@ differently. The search finds fields, too, and a structure found by its own name
 fields, or the search would lead to a row that can't be picked. Ticking in Add device and the
 namespace picker of Add points stay as they are: there, a structure takes all its fields.
 
-Browse would open a drawer over the point's drawer, and no drawer opens over another. The
-content of `BrowseDrawerComponent` becomes a view of the point's drawer instead, in place of the two
-columns and with Back and Use node in the footer, as the Points step of Add device holds the same
-tree. The tree needs the full width, and beside the fields it would leave them too little. Use node
-puts the address, and the data type and unit as today, into the copy. Escape goes back to the point.
-Scan and the upload of a namespace file stay dialogs over the drawer, as the tab's other dialogs do.
+Browse would open a drawer over the point's drawer, and no drawer opens over another. The content of
+`BrowseDrawerComponent` becomes a view of the point's drawer instead, in place of the two columns
+and with Back and Use node in the footer, as the Points step of Add device holds the same tree. The
+tree needs the full width, and beside the fields it would leave them too little. Use node puts the
+address, and the data type and unit as today, into the copy. Escape goes back to the point. Scan and
+the upload of a namespace file stay dialogs over the drawer, as the tab's other dialogs do. The scan
+dialog gets the point's device. It used to take the gateway's first device when it didn't know the
+one asked for, so Scan would have scanned another server; now nothing is selected in that case
+(`chooseDevice`). The namespaces card still starts with the first one, as no device is asked for
+there.
 
 **Add point** opens the drawer on a copy that has the new point at its end, with the template and
 the free id of `addPoint`. Nothing is in the file before Apply, so Cancel leaves nothing behind. The
@@ -320,7 +370,11 @@ reaches the editor behind it, and with `closeOnEscape: false`: the drawer handle
 the Codex describes for drawers with side effects, and asks before it drops changes that are not
 applied. Cancel drops them without asking. Navigating away closes the drawer, the service's default.
 Add device shows the namespace tree inside its Points step and a point shows it in place of its
-sections, so no drawer opens over another.
+sections, so no drawer opens over another. The tree had half the screen's height, which left a gap
+above the footer that grew with the window, and a list that ends above a gap looks complete.
+`FillDrawerDirective` measures the room down to the footer and gives it to the list. In Add device,
+what stands below the list, such as Save as library, stays in view where both fit. Where the points
+table stacks below the tree, up to 40 pixels of it show, so that a user sees that something follows.
 
 **Defaults and a point's own reading.** Connector settings call their section *Data reporting
 defaults* and say that each point can set its own, as users took it for the only place to set a read
@@ -332,6 +386,31 @@ Transmit writes.
 The drawers check their copy with the host's checks as the user types and show errors at the
 fields. Apply is always enabled, and the errors it carries stay at the fields and at the button
 that opens the drawer, as they block Save and Install anyway.
+
+### Create from namespace
+
+The page belongs to the first version of the namespace browser, and this change adds only what was
+missing on the way back. Where it was opened is in its address (`?gateway=…&file=…`), not in a
+service, so it survives a reload, which the editor's context doesn't. `fromTabParams` writes it and
+`pickerOrigin` reads it, with the same check of the ID as for the editor. The SDK's breadcrumb takes a
+path without a query, so it leads to the tab with its first file; Cancel opens the file.
+
+Cancel compares what is ticked with what the chosen targets gave (`selectionChanged`), as a target's
+own points start ticked. Without that, Back to the editor would ask every time.
+
+### The open file in the address
+
+The tab reads `?file=` when it opens, for the links that lead to a file, and now also writes it when
+another file is selected. `replaceUrl` keeps the browser's history as it was: with one entry per
+file, Back would walk through the files before it leaves the tab. The tab reads the parameter only
+once, so the new address neither rebuilds it nor touches a draft.
+
+### Check data
+
+Check data led to the list of child devices, where the user had to find the one they had just
+changed. It now opens the measurements of the device the form shows. The child device is looked up on
+the click, by the external ID "Last values" describes, so the tab sends nothing for a link nobody
+uses. It is therefore a button and no link.
 
 ### Changes not installed yet
 
@@ -408,10 +487,11 @@ repository entry, the install confirmation and the others) stay modals. This is 
 the review feedback that the user can overturn, in this change or a later one.
 
 Two labels of Add file changed after the review of thin-edge/tedge-dot#185. *On the gateway* became
-*File already on the gateway*, as it was read as "put it on the gateway". It says below that nothing
-is created or sent, as the dialog before the tab's revamp did. For a file that is Not on
-gateway, Start from… became *Create file*, the pane's main button, as Install stays disabled until
-the file has content.
+*File already on the gateway*, as it was read as "put it on the gateway". It says below *Declares
+the file. Its content stays as it is.* The first version of that line was "Nothing is created or
+sent", as in the dialog before the tab's revamp, but declaring sends the gateway its list of files.
+For a file that is Not on gateway, Start from… became *Create file*, the pane's main button, as
+Install stays disabled until the file has content.
 
 Three short explanations the dialogs had before the tab's revamp come back, the user's decision on
 15 December 2026. The example of a name in Add file fits the kind and the start: a file that is
@@ -475,9 +555,12 @@ read at most six devices at a time.
 
 A point's measurement is matched by the fragment and series in force; when the gateway renames
 measurements in single output, the match falls back to a series named as the point's id in any
-fragment, then shows nothing. Alarms and events match by type in force, parameters by set and key
-in force, and methods by `c8y_CallMethod.point`. The point's drawer shows the same values below the
-cards, also where the table is too narrow for Last value.
+fragment, then shows nothing. Alarms and events match by type in force, parameters by set and key in
+force, and methods by `c8y_CallMethod.point`. The service notes which of the requests were answered
+for a device. Only then does the table say No alarm, No event, Not set, Not called or No current
+value; it said so before while the values were loading, for a device Cumulocity doesn't know and
+after a failed request. No request is added for this. The point's drawer shows the same values below
+the cards, also where the table is too narrow for Last value.
 
 ### Add device
 
@@ -553,13 +636,16 @@ A library's form has no Library, as a library can't reference another one.
 ### Pasted lists
 
 The parser takes tab-separated cells or CSV with `,` or `;`, picked from the header row, with quotes
-as RFC 4180 has them. Headers match case-insensitively. Modbus register numbers of five digits map
-0xxxx to coils, 1xxxx to discrete inputs, 3xxxx to input and 4xxxx to holding registers, each minus
-1; six digits work the same way with the larger range. A table and a 0-based address are taken as
-they are. Scale becomes `transform.multiplier`. Export writes the selected points, in the table's
-order and not in the order they were selected, in the same columns with a comma, so a list goes to a
-spreadsheet and back unchanged; Download template writes the header row and one example row for the
-protocol.
+as RFC 4180 has them. Headers match case-insensitively, also by the names spreadsheets use: Name and
+Tag, Register, Node ID and OID, Factor. Of two columns with the same meaning, the one with the
+spec's name counts, and the preview names every column it doesn't use: a factor that was dropped
+without a word gave values ten times too high. Modbus register numbers of five digits map 0xxxx to
+coils, 1xxxx to discrete inputs, 3xxxx to input and 4xxxx to holding registers, each minus 1; six
+digits work the same way with the larger range. A table and a 0-based address are taken as they are.
+Scale becomes `transform.multiplier`. Export writes the selected points, in the table's order and
+not in the order they were selected, in the same columns with a comma, so a list goes to a
+spreadsheet and back unchanged, except for an alarm's condition, which it has no column for;
+Download template writes the header row and one example row for the protocol.
 
 ### Libraries in the editor
 
@@ -629,13 +715,14 @@ and Export, the styles that hide the grid's own title, search and empty header,
 ### Order with the open changes
 
 `editor-protocol-address` is done but not archived; its "Form view" text is the base this change's
-MODIFIED "Form view" replaces, so it is archived first. `opcua-namespace-browser` stays open, by
-the user's decision on 14 December 2026, as four of its tasks (bench tests and checks) are still
-open. This change modifies none of its requirements, and none of its requirement names collide
-with this change's; its picker is what Browse server in Add points opens, as it is, still titled
-Create from namespace. The keys the cards and Transmit write (`meta.measurement.type` and
-`.fragment`, `output = "group"`, `grouping`) came with `measurement-type-fragment`, merged in
-thin-edge/tedge-dot#129 but not archived; this change touches none of its specs.
+MODIFIED "Form view" replaces, so it is archived first. `opcua-namespace-browser` stays open, by the
+user's decision on 14 December 2026, as four of its tasks (bench tests and checks) are still open.
+This change modifies none of its requirements, and none of its requirement names collide with this
+change's; its picker is what Browse server in Add points opens, still titled Create from namespace.
+What this change adds to the picker and the scan dialog are two requirements of its own. The keys
+the cards and Transmit write (`meta.measurement.type` and `.fragment`, `output = "group"`,
+`grouping`) came with `measurement-type-fragment`, merged in thin-edge/tedge-dot#129 but not
+archived; this change touches none of its specs.
 
 ## Risks
 

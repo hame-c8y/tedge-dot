@@ -2,10 +2,11 @@ import { Component, computed, inject, input } from '@angular/core';
 import { CoreModule } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
+import { groupingOf } from '../../generated/batch';
 import { getAt, type Config } from '../../generated/config-builder';
 import { type InForce, type PointContext, groupingInForce, reportInForce, inheritedPolicies } from '../../shared/in-force';
 import { durationText } from '../../shared/point-views';
-import { type Transmit, type TransmitMode, transmitInForce, withTransmit } from '../../shared/transmit';
+import { type Transmit, type TransmitMode, isDurationPath, tidyDuration, transmitInForce, withTransmit } from '../../shared/transmit';
 import { FormInputComponent, FormState, type InputOption } from '../form-parts';
 
 const MODES: (InputOption & { value: TransmitMode })[] = [
@@ -101,11 +102,12 @@ export class TransmitComponent {
   });
 
   own(table: 'report' | 'grouping', key: string): unknown {
-    return getAt(this.table(), `/${table}/${key}`);
+    // The older key `batch` holds a grouping too; withTransmit writes it as `grouping`.
+    return table === 'grouping' ? groupingOf(this.table())?.[key] : getAt(this.table(), `/${table}/${key}`);
   }
 
   error(path: string): string | undefined {
-    return this.state.error(`${this.base()}/${path}`);
+    return this.state.error(`${this.base()}/${path}`) ?? this.state.error(`${this.base()}/${path.replace('grouping/', 'batch/')}`);
   }
 
   parentText(key: keyof Transmit): string {
@@ -120,7 +122,8 @@ export class TransmitComponent {
   }
 
   set(key: keyof Transmit, value: unknown): void {
-    this.write({ ...this.current(), [key]: value ?? this.parent()[key] });
+    const own = typeof value === 'string' && isDurationPath(key) ? tidyDuration(value) : value;
+    this.write({ ...this.current(), [key]: own ?? this.parent()[key] });
   }
 
   toggleAggregate(name: string, on: boolean): void {

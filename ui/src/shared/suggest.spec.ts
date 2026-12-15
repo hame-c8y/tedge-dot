@@ -1,5 +1,5 @@
 import { emitToml, parseToml, type Config } from '../generated/config-builder';
-import { alarmsOf, eventsOf, kindsOf, parameterCard } from './point-meta';
+import { alarmNeedsValue, alarmsOf, eventsOf, kindsOf, parameterCard } from './point-meta';
 import { alarmName, kindChoices, nameWords, suggestForPoint, suggestKind, withKind } from './suggest';
 
 /** The points of `[[point]]` tables, as a library holds them. */
@@ -168,6 +168,14 @@ describe('withKind', () => {
     expect(alarmsOf(next)).toEqual([{ when: { op: 'true' } }]);
     expect(kindsOf(next)).toEqual(['alarm']);
     expect(emitToml({ device: [{ name: 'pump1', point: [next] }] })).toContain('meta     = { measurement = false, alarm = {} }');
+  });
+
+  it('starts an alarm of a number or a text with what the value can meet, still without a value', () => {
+    const number = withKind(FLOW, 'alarm');
+    expect(number['meta']).toEqual({ measurement: false, alarm: { when: { above: '' } } });
+    expect(alarmNeedsValue(number)).toBe(true);
+    expect(withKind(MODE, 'alarm')['meta']).toEqual({ alarm: { when: { equals: [] } } });
+    expect(alarmNeedsValue(withKind(PUMP_FAULT, 'alarm'))).toBe(false);
   });
 
   it('writes one event on every change, with the measurement off only for a measurable value', () => {
