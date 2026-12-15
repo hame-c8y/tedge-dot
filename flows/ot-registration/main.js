@@ -7,7 +7,9 @@
 //
 // Protocol-neutral: works for any connector. The connector only reports link status per device;
 // this flow turns the first "connected" sighting into a retained registration so the cloud
-// mappers create the child device.
+// mappers create the child device. A device that declares an alarm on its connection (`meta.alarm`,
+// raised by ot-alarm) is registered on its first link status whatever it says, so that the alarm of
+// a device that was never reachable has a device to stand on.
 //
 // It also reads each connector's capability descriptor
 //   in:  te/device/main/service/<service>/ot/capabilities   (retained, contract §7)
@@ -79,6 +81,7 @@ export function onMessage(message, context) {
   let status = "connected";
   let info = null;
   let declaredType = null;
+  let declaresAlarm = false;
   let declaredMarker; // undefined: the device does not say, use the flow's device_marker
   try {
     const payload = JSON.parse(decoder.decode(message.payload));
@@ -91,17 +94,23 @@ export function onMessage(message, context) {
     // for none. Anything else is ignored and the flow's device_marker applies.
     const m = payload?.meta?.registration?.device_marker;
     if (m === false || (typeof m === "string" && m.trim())) declaredMarker = m;
+    // An alarm on the device's connection (meta.alarm, raised by ot-alarm) is for when the device
+    // is down, which may be from the start: it needs the device to exist in the cloud.
+    declaresAlarm = Boolean(payload?.meta?.alarm);
   } catch (_e) {
     // tolerate empty/non-JSON payloads
   }
-  if (status !== "connected") return []; // only register on a healthy link
+  const connected = status === "connected";
+  if (!connected && !declaresAlarm) return []; // otherwise only register on a healthy link
 
   const deviceType = declaredType || context.config?.device_type || `${protocol}-device`;
 
-  // Register each device only once per mapper lifetime.
+  // Register each device only once per mapper lifetime; one registered while it was down is
+  // registered once more when it connects, as its link status may only then have the descriptor.
   const key = `registered:${device}`;
-  if (context.mapper.get(key)) return [];
-  context.mapper.set(key, true);
+  const known = context.mapper.get(key);
+  if (known === true || (known && !connected)) return [];
+  context.mapper.set(key, connected ? true : "down");
 
   const out = [{
     topic: `te/device/${device}//`,

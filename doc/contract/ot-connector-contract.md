@@ -1488,7 +1488,9 @@ labels live here rather than in the sample envelope.
   declares one. Like a point's `meta` in a sample, the connector never interprets it; it carries
   per-device hints for flows. The registration flow reads `meta.registration.device_marker`: a
   fragment name marks the device with that fragment instead of the flow's default
-  (`c8y_IsDevice`), and `false` publishes no marker for the device.
+  (`c8y_IsDevice`), and `false` publishes no marker for the device. The alarm flow reads
+  `meta.alarm`: an alarm on the device's connection, declared like a point's and evaluated on
+  `status`.
 
   with `status` ∈ `{"connected","disconnected","degraded"}` and an optional `reason`.
 
