@@ -1523,7 +1523,10 @@ samples whichever runtime a gateway runs:
 2. **While a reconnect is pending** the device is not polled and gets no heartbeat reads: its
    transport is what failed. Its due points are read once the reconnect succeeds.
 3. **Bad samples:** a read that failed at the transport still publishes its points `bad`
-   (§5.1). After a link lost part-way through a pass, the points not yet read publish nothing.
+   (§5.1). After a link lost part-way through a pass, the points not yet read publish nothing,
+   and the points read before do not keep the device `connected`. A request that gets no answer
+   is such a failure; an error the device answers with (a Modbus exception, an OPC UA status of
+   one node) is not, and costs only its own point.
 4. **After a reconnect** the device stays `degraded` until a healthy read (one good sample, or
    for a push-only device a live subscription). That read publishes `connected` and resets the
    backoff. A reconnect whose next read fails again waits for the next attempt, a doubled
@@ -1531,7 +1534,10 @@ samples whichever runtime a gateway runs:
    instead of flapping. A device that was `disconnected` stays that way until then too.
 5. **A dead subscription** on a device that also has polled points does not change the link,
    which the polls judge: the device keeps being polled and is re-subscribed. A push-only
-   device's link is judged by its subscription, as rule 1 says. If the connection went with the
+   device's link is judged by its subscription, as rule 1 says. Where an open transport says
+   nothing about the other side (a CAN socket opens on a dead bus), the subscription counts as
+   live once it has delivered something: a device that stays silent after it was first connected
+   is `degraded` after a short grace period. If the connection went with the
    subscription, rule 1 applies.
 6. **A device with nothing to read** (only write-only points and methods, §3.1) has no read to
    wait for: a reconnect that succeeds publishes `connected`. No failed read shows that its

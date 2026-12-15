@@ -11,6 +11,13 @@ rules, with the same timing, in the Rust and the C build:
 - **One unreachable device no longer affects the others.** The Rust build connects each device on
   its own, at startup and after a reload. One that does not answer used to hold back, or fail, the
   status of every device in the file. `operation_timeout` now bounds the connect of one device.
+- **A device that stops answering during a poll is `degraded` at once.** With Modbus and SNMP the
+  Rust build stayed `connected` until the next poll when some points had been read. A Modbus
+  register that never answers (an exception is an answer) now keeps the device `degraded`, as in
+  the C build: remove or disable that point.
+- **A silent CAN bus is `degraded`.** The Rust build reported `connected` as soon as the CAN
+  interface opened. A device is now `degraded` until the first frame of one of its messages
+  arrives, about a second after the start.
 - **Write-only devices recover.** A device with only write-only points or methods is `connected`
   again once it has reconnected, and an OPC UA one also reports a lost connection.
 - **`since` and `reason` are always there.** `since` is when the device entered its status, kept
