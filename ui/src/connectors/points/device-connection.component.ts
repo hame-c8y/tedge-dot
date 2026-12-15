@@ -30,7 +30,7 @@ import { FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, 
           [columns]="columns()"
           (valueChange)="setPair($any($event))"
         />
-        <fieldset class="col-xs-12">
+        <fieldset class="col-xs-12 m-b-8">
           <legend class="small text-medium m-b-4">{{ 'Sign in' | translate }}</legend>
           <div class="d-flex flex-wrap gap-16">
             @for (o of signIns; track o.value) {
@@ -51,7 +51,7 @@ import { FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, 
         }
       }
       @case ('modbus') {
-        <fieldset class="col-xs-12">
+        <fieldset class="col-xs-12 m-b-8">
           <legend class="small text-medium m-b-4">{{ 'Transport' | translate }}</legend>
           <div class="d-flex flex-wrap gap-16">
             @for (t of transports; track t.value) {
@@ -76,7 +76,7 @@ import { FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, 
         <tdot-field [path]="address() + '/unit_id'" [label]="'Unit id' | translate" kind="integer" />
       }
       @default {
-        <tdot-shape [base]="address()" [schema]="info().protocol_address" />
+        <tdot-shape class="col-xs-12" [base]="address()" [schema]="info().protocol_address" />
       }
     }
   `,

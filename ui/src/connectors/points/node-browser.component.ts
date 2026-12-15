@@ -1,6 +1,7 @@
 import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import type { IManagedObject } from '@c8y/client';
 import { CoreModule, Permissions } from '@c8y/ngx-components';
+import { gettext } from '@c8y/ngx-components/gettext';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
 import type { Config } from '../../generated/config-builder';
@@ -25,9 +26,10 @@ export interface PickedNode {
 
 /**
  * Browse in a point's drawer: picks the point's node in a namespace file of the device's server,
- * the newest one of its endpoint first. Without one, it offers an upload to users who may add
- * entries and, on the tab of a gateway that can scan, the Namespaces card's Scan; the list reloads
- * when they finish. The drawer reads the choice from `node` when its Use node is chosen.
+ * the newest one of its endpoint first; in a library, of the first device here that uses the
+ * library and has one. Without one, it offers an upload to users who may add entries and, on the
+ * tab of a gateway that can scan, the Namespaces card's Scan; the list reloads when they finish.
+ * The drawer reads the choice from `node` when its Use node is chosen.
  */
 @Component({
   selector: 'tdot-node-browser',
@@ -39,9 +41,9 @@ export interface PickedNode {
     } @else if (loadError(); as e) {
       <div class="alert alert-danger" role="alert">{{ e }}</div>
     } @else {
-      @if (!choices().length || (endpoint() && !choices()[0].matches)) {
+      @if (!choices().length || (endpoints().length && !choices()[0].matches)) {
         <div class="d-flex flex-wrap a-i-center gap-8 m-b-16">
-          <span class="text-warning-dark">{{ (choices().length ? 'No namespace file of this endpoint.' : 'No namespace file yet.') | translate }}</span>
+          <span class="text-warning-dark">{{ missing() | translate }}</span>
           @if (scanAllowed()) {
             <button type="button" class="btn btn-default btn-sm" (click)="scan()"><i c8yIcon="search"></i> {{ 'Scan the device' | translate }}</button>
           }
@@ -67,8 +69,10 @@ export class NodeBrowserComponent implements OnInit {
   private readonly permissions = inject(Permissions);
 
   readonly protocol = input('opcua');
-  readonly endpoint = input('');
-  /** On a gateway's tab: the gateway, whose scans are listed and which can scan its devices. */
+  /** The servers whose namespace files come first, in this order. */
+  readonly endpoints = input<readonly string[]>([]);
+  readonly ofLibrary = input(false);
+  /** On a gateway's tab: the gateway, whose scans these servers are in and which can scan its devices. */
   readonly gateway = input<IManagedObject>();
 
   /** As the Namespaces card: a scan needs device control and a gateway that can scan. */
@@ -83,6 +87,12 @@ export class NodeBrowserComponent implements OnInit {
   readonly fileId = signal<string | undefined>(undefined);
   readonly index = signal<NamespaceIndex | undefined>(undefined);
   readonly picked = signal<string | undefined>(undefined);
+  readonly missing = computed(() => {
+    if (!this.choices().length) {
+      return gettext('No namespace file yet.');
+    }
+    return this.ofLibrary() ? gettext('No namespace file of a device that uses this library.') : gettext('No namespace file of this endpoint.');
+  });
   readonly options = computed<InputOption[]>(() =>
     this.choices().map(c => ({ value: c.id, label: `${c.name} · ${c.endpoint}${c.scannedAt ? ' · ' + c.scannedAt.slice(0, 10) : ''}` }))
   );
@@ -104,8 +114,10 @@ export class NodeBrowserComponent implements OnInit {
     this.loadError.set(undefined);
     try {
       const gateway = this.gateway()?.id;
-      const entries = await this.namespaces.list(gateway === undefined ? undefined : String(gateway));
-      this.choices.set(scanChoices(entries.map(e => ({ id: String(e.mo.id), meta: e.meta, lastUpdated: e.mo['lastUpdated'] })), this.protocol(), this.endpoint()));
+      // Every file, not only the gateway's scans: an uploaded one names no gateway.
+      const entries = await this.namespaces.list();
+      const stored = entries.map(e => ({ id: String(e.mo.id), meta: e.meta, lastUpdated: e.mo['lastUpdated'] }));
+      this.choices.set(scanChoices(stored, this.protocol(), this.endpoints(), gateway === undefined ? undefined : String(gateway)));
       const first = this.choices()[0];
       if (first) {
         await this.openFile(first.id);

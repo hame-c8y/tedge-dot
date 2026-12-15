@@ -333,6 +333,39 @@ export function withoutLibraryPoints(library: Config, indexes: readonly number[]
   return withoutPointsOf(library, indexes);
 }
 
+/** Device d with `points` after its own ones, in one edit. */
+export function withNewPoints(config: Config, d: number, points: readonly Config[]): Config {
+  const device = devicesOf(config)[d];
+  return isTable(device) && points.length ? setAt(config, `/device/${d}/point`, [...pointsOf(device), ...structuredClone(points)]) : config;
+}
+
+/** A point library with `points` after its own ones, in one edit. */
+export function withNewLibraryPoints(library: Config, points: readonly Config[]): Config {
+  return points.length ? setAt(library, '/point', [...pointsOf(library), ...structuredClone(points)]) : library;
+}
+
+/** The names device d lists in `points_from`, in order. */
+export function libraryRefs(config: Config, d: number): string[] {
+  const device = devicesOf(config)[d];
+  const refs = isTable(device) ? device['points_from'] : undefined;
+  return Array.isArray(refs) ? refs.map(String) : [];
+}
+
+/** Device d with the library `name` last in its `points_from`, as Device settings add one. */
+export function withLibraryRef(config: Config, d: number, name: string): Config {
+  const refs = libraryRefs(config, d);
+  return isTable(devicesOf(config)[d]) && !refs.includes(name) ? setAt(config, `/device/${d}/points_from`, [...refs, name]) : config;
+}
+
+/**
+ * What another library changes at a point the device has already, by id: the device's own point
+ * goes on top of the new library's, and the new library's on top of an earlier library's
+ * (contract §3.4).
+ */
+export function libraryClashes(rows: readonly PointRow[]): Map<string, string> {
+  return new Map(rows.map(r => [r.id, r.inherited ? `Changes the point of ${r.library}` : "Overridden by the device's own"]));
+}
+
 /**
  * Override: a new own point `{ id }` at the end of device d; returns the config and the new point's
  * index. It patches nothing yet, so the device gets the library point as before. When the device

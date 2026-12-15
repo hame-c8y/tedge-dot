@@ -126,7 +126,7 @@ address  = { table = "holding", address = 5, count = 1 }
 map      = {}
 `);
     expect(kindsOf(text)).toEqual([]);
-    expect(measurementCard(text)).toEqual({ on: false, available: false, reason: 'Text is not sent as a measurement' });
+    expect(measurementCard(text)).toEqual({ on: false, implicit: true, available: false, reason: 'Text is not sent as a measurement' });
     expect(valueKind(asNumber)).toBe('number');
     expect(kindsOf(asNumber)).toEqual(['measurement']);
     expect(measurable(toNumbers)).toBe(true);
@@ -181,7 +181,7 @@ address = { table = "holding", address = 30 }
     expect(measurementCard(raw).reason).toBe('Raw values are not measurements');
     expect(kindsOf(writeOnly)).toEqual(['parameter']);
     expect(measurementCard(writeOnly).reason).toBe('Write-only points are not read');
-    expect(measurementCard(none)).toEqual({ on: false, available: false, reason: 'No data type' });
+    expect(measurementCard(none)).toEqual({ on: false, implicit: true, available: false, reason: 'No data type' });
   });
 });
 
@@ -203,7 +203,9 @@ meta     = { owner = "line 3" }
 `);
     const off = withMeasurement(p, { on: false });
     expect(off['meta']).toEqual({ owner: 'line 3', measurement: false });
-    expect(measurementCard(off)).toEqual({ on: false, available: true });
+    expect(measurementCard(off)).toEqual({ on: false, implicit: false, available: true });
+    // On with no entry in the file: the card says that this is the default.
+    expect(measurementCard(p)).toEqual({ on: true, implicit: true, available: true });
     // The spec's "Parameter without a measurement": a writable point stays a parameter only.
     expect(kindsOf(off)).toEqual(['parameter']);
     expect(withMeasurement(off, { on: true })['meta']).toEqual({ owner: 'line 3' });
@@ -225,7 +227,7 @@ meta     = { owner = "line 3" }
 
   it('shows the deprecated group as its own name and keeps it until a type or fragment is set', () => {
     const card = measurementCard(flow);
-    expect(card).toEqual({ on: true, available: true, group: 'process', series: 'flow' });
+    expect(card).toEqual({ on: true, implicit: false, available: true, group: 'process', series: 'flow' });
     // Changing the id keeps the series the point names.
     expect(measurementCard({ ...flow, id: 'flowRate' }).series).toBe('flow');
     expect(withMeasurement(flow, { ...card, series: 'rate' })['meta']['measurement']).toEqual({ group: 'process', series: 'rate' });

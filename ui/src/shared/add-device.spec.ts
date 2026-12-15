@@ -6,6 +6,7 @@ import {
   libraryFromPoints,
   libraryNameProblem,
   newFileWith,
+  pointSources,
   savedLibrary,
   targetsFor,
   withNewDevice,
@@ -155,6 +156,14 @@ describe('deviceTable and withNewDevice', () => {
     const { device: _template, ...noDevices } = newConfig('modbus');
     const next = withNewDevice(noDevices, { name: 'meter01', protocol_address: METER_ADDRESS });
     expect(next['device']).toHaveLength(1);
+  });
+});
+
+describe('pointSources', () => {
+  it('are Browse server for OPC UA, Library for all, and a list where an address fits in a cell', () => {
+    expect(pointSources('opcua')).toEqual(['server', 'library', 'list']);
+    expect(pointSources('modbus')).toEqual(['library', 'list']);
+    expect(pointSources('canbus')).toEqual(['library']);
   });
 });
 

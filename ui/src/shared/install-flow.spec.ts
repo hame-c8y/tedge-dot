@@ -1,4 +1,4 @@
-import { type InstallInput, type InstallSteps, type Step, install } from './install-flow';
+import { type InstallInput, type InstallSteps, type Step, followPending, install } from './install-flow';
 import { connectorFile, libraryFile } from './naming';
 
 const PUMP = connectorFile('opcua-pump');
@@ -149,6 +149,36 @@ describe('install', () => {
     expect(result).toEqual({ kind: 'pending' });
     expect(stateOf(last, 'send')).toBe('pending');
     expect(calls).not.toContain('clean opcua-pump');
+  });
+
+  it('lets a pending send follow its operation once the gateway picks it up', async () => {
+    const { steps } = fakeSteps({ outcomes: { 'send-1': { status: 'PENDING' } } });
+    const { result, last } = await run(steps, input());
+    const after = (op: { status: string; failureReason?: string }) => followPending(last, result, [{ id: 'send-1', ...op }]);
+
+    expect(after({ status: 'PENDING' }).result).toEqual({ kind: 'pending' });
+    expect(after({ status: 'EXECUTING' }).steps.find(s => s.id === 'send')).toMatchObject({ state: 'pending', detail: 'EXECUTING' });
+    const done = after({ status: 'SUCCESSFUL' });
+    expect(done.result).toEqual({ kind: 'written' });
+    expect(stateOf(done.steps, 'send')).toBe('done');
+    const failed = after({ status: 'FAILED', failureReason: 'No space left on device' });
+    expect(failed.result).toEqual({ kind: 'failed', reason: 'No space left on device' });
+    expect(failed.steps.find(s => s.id === 'send')).toMatchObject({ state: 'failed', detail: 'No space left on device' });
+  });
+
+  it('shows a running step as its operation ended, and leaves the result to the flow', () => {
+    const running: Step[] = [
+      { id: 'send', state: 'running', detail: 'PENDING', operationId: '7' },
+      { id: 'readBack', state: 'waiting' },
+    ];
+    const done = followPending(running, undefined, [{ id: '7', status: 'SUCCESSFUL' }]);
+    expect(done).toEqual({ steps: [{ id: 'send', state: 'done', detail: 'SUCCESSFUL', operationId: '7' }, running[1]], result: undefined });
+    const failed = followPending(running, undefined, [{ id: '7', status: 'FAILED', failureReason: 'No space left on device' }]);
+    expect(failed.steps[0]).toMatchObject({ state: 'failed', detail: 'No space left on device' });
+    expect(failed.result).toBeUndefined();
+    // More libraries may follow the one whose send ended.
+    const libraries: Step[] = [{ id: 'libraries', state: 'running', detail: 'acme-meter: PENDING', operationId: '8' }];
+    expect(followPending(libraries, undefined, [{ id: '8', status: 'SUCCESSFUL' }]).steps).toEqual(libraries);
   });
 
   it('stops on a problem without changing anything', async () => {

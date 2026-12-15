@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, ElementRef, OnInit, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { IManagedObject } from '@c8y/client';
 import { AlertService, CoreModule } from '@c8y/ngx-components';
@@ -68,14 +68,14 @@ import { statusLabel } from './labels';
                     role="button"
                     tabindex="0"
                     [attr.aria-current]="f.file.type === selected() ? 'true' : null"
-                    (click)="selected.set(f.file.type)"
-                    (keydown.enter)="selected.set(f.file.type)"
-                    (keydown.space)="$event.preventDefault(); selected.set(f.file.type)"
+                    (click)="open(f.file.type)"
+                    (keydown.enter)="open(f.file.type)"
+                    (keydown.space)="$event.preventDefault(); open(f.file.type)"
                   >
                     <c8y-li-icon [icon]="group.icon" [status]="f.status.kind === 'failed' || f.status.kind === 'missing' ? 'status warning' : undefined"></c8y-li-icon>
                     <c8y-li-body>
-                      <div class="text-truncate" [class.text-bold]="f.changes.length > 0">{{ f.file.name }}.toml</div>
-                      <div class="small text-muted text-truncate">
+                      <div class="text-truncate" [class.text-bold]="f.changes.length > 0" [title]="f.file.name + '.toml'">{{ f.file.name }}.toml</div>
+                      <div class="small text-muted text-truncate" [title]="(protocolOf(f) ? protocolOf(f) + ' · ' : '') + listStatus(f)">
                         @if (protocolOf(f); as p) {
                           {{ p }} ·
                         }
@@ -88,7 +88,7 @@ import { statusLabel } from './labels';
             }
           }
         </div>
-        <div class="card--grid__inner-scroll d-flex d-col bg-component min-height-0 tdot-pane-col">
+        <div class="card--grid__inner-scroll d-flex d-col bg-component min-height-0 tdot-pane-col" #pane>
           @if (selectedFile(); as f) {
             <tdot-file-pane
               class="flex-grow min-height-0"
@@ -117,14 +117,14 @@ import { statusLabel } from './labels';
         overflow: hidden;
       }
       /* From md up, the list and the editor are side by side in a card as high as the screen,
-         each scrolling inside. Codex's 4/8 split, but the file list stops at 360px (Codex's side
-         list width), so a wide screen goes to the editor. */
+         each scrolling inside. Codex's 4/8 split, but the file list stops at 270px, so the room
+         goes to the editor. */
       @media (min-width: 992px) {
         .tdot-files {
           height: max(560px, calc(100vh - 200px));
         }
         .tdot-files-grid {
-          grid-template-columns: minmax(0, min(33.333%, 360px)) minmax(0, 1fr);
+          grid-template-columns: minmax(0, min(33.333%, 270px)) minmax(0, 1fr);
         }
       }
       /* Below md the list sits above the editor, and the page scrolls instead of the card. The
@@ -137,6 +137,10 @@ import { statusLabel } from './labels';
         .tdot-pane-col {
           overflow: visible;
           height: auto;
+        }
+        /* An opened file stops below the shell's header and action bar. */
+        .tdot-pane-col {
+          scroll-margin-top: 120px;
         }
         /* Codex sticks card headers, such as the open point's, to the top of the scrolling
            column: with the page scrolling, that is below the shell's header. */
@@ -157,6 +161,7 @@ export class DeviceTabComponent implements OnInit {
   readonly device = this.files.device;
   readonly selected = signal<string | undefined>(undefined);
   readonly reloading = signal(false);
+  private readonly pane = viewChild<ElementRef<HTMLElement>>('pane');
   /** Notes about handed changes, such as points from a namespace scan, by type. */
   readonly notes = signal<Record<string, string | undefined>>({});
 
@@ -197,6 +202,14 @@ export class DeviceTabComponent implements OnInit {
     }
   }
 
+  /** Opens a file. Where the pane is below the list, the page goes there: else nothing seems to happen. */
+  open(type: string): void {
+    this.selected.set(type);
+    if (matchMedia('(max-width: 991px)').matches) {
+      setTimeout(() => this.pane()?.nativeElement.scrollIntoView({ block: 'start' }));
+    }
+  }
+
   async reload(): Promise<void> {
     this.reloading.set(true);
     try {
@@ -216,11 +229,11 @@ export class DeviceTabComponent implements OnInit {
         onCreated: (text: string, source?: EntrySource, file?: ManagedFile) => {
           if (!file) return;
           this.files.saveDraft(file.type, { text, base: '', started: new Date().toISOString(), kind: file.kind, protocol: file.protocol, isNew: true, source });
-          this.selected.set(file.type);
+          this.open(file.type);
         },
-        onDeclared: (file: ManagedFile) => {
-          this.selected.set(file.type);
-          void this.files.reload();
+        onDeclared: (file: ManagedFile, operationId: string) => {
+          this.open(file.type);
+          void this.reload().then(() => this.files.followRead(operationId));
         },
       },
       class: 'modal-lg',
@@ -241,7 +254,7 @@ export class DeviceTabComponent implements OnInit {
       const text = emitToml(newFileWith(result.protocol, result.device, result.fileName));
       this.files.saveDraft(file.type, { text, base: '', started: now, kind: 'connector', isNew: true });
       this.files.openDevice.set({ type: file.type, name });
-      this.selected.set(file.type);
+      this.open(file.type);
       return;
     }
     const f = this.files.files().find(g => g.file.kind === 'connector' && g.file.name === result.target.name);
@@ -265,7 +278,7 @@ export class DeviceTabComponent implements OnInit {
     const written = writeKeepingLayout(text, next) ?? emitToml(next);
     this.files.saveDraft(f.file.type, { ...(f.draft ?? { base, started: now, kind: 'connector' }), text: written });
     this.files.openDevice.set({ type: f.file.type, name });
-    this.selected.set(f.file.type);
+    this.open(f.file.type);
   }
 
   protocolOf(f: GatewayFile): string | undefined {

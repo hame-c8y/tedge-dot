@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, model, output, signal } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
 import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { EditorComponent, loadMonacoEditor } from '@c8y/ngx-components/editor';
@@ -59,6 +59,8 @@ export interface FormEdit {
               [fileName]="fileName()"
               [checkOptions]="checkOptions()"
               [installed]="installed()"
+              [gateway]="gateway()"
+              [endpoints]="libraryEndpoints()"
               [write]="write"
               (pointsFromNamespace)="pointsFromNamespace.emit(undefined)"
             />
@@ -109,6 +111,7 @@ export interface FormEdit {
           [editorOptions]="editorOptions"
           (editorInit)="onEditorInit($event)"
         ></c8y-editor>
+        <span class="tdot-cursor" aria-hidden="true" #cursor></span>
       </c8y-form-group>
     }
 
@@ -122,7 +125,7 @@ export interface FormEdit {
         }
       </div>
     }
-    <div class="p-t-8" role="status" aria-live="polite">
+    <div class="tdot-checks p-t-8" role="status" aria-live="polite">
       @if (checks(); as r) {
         @if (r.syntax) {
           <p class="text-danger">
@@ -136,7 +139,7 @@ export interface FormEdit {
               <li class="text-danger"><i c8yIcon="exclamation-circle"></i> {{ f.label }}: {{ f.message }}</li>
             }
             @for (f of r.warnings; track f.path + f.message) {
-              <li class="text-warning"><i c8yIcon="exclamation-triangle"></i> {{ f.label }}: {{ f.message }}</li>
+              <li class="text-warning-dark"><i c8yIcon="exclamation-triangle"></i> {{ f.label }}: {{ f.message }}</li>
             }
           </ul>
         } @else {
@@ -158,10 +161,38 @@ export interface FormEdit {
       :host ::ng-deep .tdot-secret {
         filter: blur(5px);
       }
+      .tdot-editor {
+        position: relative;
+      }
+      /* On the cursor's line, for showCursor. The margin below leaves room for the buttons at the
+         bottom of a small screen. */
+      .tdot-cursor {
+        position: absolute;
+        left: 0;
+        width: 1px;
+        height: 20px;
+        pointer-events: none;
+        scroll-margin: 24px 0 72px;
+      }
       .tdot-editor c8y-editor {
         display: block;
         height: var(--tdot-editor-height, max(360px, 55vh));
         border: 1px solid var(--c8y-form-control-border-color-default, #ccc);
+      }
+      /* In a flex column, the TOML view takes the room that is left, whatever stands above and
+         below it. The editor is laid over that room: its content doesn't hold the room open. */
+      :host(.tdot-fill) {
+        display: flex;
+        flex-direction: column;
+        flex: 1 0 auto;
+      }
+      :host(.tdot-fill) .tdot-editor {
+        flex: 1 0 var(--tdot-editor-min-height, 320px);
+      }
+      :host(.tdot-fill) .tdot-editor c8y-editor {
+        position: absolute;
+        inset: 0;
+        height: auto;
       }
     `,
   ],
@@ -185,6 +216,8 @@ export class FileEditorComponent {
   readonly gateway = input<IManagedObject>();
   /** On a gateway's tab: its connector files, which Add device can add a device to. */
   readonly gatewayFiles = input<readonly GatewayFileChoice[]>([]);
+  /** On a gateway's tab, for a library: the servers of the devices there that use it, for Browse. */
+  readonly libraryEndpoints = input<readonly string[]>([]);
   /** Whether the user may add repository entries, for Add device's Save as library. */
   readonly canAddEntries = input(false);
   /** The device the form opens with, by name. */
@@ -212,6 +245,11 @@ export class FileEditorComponent {
     automaticLayout: true,
     scrollBeyondLastLine: false,
     tabSize: 2,
+    // At its end the wheel scrolls the page or pane around the editor. Monaco takes this only here.
+    scrollbar: { alwaysConsumeMouseWheel: false },
+    // TOML has no inline suggestions, and Monaco looks for them shortly after a keystroke: in a view
+    // that is closed by then, it fails with "Model is disposed!".
+    inlineSuggest: { enabled: false },
   };
 
   readonly isLibrary = computed(() => this.kind() === 'library');
@@ -231,6 +269,7 @@ export class FileEditorComponent {
 
   private monaco?: typeof Monaco;
   private editor?: Monaco.editor.IStandaloneCodeEditor;
+  private readonly cursor = viewChild<ElementRef<HTMLElement>>('cursor');
   private secretDecorations?: Monaco.editor.IEditorDecorationsCollection;
 
   constructor() {
@@ -316,6 +355,22 @@ export class FileEditorComponent {
     this.applyMarkers(this.checks());
     this.secretDecorations = editor.createDecorationsCollection();
     this.applySecretMask(this.showSecrets() ? [] : this.secrets());
+    editor.onDidChangeCursorPosition(e => {
+      if (e.source === 'keyboard') {
+        requestAnimationFrame(() => this.showCursor());
+      }
+    });
+  }
+
+  /** Scrolls the pane or page around the editor to the cursor's line, which Monaco shows only in its own room. */
+  private showCursor(): void {
+    const position = this.editor?.getPosition();
+    const at = position && this.editor?.getScrolledVisiblePosition(position);
+    const mark = this.cursor()?.nativeElement;
+    if (at && mark) {
+      mark.style.top = `${at.top}px`;
+      mark.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   /** Blurs the values of passwords and tokens in the TOML view; the text itself is unchanged. */

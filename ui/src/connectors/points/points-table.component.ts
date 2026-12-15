@@ -11,10 +11,12 @@ import {
   type DisplayOptions,
   type Pagination,
 } from '@c8y/ngx-components';
+import { AlarmSeverityToIconPipe, AlarmSeverityToLabelPipe } from '@c8y/ngx-components/alarms';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { BsDropdownModule } from 'ngx-bootstrap/dropdown';
 import { TooltipDirective } from 'ngx-bootstrap/tooltip';
 
+import { type PointSource, pointSources } from '../../shared/add-device';
 import type { LastValue } from '../../shared/last-values';
 import { lastValueFits } from '../../shared/layout';
 import { canList } from '../../shared/point-list';
@@ -23,6 +25,7 @@ import type { PointView } from '../../shared/point-views';
 import { FILTER_ORDER, type KindFilter, filterRows, kindCounts, searchText } from '../../shared/points-model';
 import { EditorDrawersService } from '../drawers/editor-drawer';
 import { hostWidth } from './host-width';
+import { SOURCE_LABELS } from './new-points.component';
 
 /** The kinds of In Cumulocity: the filter's label and the tag's icon. */
 export const KINDS: Record<PointKind, { label: string; icon: string }> = {
@@ -32,18 +35,6 @@ export const KINDS: Record<PointKind, { label: string; icon: string }> = {
   parameter: { label: gettext('Parameters'), icon: 'sliders' },
   method: { label: gettext('Methods'), icon: 'play-circle' },
 };
-/**
- * Downloads a CSV text as `name`. It starts with a byte order mark, so that a spreadsheet reads
- * a unit such as °C as it is; the list parser drops it.
- */
-export function saveCsv(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob(['﻿', text], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 /** The filters of the table: the kinds, then the points that become nothing. */
 const FILTERS: Record<KindFilter, { label: string; icon: string }> = { ...KINDS, none: { label: gettext('Not sent'), icon: 'ban' } };
@@ -91,7 +82,7 @@ type TableRow = PointView & { search: string };
  */
 @Component({
   selector: 'tdot-points-table',
-  imports: [CoreModule, BsDropdownModule, TooltipDirective, DataGridComponent, ColumnDirective, CellRendererDefDirective],
+  imports: [CoreModule, AlarmSeverityToIconPipe, AlarmSeverityToLabelPipe, BsDropdownModule, TooltipDirective, DataGridComponent, ColumnDirective, CellRendererDefDirective],
   host: { class: 'd-flex d-col', '[class.tdot-one-page]': 'kindRows().length <= pageSize' },
   template: `
     <div class="d-flex a-i-center flex-wrap gap-8 p-b-8">
@@ -134,8 +125,8 @@ type TableRow = PointView & { search: string };
         </button>
         <ul class="dropdown-menu dropdown-menu-right" *dropdownMenu role="menu">
           <li role="menuitem"><button type="button" (click)="add.emit()">{{ 'Add point' | translate }}</button></li>
-          @if (protocol() === 'opcua') {
-            <li role="menuitem"><button type="button" (click)="addFromNamespace.emit()">{{ 'From namespace' | translate }}</button></li>
+          @for (s of sources(); track s) {
+            <li role="menuitem"><button type="button" (click)="addFrom.emit(s)">{{ sourceLabels[s] | translate }}</button></li>
           }
         </ul>
       </div>
@@ -194,14 +185,13 @@ type TableRow = PointView & { search: string };
           <ng-container *c8yCellRendererDef="let context">
             <span class="d-flex flex-wrap gap-4 min-width-0">
               @for (t of context.item.tags; track $index) {
-                <span class="tag tag--default text-truncate" [title]="t.text">
-                  <i class="m-r-4" [c8yIcon]="iconOf(t.kind)"></i>{{ t.text }}
+                <span class="tag tag--default tdot-tag" [title]="t.severity ? t.text + ' · ' + (t.severity | AlarmSeverityToLabel) : t.text">
+                  <i class="m-r-4" [c8yIcon]="iconOf(t.kind)"></i>
+                  <span class="text-truncate">{{ t.text }}</span>
                   @if (t.severity) {
-                    <!-- A colored mark beside the severity: orange text on the tag would be 2:1. -->
-                    <span class="m-l-4 text-nowrap">
-                      <span [class]="severityClass(t.severity)"><i c8yIcon="circle" aria-hidden="true"></i></span>
-                      {{ t.severity | titlecase }}
-                    </span>
+                    <!-- As in Cumulocity's alarm list. -->
+                    <i class="status stroked-icon m-l-4" [ngClass]="t.severity | lowercase" [c8yIcon]="t.severity | AlarmSeverityToIcon" aria-hidden="true"></i>
+                    <span class="sr-only"> · {{ t.severity | AlarmSeverityToLabel }}</span>
                   }
                 </span>
               } @empty {
@@ -237,6 +227,20 @@ type TableRow = PointView & { search: string };
   // have the focus the current row carries the theme's active colors.
   styles: [
     `
+      /* A long type ends in an ellipsis before the severity, which always shows. */
+      .tdot-tag {
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        flex-shrink: 1;
+      }
+      .tdot-tag > i {
+        flex: none;
+      }
+      /* Cumulocity outlines Minor only. Major's orange alone is 2:1 on the tag. */
+      .tdot-tag > .status.major {
+        --c8y-icon-stroke-color: var(--c8y-palette-orange-10);
+      }
       /* The kind filters wrap when even their icons don't fit on one line. */
       .tdot-kinds {
         display: flex;
@@ -336,6 +340,8 @@ export class PointsTableComponent {
   /** Changes with the device shown: the row keys are positions, so a selection ends with it. */
   readonly deviceKey = input<unknown>();
   readonly protocol = input('');
+  /** The points of a library, which takes none from another library. */
+  readonly inLibrary = input(false);
   readonly errorKeys = input<ReadonlySet<string>>(new Set());
   /** The points with changes that are not installed yet. */
   readonly changedKeys = input<ReadonlySet<string>>(new Set());
@@ -346,10 +352,13 @@ export class PointsTableComponent {
 
   readonly open = output<OpenPoint>();
   readonly add = output<void>();
-  readonly addFromNamespace = output<void>();
+  readonly addFrom = output<PointSource>();
   /** Export of the selected points, in the table's order. */
   readonly exportPoints = output<string[]>();
 
+  readonly sourceLabels = SOURCE_LABELS;
+  /** The sources of Add device, in its words. */
+  readonly sources = computed(() => pointSources(this.protocol()).filter(s => s !== 'library' || !this.inLibrary()));
   readonly filters = FILTERS;
   readonly kind = signal<KindFilter | undefined>(undefined);
   /** What the grid searches for, from its own search field. */
@@ -367,7 +376,7 @@ export class PointsTableComponent {
 
   readonly counts = computed(() => kindCounts(this.rows()));
   /** The kinds the device has, so a filter never shows an empty table. */
-  readonly shownKinds = computed(() => FILTER_ORDER.filter(k => this.counts()[k] > 0));
+  readonly shownKinds = computed(() => FILTER_ORDER.filter(k => this.counts()[k] > 0), { equal: (a, b) => a.join() === b.join() });
   /** The rows of the kind, which the grid's own search narrows further. */
   readonly kindRows = computed<TableRow[]>(() => (filterRows(this.rows(), this.kind(), '') as PointView[]).map(row => ({ ...row, search: searchText(row) })));
   /** The rows the grid shows, over all its pages. */
@@ -436,6 +445,11 @@ export class PointsTableComponent {
   private barShown = false;
 
   constructor() {
+    // Other kinds, such as another file's, may have room for their labels again.
+    effect(() => {
+      this.shownKinds();
+      this.labelledWidth.set(0);
+    });
     // While the labels show, measure them, so they give way to icons when the table is narrower.
     afterRenderEffect(() => {
       this.shownKinds();
@@ -530,10 +544,6 @@ export class PointsTableComponent {
     return KINDS[kind]?.icon ?? 'circle';
   }
 
-  severityClass(severity: string): string {
-    return { critical: 'text-danger', major: 'text-warning', minor: 'text-info', warning: 'text-info' }[severity.toLowerCase()] ?? '';
-  }
-
   filter(kind: KindFilter | undefined): void {
     this.kind.set(kind);
     this.announceCount();
@@ -577,6 +587,14 @@ export class PointsTableComponent {
     row?.firstElementChild?.scrollIntoView({ block: 'nearest' });
     const edit = from === 'edit' ? row?.querySelector<HTMLElement>('[data-cy="c8y-data-grid--edit-button-in-row"]') : undefined;
     (edit ?? this.table())?.focus({ preventScroll: true });
+  }
+
+  /** Makes row `key` the current one, under All when the filter hides it: a row that was just added. */
+  reveal(key: string): void {
+    if (!this.kindRows().some(r => r.key === key)) {
+      this.kind.set(undefined);
+    }
+    this.chosen.set(key);
   }
 
   /** Puts the focus back on Add points. */

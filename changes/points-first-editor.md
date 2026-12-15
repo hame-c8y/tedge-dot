@@ -6,25 +6,39 @@ settings of a device or the whole file, open in bottom drawers.
 
 - Devices are tabs, or a list with a filter from six devices on. A line under them says where the
   device connects, with its security and type; on the tab it also says when data last came, or
-  *No device yet*.
+  *No device yet*. A new device's values show some seconds after its install.
 - The points table shows each point and what it becomes in Cumulocity, with filters by kind and a
-  search that also finds addresses. Edit and Delete are in each row, and Export and Delete work on
-  a selection. Inherited library points are in the table too, read-only, with *Override*.
+  search that also finds addresses. An alarm carries Cumulocity's icon for its severity. Edit and
+  Delete are in each row, and Export and Delete work on a selection. Inherited library points are in
+  the table too, read-only, with *Override*.
 - A point's drawer has cards for Measurement, Alarm, Event, Parameter and Method that write the
   point's `meta` as the flows read it, and *Read by* and *Transmit* choices instead of `report` and
   `grouping` keys. Empty fields show the value in force and where it comes from. Arrows go to the
   next point and keep what you changed.
-- For OPC UA, **Browse** picks a point's node in a namespace file of the device's server.
+- For OPC UA, **Browse** picks a point's node in a namespace file of the device's server, also in a
+  point library that a device of the gateway uses.
 - **Add device** sets up a device in three steps: connect, points from a namespace file, a library
   or a pasted spreadsheet list, and review. It suggests what each point becomes, and can save the
-  points as a new point library.
+  points as a new point library. Points can also be added later, as for a server that can be scanned
+  only after the install.
+- **Add points** adds points to a device from the same sources: **Browse server**, **Library** and
+  **Paste a list**. It leaves out pasted points the device already has.
+- A device has its own cyclic read rate, in **Advanced** of its settings, between the connector's
+  defaults and a point's own.
 - **Export** writes the selected points as a list that a spreadsheet opens and that pastes back
   unchanged.
 - On the OT connectors tab, each point shows its last value in Cumulocity, updated as data comes
   in, and what isn't installed yet is marked: the number of changes opens a list of them by device
   and point, changed points stand out in the table, and a new card says **New**.
+- **History** says what changed in a version since the one before, by device and point, and **Open
+  in editor** makes it a change to install.
+- The TOML view can be scrolled to its last line while the install steps or a warning show above it.
+- While problems keep **Install** disabled, their number stands beside it and leads to them.
+- An install that waits for a gateway says so, and shows its result when the gateway connects
+  and takes the file.
 - The editor fits any screen: on a wide one the file list stays narrow, and on a phone the page
-  scrolls with Install at hand, and the table leaves out the last values when it has no room.
+  scrolls with Install at hand, goes to the file you open, and the table leaves out the last values
+  when it has no room.
 - The tab and the editor work with the keyboard alone, and a screen reader hears which point is
   open. Warning text and alarm severities are easier to read.
 

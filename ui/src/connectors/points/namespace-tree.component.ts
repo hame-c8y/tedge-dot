@@ -1,13 +1,15 @@
 import { Component, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { CoreModule } from '@c8y/ngx-components';
 
-import { type NamespaceIndex, type NamespaceNode, type TreeRow, treeRows, visibleNodes } from '../../shared/namespace-file';
-import { type Selection, checkState, pointKeysTaken, toggleNode } from '../../shared/namespace-points';
+import { type NamespaceIndex, type NamespaceNode, type TreeRow, treeRows, visibleNodes, whyNoPoints } from '../../shared/namespace-file';
+import { type Selection, checkState, pointKeysOf, pointKeysTaken, toggleNode } from '../../shared/namespace-points';
 
 /**
- * A namespace file's tree, searchable. In `pick` mode a node with points is picked, as Browse in
- * a point's drawer does; in `check` mode nodes are ticked, as Add device's Browse server does, with
- * the namespace picker's selection rules.
+ * A namespace file's tree, searchable. In `pick` mode a node that gives a point is picked, as
+ * Browse in a point's drawer does; in `check` mode nodes are ticked, as Add device's Browse server
+ * does, with the namespace picker's selection rules. A click on any other node with nodes below it,
+ * such as a folder, opens or closes it. A variable or method without a point says why, as in the
+ * namespace picker.
  */
 @Component({
   selector: 'tdot-namespace-tree',
@@ -23,7 +25,7 @@ import { type Selection, checkState, pointKeysTaken, toggleNode } from '../../sh
         @let node = nodeOf(row.id);
         <li role="treeitem" class="d-flex a-i-center p-t-4 p-b-4" [attr.aria-level]="row.depth + 1" [attr.aria-expanded]="row.hasChildren ? row.expanded : null" [style.padding-left.px]="row.depth * 16">
           @if (row.hasChildren) {
-            <button type="button" class="btn-clean m-r-4" [attr.aria-label]="(row.expanded ? 'Close' : 'Open') | translate" (click)="toggle(row)">
+            <button type="button" class="btn-clean m-r-4" [attr.aria-label]="((row.expanded ? 'Close' : 'Open') | translate) + ' ' + nameOf(row.id)" (click)="toggle(row)">
               <i [c8yIcon]="row.expanded ? 'chevron-down' : 'chevron-right'"></i>
             </button>
           } @else {
@@ -38,14 +40,17 @@ import { type Selection, checkState, pointKeysTaken, toggleNode } from '../../sh
           <button
             type="button"
             class="btn-clean text-left flex-grow text-truncate"
-            [class.text-muted]="!takes(row.id)"
+            [class.text-muted]="!takes(row.id) && !row.hasChildren"
             [class.text-bold]="row.id === picked()"
             [attr.aria-current]="row.id === picked() ? 'true' : null"
-            [disabled]="mode() === 'pick' && !takes(row.id)"
-            (click)="mode() === 'pick' ? pick.emit(row.id) : row.hasChildren && toggle(row)"
+            [disabled]="!canPick(row.id) && !row.hasChildren"
+            (click)="canPick(row.id) ? choose(row.id) : toggle(row)"
           >
-            {{ node?.display_name || node?.browse_name || row.id }}
+            {{ nameOf(row.id) }}
           </button>
+          @if (node && whyNoPoints(node); as why) {
+            <i c8yIcon="ban" class="text-muted m-l-8" role="img" [title]="why" [attr.aria-label]="why"></i>
+          }
           <small class="text-muted text-nowrap m-l-8">{{ node?.datatype }}{{ node && writable(node) ? ' · writable' : '' }}</small>
         </li>
       } @empty {
@@ -55,13 +60,15 @@ import { type Selection, checkState, pointKeysTaken, toggleNode } from '../../sh
   `,
 })
 export class NamespaceTreeComponent {
+  readonly whyNoPoints = whyNoPoints;
   readonly index = input.required<NamespaceIndex>();
   readonly mode = input<'pick' | 'check'>('pick');
   /** Pick mode: the picked node. */
   readonly picked = input<string>();
   /** Check mode: the checked point keys. */
   readonly selection = input<Selection>(new Map());
-  readonly pick = output<string>();
+  /** Pick mode: the node picked, or undefined when a search hides it. */
+  readonly pick = output<string | undefined>();
   readonly selectionChange = output<Map<string, object>>();
 
   readonly term = signal('');
@@ -83,6 +90,18 @@ export class NamespaceTreeComponent {
         this.collapsed.set(new Set());
       });
     });
+    // A search that hides the picked node: Use node would take one nobody sees.
+    effect(() => {
+      const picked = this.picked();
+      if (picked && this.visible()?.has(picked) === false) {
+        this.pick.emit(undefined);
+      }
+    });
+  }
+
+  nameOf(id: string): string {
+    const node = this.nodeOf(id);
+    return node?.display_name || node?.browse_name || id;
   }
 
   nodeOf(id: string): NamespaceNode | undefined {
@@ -91,6 +110,19 @@ export class NamespaceTreeComponent {
 
   takes(id: string): boolean {
     return pointKeysTaken(this.index(), id).length > 0;
+  }
+
+  /** Whether a click on the node's name picks or ticks it: one that gives points itself, not one above such nodes. */
+  canPick(id: string): boolean {
+    return pointKeysOf(this.index(), id).length > 0;
+  }
+
+  choose(id: string): void {
+    if (this.mode() === 'pick') {
+      this.pick.emit(id);
+    } else {
+      this.check(id);
+    }
   }
 
   stateOf(id: string) {

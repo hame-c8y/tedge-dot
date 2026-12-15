@@ -1,10 +1,12 @@
 /**
- * The namespace files a device's points can come from: the scans of the protocol, those of the
- * device's endpoint first, newest first (design.md "Add device", Browse server).
+ * The namespace files a device's or library's points can come from: the scans of the protocol,
+ * those of the device's endpoint first, newest first (design.md "Add device", Browse server, and
+ * "The point's drawer", Browse).
  *
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
 import { getAt, setAt, type Config } from '../generated/config-builder';
+import { referencedLibraries } from './libraries';
 import { scanProtocol } from './namespace-context';
 import type { NamespaceMetadata } from './namespace-file';
 import { translatePoint } from './namespace-points';
@@ -21,7 +23,7 @@ export interface ScanChoice {
   name: string;
   endpoint: string;
   scannedAt?: string;
-  /** Whether the scan is of the device's endpoint. */
+  /** Whether the scan is of an endpoint asked for. */
   matches: boolean;
 }
 
@@ -31,20 +33,42 @@ export function sameEndpoint(a: string | undefined, b: string | undefined): bool
   return !!a && !!b && norm(a) === norm(b);
 }
 
-/** The scans of `protocol`, those of `endpoint` first, each group newest first. */
-export function scanChoices(stored: readonly StoredScan[], protocol: string, endpoint: string | undefined): ScanChoice[] {
+/**
+ * The scans of `protocol`: those of the first of `endpoints` first, then of the second and so on,
+ * then the others, each group newest first. With `gatewayId`, a scan another gateway made matches
+ * no endpoint: the same address can be another server there. A file uploaded by hand names none.
+ */
+export function scanChoices(stored: readonly StoredScan[], protocol: string, endpoints: readonly string[], gatewayId?: string): ScanChoice[] {
   const time = (s: StoredScan) => s.meta?.scannedAt ?? s.lastUpdated ?? '';
+  const rank = (s: StoredScan) => {
+    const elsewhere = gatewayId !== undefined && s.meta?.gatewayId !== undefined && s.meta.gatewayId !== gatewayId;
+    const at = elsewhere ? -1 : endpoints.findIndex(e => sameEndpoint(s.meta?.endpoint, e));
+    return at < 0 ? endpoints.length : at;
+  };
   return stored
     .filter(s => scanProtocol(s.meta) === protocol)
-    .map(s => ({ s, matches: sameEndpoint(s.meta?.endpoint, endpoint) }))
-    .sort((a, b) => Number(b.matches) - Number(a.matches) || time(b.s).localeCompare(time(a.s)))
-    .map(({ s, matches }) => ({
+    .map(s => ({ s, at: rank(s) }))
+    .sort((a, b) => a.at - b.at || time(b.s).localeCompare(time(a.s)))
+    .map(({ s, at }) => ({
       id: s.id,
       name: s.meta?.device ?? s.meta?.productName ?? s.id,
       endpoint: s.meta?.endpoint ?? '',
       scannedAt: s.meta?.scannedAt ?? s.lastUpdated,
-      matches,
+      matches: at < endpoints.length,
     }));
+}
+
+/**
+ * The endpoints of the devices that use the library `name` of `protocol`, in the order of the
+ * connector files `configs` and their devices, without repeats.
+ */
+export function endpointsUsing(configs: readonly Config[], protocol: string | undefined, name: string): string[] {
+  const devices = configs
+    .filter(c => c['connector']?.['protocol'] === protocol)
+    .flatMap(c => (Array.isArray(c['device']) ? (c['device'] as Config[]) : []))
+    .filter(d => referencedLibraries({ device: [d] }).includes(name));
+  const endpoints = devices.map(d => d['protocol_address']?.['endpoint']);
+  return [...new Set(endpoints.filter((e): e is string => typeof e === 'string' && e !== ''))];
 }
 
 /**

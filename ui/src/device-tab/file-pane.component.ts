@@ -12,11 +12,11 @@ import { FileEditorComponent } from '../connectors/file-editor.component';
 import type { DeviceForFile } from '../connectors/connector-form.component';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import type { Draft } from '../shared/drafts';
-import { installedOf } from '../shared/file-changes';
+import { type VersionChanges, installedOf, versionChanges } from '../shared/file-changes';
 import { type FileCheckOptions, checkFile } from '../shared/file-checks';
 import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash, versionWarnings } from '../shared/gateway-checks';
 import type { GatewayFile } from '../shared/gateway-files';
-import { type Confirmation, type InstallResult, type Step, install } from '../shared/install-flow';
+import { type Confirmation, type InstallResult, type Step, followPending, install } from '../shared/install-flow';
 import { measurementChanges } from '../shared/measurement-changes';
 import { readFailure } from '../shared/missing-file';
 import { fileOfType } from '../shared/naming';
@@ -28,10 +28,13 @@ import { AddFileComponent } from './add-file.component';
 import { ConfirmInstallComponent } from './confirm-install.component';
 import { ReplaceEntryComponent } from './replace-entry.component';
 import { DiffViewComponent } from './diff-view.component';
-import { GatewayFilesService, type HistoryEntry, keyOf } from './gateway-files.service';
+import { GatewayFilesService, HISTORY_SIZE, type HistoryEntry, keyOf } from './gateway-files.service';
 import { fullTime, stepLabel, statusLabel } from './labels';
 
 type View = 'form' | 'toml' | 'changes' | 'history';
+
+/** How long a step may run before the pane says that it waits for the gateway, in milliseconds. */
+const SLOW_AFTER = 15_000;
 
 /**
  * The selected file of a gateway's OT connectors tab: its status, path and service, the editor's
@@ -46,7 +49,7 @@ type View = 'form' | 'toml' | 'changes' | 'history';
     <div class="card-header separator d-flex a-i-center gap-8 flex-wrap">
       <i [c8yIcon]="f.file.kind === 'library' ? 'list' : 'plug'" class="text-muted"></i>
       <div class="card-title text-truncate m-r-8">{{ f.file.name }}.toml</div>
-      <span class="text-muted small text-truncate">{{ f.file.type }}</span>
+      <span class="tdot-type text-muted small text-truncate" [title]="f.file.type">{{ f.file.type }}</span>
       <div class="m-l-auto d-flex a-i-center gap-8">
         <div class="btn-group btn-group-sm" role="group" [attr.aria-label]="'View' | translate">
           @for (v of views; track v.id) {
@@ -111,16 +114,20 @@ type View = 'form' | 'toml' | 'changes' | 'history';
         </ol>
         @if (result()?.kind === 'pending') {
           <p class="text-muted small m-t-8 m-b-0">{{ pendingNote() | translate }}</p>
+        } @else if (running() && offline()) {
+          <p class="text-muted small m-t-8 m-b-0">{{ 'Waiting for the gateway to connect.' | translate }}</p>
+        } @else if (slow()) {
+          <p class="text-muted small m-t-8 m-b-0">{{ 'Waiting for the gateway.' | translate }}</p>
         }
       </div>
     }
 
     <!-- Status, path and service scroll away with the form, leaving it the pane's height. -->
-    <div class="inner-scroll flex-grow">
+    <div class="inner-scroll flex-grow" #scroller>
       <div class="tdot-facts p-16 separator-bottom">
         <div>
           <p class="text-label-small m-b-4">{{ 'Status' | translate }}</p>
-          <div class="d-flex a-i-center gap-8">
+          <div class="d-flex flex-wrap a-i-center text-nowrap tdot-status">
             <span>{{ paneStatus() }}</span>
             @if (f.status.kind === 'written') {
               <a class="small" [routerLink]="['/device', device().id, 'child-devices']">{{ 'Check data' | translate }}</a>
@@ -154,15 +161,21 @@ type View = 'form' | 'toml' | 'changes' | 'history';
           </div>
         }
       </div>
-      <div class="p-16">
+      <div class="p-16 tdot-body">
         @if (offline(); as since) {
-          <div class="alert alert-warning" role="status">{{ 'Offline since' | translate }} {{ since }}</div>
+          <div class="alert alert-warning" role="status">{{ 'Gateway offline since' | translate }} {{ since }}</div>
         }
         @for (w of versionNotes(); track w) {
           <div class="alert alert-warning" role="status">{{ w }}</div>
         }
         @if (f.status.kind === 'new') {
           <div class="alert alert-info" role="status">{{ f.file.type }} {{ 'is new on this gateway. Install declares it first.' | translate }}</div>
+        }
+        @if (serviceClash(); as other) {
+          <div class="alert alert-danger" role="alert">
+            {{ 'Service name used by' | translate }} {{ other }}.toml
+            <button type="button" class="btn btn-default btn-sm m-l-8" (click)="useOwnServiceName()">{{ 'Use' | translate }} {{ ownServiceName() }}</button>
+          </div>
         }
         @if (handedNote(); as note) {
           <div class="alert alert-info" role="status">{{ note }}</div>
@@ -178,35 +191,72 @@ type View = 'form' | 'toml' | 'changes' | 'history';
           @switch (view()) {
             @case ('changes') {
               @if (before() === text()) {
-                <p class="text-muted">{{ 'No changes' | translate }}</p>
+                <p class="m-b-0">
+                  <span class="text-muted m-r-8">{{ 'Nothing to install' | translate }}</span>
+                  <button type="button" class="btn btn-link p-0" (click)="show('history')">{{ 'Show history' | translate }}</button>
+                </p>
               } @else {
-                <tdot-diff-view [before]="before()" [after]="text()" />
+                <tdot-diff-view class="tdot-fill" [before]="before()" [after]="text()" />
               }
             }
             @case ('history') {
-              <div class="d-flex gap-16">
-                <ul class="list-unstyled m-b-0" style="min-width: 160px">
-                  @for (h of history(); track h.id) {
+              <div class="tdot-history">
+                <ul class="list-unstyled m-b-0 flex-no-shrink">
+                  @for (h of shownHistory(); track h.id) {
                     <li>
-                      <button type="button" class="btn btn-link p-0" [class.text-bold]="h.id === historyPick()?.id" (click)="pickHistory(h)">{{ time(h.time) }}</button>
+                      <button
+                        type="button"
+                        class="btn btn-link p-0"
+                        [class.text-bold]="h.id === historyPick()?.id"
+                        [attr.aria-current]="h.id === historyPick()?.id ? 'true' : null"
+                        (click)="pickHistory(h)"
+                      >
+                        {{ time(h.time) }}
+                      </button>
                     </li>
                   } @empty {
                     <li class="text-muted">{{ (history() ? 'No snapshots' : 'Loading') | translate }}</li>
                   }
                 </ul>
                 @if (historyPick(); as h) {
-                  <div class="flex-grow min-width-0">
+                  <div class="tdot-version" #version>
                     <div class="d-flex a-i-center m-b-8">
-                      <span class="text-muted small">{{ time(h.time) }}</span>
-                      <button type="button" class="btn btn-default btn-sm m-l-auto" [disabled]="historyText() === undefined" (click)="loadHistory()">{{ 'Load' | translate }}</button>
+                      <strong>{{ time(h.time) }}</strong>
+                      <button type="button" class="btn btn-default btn-sm m-l-auto" [disabled]="historyText() === undefined" (click)="loadHistory()">{{ 'Open in editor' | translate }}</button>
                     </div>
-                    <pre class="tdot-pre">{{ maskedHistory() }}</pre>
+                    <div class="m-b-16" role="status">
+                      @if (versionChanges(); as v) {
+                        @if (v.note) {
+                          <p class="text-muted m-b-0">{{ v.note | translate }}</p>
+                        } @else {
+                          <p class="text-label-small m-b-4">{{ 'Changed since the version before' | translate }}</p>
+                          <ul class="list-unstyled m-b-0">
+                            @for (c of v.changes; track c.id) {
+                              <li class="m-b-4">
+                                <strong class="text-break-word">{{ c.title }}</strong>
+                                @for (d of c.details; track $index) {
+                                  <div class="text-break-word">{{ d }}</div>
+                                }
+                              </li>
+                            }
+                          </ul>
+                        }
+                      } @else {
+                        <p class="text-muted m-b-0">{{ 'Loading' | translate }}</p>
+                      }
+                    </div>
+                    @if (historyText() !== undefined) {
+                      <div class="tdot-text">
+                        <pre tabindex="0" [attr.aria-label]="f.file.name + '.toml, ' + time(h.time)">{{ maskedHistory() }}</pre>
+                      </div>
+                    }
                   </div>
                 }
               </div>
             }
             @default {
               <tdot-file-editor
+                [class.tdot-fill]="view() === 'toml'"
                 [kind]="f.file.kind"
                 [text]="text()"
                 (textChange)="onText($event)"
@@ -220,6 +270,7 @@ type View = 'form' | 'toml' | 'changes' | 'history';
                 [checkOptions]="checkOptions()"
                 [gateway]="device().id ? device() : undefined"
                 [gatewayFiles]="connectorFiles()"
+                [libraryEndpoints]="libraryEndpoints()"
                 [canAddEntries]="canAdd"
                 (pointsFromNamespace)="fromNamespace($event)"
                 [openDevice]="openDevice()"
@@ -230,20 +281,12 @@ type View = 'form' | 'toml' | 'changes' | 'history';
             }
           }
         } @else if (f.status.kind === 'missing') {
-          <div class="alert alert-warning" role="status">
-            <strong>{{ 'Not on gateway' | translate }}</strong>
-            <code class="m-l-8">{{ f.file.path }}</code>
-            <button type="button" class="btn btn-default btn-sm m-l-8" (click)="startFile()">{{ 'Start from' | translate }}…</button>
-          </div>
+          <c8y-ui-empty-state [icon]="'file-text'" [title]="'Not on gateway' | translate" [subtitle]="'Declared, but no file at this path' | translate" [horizontal]="true">
+            <p class="m-b-0"><code style="word-break: break-all">{{ f.file.path }}</code></p>
+            <button type="button" class="btn btn-primary m-t-8" (click)="startFile()">{{ 'Create file' | translate }}</button>
+          </c8y-ui-empty-state>
         } @else {
           <c8y-ui-empty-state [icon]="'file-text'" [title]="emptyTitle() | translate" [horizontal]="true"></c8y-ui-empty-state>
-        }
-
-        @if (serviceClash(); as other) {
-          <div class="alert alert-danger m-t-8 m-b-0" role="alert">
-            {{ 'Service name used by' | translate }} {{ other }}.toml
-            <button type="button" class="btn btn-default btn-sm m-l-8" (click)="useOwnServiceName()">{{ 'Use' | translate }} {{ ownServiceName() }}</button>
-          </div>
         }
       </div>
     </div>
@@ -293,12 +336,19 @@ type View = 'form' | 'toml' | 'changes' | 'history';
           </div>
         </ng-template>
       }
-      <div class="m-l-auto">
+      <!-- On a narrow screen the reason takes a line above the buttons. -->
+      <div class="m-l-auto d-flex flex-wrap a-i-center j-c-end gap-8">
         @if (otherInstall(); as other) {
-          <span class="text-muted small m-r-8">{{ 'Installing' | translate }} {{ other }}.toml</span>
+          <span class="text-muted small">{{ 'Installing' | translate }} {{ other }}.toml</span>
+        } @else if (problemsText(); as problems) {
+          <button type="button" class="btn btn-link btn-sm p-0 text-danger" (click)="showProblems()">
+            <i c8yIcon="exclamation-circle"></i> {{ problems }}
+          </button>
         }
-        <button class="btn btn-default" type="button" [disabled]="!f.draft || running()" (click)="discard()">{{ 'Discard' | translate }}</button>
-        <button class="btn btn-primary" type="button" [class.btn-pending]="running()" [disabled]="!canInstall()" (click)="install()">{{ 'Install' | translate }}</button>
+        <div class="text-nowrap">
+          <button class="btn btn-default" type="button" [disabled]="!f.draft || running()" (click)="discard()">{{ 'Discard' | translate }}</button>
+          <button class="btn btn-primary" type="button" [class.btn-pending]="running()" [disabled]="!canInstall()" (click)="install()">{{ 'Install' | translate }}</button>
+        </div>
       </div>
     </div>
   `,
@@ -309,7 +359,6 @@ type View = 'form' | 'toml' | 'changes' | 'history';
         flex-direction: column;
         min-height: 0;
         height: 100%;
-        --tdot-editor-height: max(320px, calc(100vh - 520px));
       }
       :host > .card-header,
       :host > .tdot-steps-panel,
@@ -321,11 +370,50 @@ type View = 'form' | 'toml' | 'changes' | 'history';
         min-height: 0;
         overflow: auto;
       }
+      /* The type gives way first, so the view buttons keep their line when Changes gets its number. */
+      .tdot-type {
+        flex: 1 1 88px;
+        min-width: 0;
+      }
+      /* The TOML view, the diff and a version's text take the room that is left in the pane, with
+         a minimum height. When that applies, the pane scrolls. */
+      :host > .inner-scroll,
+      .tdot-body,
+      .tdot-version {
+        display: flex;
+        flex-direction: column;
+      }
+      .tdot-facts {
+        flex-shrink: 0;
+      }
+      .tdot-body {
+        flex: 1 0 auto;
+      }
+      .tdot-history {
+        display: flex;
+        flex: 1 0 auto;
+        gap: 24px;
+      }
+      .tdot-version {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+      .tdot-text {
+        flex: 1 0 var(--tdot-editor-min-height, 240px);
+        position: relative;
+      }
+      .tdot-text > pre {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        overflow: auto;
+      }
       /* Below md the page scrolls, not the pane, and Discard and Install stay at the bottom of
          the screen. */
       @media (max-width: 991px) {
         :host {
           height: auto;
+          --tdot-editor-min-height: max(320px, 60vh);
         }
         :host > .inner-scroll {
           overflow: visible;
@@ -337,8 +425,12 @@ type View = 'form' | 'toml' | 'changes' | 'history';
         :host > .card-footer {
           position: sticky;
           bottom: 0;
-          z-index: 10;
+          z-index: 20; /* above the points table's header, which Codex puts at 15 */
           background-color: var(--c8y-component-background-default, var(--c8y-root-component-background-default));
+        }
+        /* Above the footer, also when that has two lines. */
+        :host ::ng-deep .tdot-checks {
+          scroll-margin-bottom: 112px;
         }
       }
       /* On a phone the view buttons and More share one line. */
@@ -347,9 +439,20 @@ type View = 'form' | 'toml' | 'changes' | 'history';
           padding-left: 8px;
           padding-right: 8px;
         }
+        .tdot-history {
+          flex-direction: column;
+        }
+        .tdot-version {
+          flex: 1 0 auto;
+          scroll-margin-top: 80px;
+        }
       }
       /* On the narrowest screens, the number is only beside Install, which stays in view there. */
       @media (max-width: 359px) {
+        .btn-group-sm > .btn {
+          padding-left: 4px;
+          padding-right: 4px;
+        }
         .btn-group-sm > .btn > .badge {
           display: none !important; /* Codex's badge is !important, too. */
         }
@@ -357,8 +460,15 @@ type View = 'form' | 'toml' | 'changes' | 'history';
       .tdot-facts {
         display: flex;
         flex-wrap: wrap;
-        column-gap: 48px;
+        column-gap: 32px;
         row-gap: 12px;
+      }
+      /* The status changes during an install: with a width of its own, the others stay where they are. */
+      .tdot-facts > :first-child {
+        flex: 0 1 352px;
+      }
+      .tdot-status {
+        column-gap: 8px;
       }
       .tdot-steps {
         display: flex;
@@ -366,14 +476,14 @@ type View = 'form' | 'toml' | 'changes' | 'history';
         column-gap: 32px;
         row-gap: 8px;
       }
+      /* Stretched to a step's two lines, the spinner would circle around its box. */
+      .tdot-steps i {
+        align-self: flex-start;
+      }
       .tdot-changes {
         max-height: 40vh;
         overflow: auto;
         outline: none;
-      }
-      .tdot-pre {
-        max-height: var(--tdot-editor-height);
-        overflow: auto;
       }
     `,
   ],
@@ -418,9 +528,19 @@ export class FilePaneComponent {
   readonly text = signal('');
   /** This file's install from the tab, kept by the service while another file is selected. */
   private readonly installRun = computed(() => this.files.installs().get(this.file().file.type));
-  readonly steps = computed<Step[]>(() => this.installRun()?.steps ?? []);
-  readonly result = computed<InstallResult | undefined>(() => this.installRun()?.result);
+  private readonly followed = computed(() => followPending(this.installRun()?.steps ?? [], this.installRun()?.result, this.files.operations()));
+  readonly steps = computed<Step[]>(() => this.followed().steps);
+  readonly result = computed<InstallResult | undefined>(() => this.followed().result);
   readonly running = computed(() => !!this.installRun()?.running);
+  /** Install's question is open: the install waits for the user, not for the gateway. */
+  private readonly asking = signal(false);
+  /** The step that runs, with how far it is: one that stays the same waits for the gateway. */
+  private readonly runningStep = computed(() => {
+    const step = this.running() && !this.asking() ? this.steps().find(s => s.state === 'running') : undefined;
+    return step && `${this.file().file.type} ${step.id} ${step.detail ?? ''}`;
+  });
+  /** The gateway takes long: Cumulocity reports one that just went offline as available for up to an hour. */
+  readonly slow = signal(false);
   readonly startedAt = computed(() => {
     const started = this.installRun()?.started;
     return started ? fullTime(started) : undefined;
@@ -448,8 +568,12 @@ export class FilePaneComponent {
   /** The gateway's reason when the newest operation of the file is a read that failed. */
   readonly readFailed = computed(() => readFailure(this.files.operations(), this.file().file.type));
   readonly history = signal<HistoryEntry[] | undefined>(undefined);
+  readonly shownHistory = computed(() => this.history()?.slice(0, HISTORY_SIZE));
   readonly historyPick = signal<HistoryEntry | undefined>(undefined);
+  /** The picked version's text; undefined while it loads, and when it can't be read. */
   readonly historyText = signal<string | undefined>(undefined);
+  /** What changed in the picked version; undefined while it and the one before it load. */
+  readonly versionChanges = signal<VersionChanges | undefined>(undefined);
 
   readonly device = this.files.device;
   /** The gateway's content of the file, once loaded. */
@@ -480,6 +604,8 @@ export class FilePaneComponent {
       .files()
       .flatMap(f => (f.file.kind === 'connector' ? [{ name: f.file.name, protocol: this.files.protocolOfFile(f), devices: this.files.devicesOfFile(f) }] : []))
   );
+  /** A library's: the servers of the devices here that use it. */
+  readonly libraryEndpoints = computed(() => this.files.endpointsOfLibrary(this.file()));
   /** The device the form opens with, once: Add device put it in this file from another one. */
   readonly openDevice = computed(() => {
     const open = this.files.openDevice();
@@ -522,12 +648,17 @@ export class FilePaneComponent {
     if (r?.kind === 'pending') return gettext('Install pending');
     return gettext('Installed');
   });
-  readonly visibleSteps = computed(() => this.steps().filter(s => !(s.id === 'libraries' && s.state === 'skipped')));
+  /** Without libraries there is no step for them; a send the gateway picked up later isn't read back. */
+  readonly visibleSteps = computed(() =>
+    this.steps().filter(s => !(s.id === 'libraries' && s.state === 'skipped') && !(s.id === 'readBack' && s.state === 'waiting' && this.result()?.kind === 'written'))
+  );
   /** A pending send runs when the gateway connects; a pending library's leaves the file unsent. */
   readonly pendingNote = computed(() =>
     this.steps().some(s => s.id === 'libraries' && s.state === 'pending')
       ? gettext('Install again once the gateway has the libraries.')
-      : gettext('Runs when the gateway connects.')
+      : this.steps().some(s => s.id === 'send' && s.state === 'waiting')
+        ? gettext('The gateway has the libraries. Install again.')
+        : gettext('Runs when the gateway connects.')
   );
   readonly canInstall = computed(() => {
     const f = this.file();
@@ -540,12 +671,27 @@ export class FilePaneComponent {
       !this.serviceClash()
     );
   });
+  /** Why Install is disabled, beside it: the problems themselves stand below the file's content. */
+  readonly problemsText = computed(() => {
+    const n = this.checks().syntax ? 1 : this.checks().fields.length;
+    return this.file().draft && n ? `${n} ${n === 1 ? 'problem' : 'problems'}` : '';
+  });
   readonly maskedHistory = computed(() => maskSecrets(this.historyText() ?? ''));
 
+  private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
+  private readonly version = viewChild<ElementRef<HTMLElement>>('version');
   private lastType?: string;
   private lastSentUrl?: string;
 
   constructor() {
+    effect(onCleanup => {
+      const step = this.runningStep();
+      this.slow.set(false);
+      if (step) {
+        const timer = setTimeout(() => this.slow.set(true), SLOW_AFTER);
+        onCleanup(() => clearTimeout(timer));
+      }
+    });
     // Another file, or its content arriving: the editor shows the draft, else the gateway's file.
     effect(() => {
       const f = this.file();
@@ -554,6 +700,7 @@ export class FilePaneComponent {
         if (f.file.type !== this.lastType) {
           this.lastType = f.file.type;
           this.view.set('form');
+          this.scroller()?.nativeElement.scrollTo({ top: 0 });
           this.history.set(undefined);
           this.historyPick.set(undefined);
           this.requested.set(undefined);
@@ -584,17 +731,25 @@ export class FilePaneComponent {
     });
   }
 
+  /** The list of problems, which the form and the TOML view have at their end. */
+  showProblems(): void {
+    if (this.view() !== 'toml') {
+      this.view.set('form');
+    }
+    setTimeout(() => this.scroller()?.nativeElement.querySelector('.tdot-checks')?.scrollIntoView({ block: 'nearest' }));
+  }
+
   focusChanges(): void {
     setTimeout(() => this.changesRegion()?.nativeElement.focus({ preventScroll: true }));
   }
 
   show(view: View): void {
     this.view.set(view);
-    if (view === 'history' && !this.history()) {
-      void this.files.history(this.file().file.type).then(
-        h => this.history.set(h),
-        () => this.history.set([])
-      );
+    if (view === 'history') {
+      // Each time: an install or a sync since the last time has a snapshot of its own.
+      const type = this.file().file.type;
+      const loaded = (entries: HistoryEntry[]) => this.file().file.type === type && this.history.set(entries);
+      void this.files.history(type).then(loaded, () => loaded(this.history() ?? []));
     }
   }
 
@@ -778,19 +933,39 @@ export class FilePaneComponent {
   async pickHistory(h: HistoryEntry): Promise<void> {
     this.historyPick.set(h);
     this.historyText.set(undefined);
-    const text = await this.files.snapshotText(h.id);
+    this.versionChanges.set(undefined);
+    const all = this.history() ?? [];
+    const older = all[all.findIndex(e => e.id === h.id) + 1];
+    const [text, before] = await Promise.all([this.files.snapshotText(h.id), older ? this.files.snapshotText(older.id) : undefined]);
     if (this.historyPick()?.id === h.id) {
       this.historyText.set(text);
+      this.versionChanges.set(versionChanges(text, older ? { text: before } : undefined));
+      // On a phone the version is below the dates, often out of view.
+      if (matchMedia('(max-width: 767px)').matches) {
+        setTimeout(() => this.version()?.nativeElement.scrollIntoView({ block: 'start' }));
+      }
     }
   }
 
-  loadHistory(): void {
+  /** The picked version becomes the file's change, after a question when it replaces another one. */
+  async loadHistory(): Promise<void> {
+    const f = this.file();
     const text = this.historyText();
-    if (text !== undefined) {
-      this.onText(text);
-      this.setOrigin({});
-      this.view.set('changes');
+    if (text === undefined) {
+      return;
     }
+    if (f.draft && f.draft.text !== text) {
+      const ok = await this.modal
+        .confirm(gettext('Replace changes?'), `${f.file.name}.toml`, Status.WARNING, { ok: gettext('Replace'), cancel: gettext('Cancel') })
+        .then(r => r !== false)
+        .catch(() => false);
+      if (!ok || this.file().file.type !== f.file.type) {
+        return;
+      }
+    }
+    this.onText(text);
+    this.setOrigin({});
+    this.view.set('changes');
   }
 
   /** Not on the gateway: give the file content, from Add file's starts. */
@@ -833,14 +1008,15 @@ export class FilePaneComponent {
 
   /** The one question of the install of `fileName`. */
   private confirm(fileName: string, question: Confirmation): Promise<boolean> {
-    return new Promise(resolve => {
+    this.asking.set(true);
+    return new Promise<boolean>(resolve => {
       const ref = this.bsModal.show(ConfirmInstallComponent, {
         initialState: { fileName, question, answer: resolve },
         class: 'modal-lg',
         ignoreBackdropClick: true,
       });
       ref.onHidden?.subscribe(() => resolve(false));
-    });
+    }).finally(() => this.asking.set(false));
   }
 
   /**

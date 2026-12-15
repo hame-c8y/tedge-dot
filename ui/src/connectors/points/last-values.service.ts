@@ -46,12 +46,20 @@ export const LAST_VALUES_PROVIDERS = [
 const STATES_AT_A_TIME = 6;
 
 /**
+ * The gateway registers a new device some seconds after it took the file: the seconds between the
+ * tries to find it. After the last one, showing the device asks again.
+ */
+const REGISTERING = [2, 3, 5, 10, 20, 20];
+
+/**
  * The last values of a connector file's devices, read from Cumulocity with last-values.ts
  * (design.md "Last values"), for the form that provides it. With a gateway, the shown device is
  * read in full (its managed object with latest values, else its recent measurements; its alarms,
  * events and method calls) and followed with realtime notifications until another device is
  * shown or the form closes. The other devices' managed objects are read once each, six at a time,
- * for the states the tabs and the list show. Nothing polls, and nothing is written.
+ * for the states the tabs and the list show. A device the gateway hasn't registered is asked for
+ * again when it is shown, and a few times after an install. Nothing else polls, and nothing is
+ * written.
  */
 @Injectable()
 export class LastValuesService {
@@ -72,12 +80,18 @@ export class LastValuesService {
   private readonly childIds = new Map<string, Promise<string | undefined>>();
   private readonly stateRead = new Set<string>();
   private shown?: string;
+  /** The file's devices. */
+  private names: readonly string[] = [];
+  private registering?: ReturnType<typeof setTimeout>;
   private live = new Subscription();
   /** Counts the shown devices, so that a read for one shown before is dropped. */
   private showing = 0;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.live.unsubscribe());
+    inject(DestroyRef).onDestroy(() => {
+      this.live.unsubscribe();
+      clearTimeout(this.registering);
+    });
   }
 
   /** What to read: the gateway, the file's device names and the shown device. Without a gateway, nothing. */
@@ -89,20 +103,51 @@ export class LastValuesService {
     if (!id) {
       return;
     }
+    this.names = names;
     if (shown !== this.shown) {
-      this.shown = shown;
-      this.live.unsubscribe();
-      this.live = new Subscription();
-      if (shown) {
-        void this.follow(shown, ++this.showing);
-      }
+      this.show(shown);
     }
     void this.readStates(names.filter(n => n && n !== shown && !this.stateRead.has(n)));
+  }
+
+  /** The gateway took the file: its new devices are asked for until they are registered. */
+  installed(tries: readonly number[] = REGISTERING): void {
+    clearTimeout(this.registering);
+    const [seconds, ...later] = tries;
+    if (seconds === undefined) {
+      return;
+    }
+    this.registering = setTimeout(() => {
+      const missing = this.names.filter(n => this.known().get(n) === false);
+      if (!missing.length) {
+        return;
+      }
+      if (this.shown && missing.includes(this.shown)) {
+        this.show(this.shown);
+      }
+      const others = missing.filter(n => n !== this.shown);
+      others.forEach(n => this.childIds.delete(n));
+      void this.readStates(others);
+      this.installed(later);
+    }, seconds * 1000);
+  }
+
+  private show(name: string | undefined): void {
+    this.shown = name;
+    this.live.unsubscribe();
+    this.live = new Subscription();
+    if (name) {
+      if (this.known().get(name) === false) {
+        this.childIds.delete(name);
+      }
+      void this.follow(name, ++this.showing);
+    }
   }
 
   private reset(gatewayId: string | undefined): void {
     this.live.unsubscribe();
     this.live = new Subscription();
+    clearTimeout(this.registering);
     this.gatewayId = gatewayId;
     this.serial = undefined;
     this.childIds.clear();

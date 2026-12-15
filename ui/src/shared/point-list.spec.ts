@@ -1,6 +1,6 @@
 import { emitToml, newConfig, parseToml, type Config } from '../generated/config-builder';
 import { alarmsOf, eventsOf, kindsOf } from './point-meta';
-import { LIST_COLUMNS, type ListRow, canList, exportPointList, listAddress, listTemplate, modbusRegister, parsePointList } from './point-list';
+import { LIST_COLUMNS, type ListRow, canList, exportPointList, leaveOutTaken, listAddress, listTemplate, modbusRegister, parsePointList } from './point-list';
 import { validateConnectorFile } from './validation';
 
 /** Cells as a spreadsheet copies them: tab-separated lines. */
@@ -460,6 +460,27 @@ describe('parsePointList: OPC UA and SNMP', () => {
       expect(config['device'][0]['point'].length).toBeGreaterThan(2);
       expect(validateConnectorFile(emitToml(config)).fields).toEqual([]);
     }
+  });
+});
+
+describe('leaveOutTaken', () => {
+  const rows = () =>
+    rowsOf(tsv(['Point', 'Address', 'Type'], ['flow', '40001', 'uint16'], ['speed', '40002', 'uint16'], ['bad', 'x', 'uint16'], ['flow', '40003', 'uint16']));
+
+  it('leaves out a point whose id the device has, with the reason', () => {
+    const left = leaveOutTaken(rows(), new Set(['flow']), 'Already on the device');
+    expect(left[0]).toMatchObject({ line: 2, reason: 'Already on the device' });
+    expect(left[0]).not.toHaveProperty('point');
+    expect(left[1]).toEqual(rows()[1]);
+  });
+
+  it('keeps the reason of a row that is left out anyway', () => {
+    const left = leaveOutTaken(rows(), new Set(['flow', 'bad']), 'Already on the device');
+    expect(reasonsOf(left)).toEqual(['Already on the device', undefined, 'Not a register number or table and address', 'Same point as line 2']);
+  });
+
+  it('changes nothing when no id is taken', () => {
+    expect(leaveOutTaken(rows(), new Set(['other']), 'Already on the device')).toEqual(rows());
   });
 });
 

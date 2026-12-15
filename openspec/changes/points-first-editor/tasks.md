@@ -108,3 +108,29 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 - [x] 14.4 `doc/c8y-connector-files.md`: the points table with its title and search, the point's drawer in place of the panel, Browse, Export of a selection, the list of changes; the release note `changes/points-first-editor.md`
 - [x] 14.5 `TESTING.md` of the next build: VoiceOver or NVDA through the points, the drawer and the list of changes, next to what it lists today
 - [x] 14.6 `tsc --noEmit`, `jest` and `ng build` pass in `ui/`; check on the dev server, read-only on the demo gateway, with mouse and keyboard, at 1920, 1440, 1024, 768, 375 and 320 px, with a draft of two devices, a draft with a point library and a library file
+
+## 15. Review of thin-edge/tedge-dot#185
+
+- [x] 15.1 Add device: the protocol in a dropdown with all protocols, the preview ones marked; one list of options for all dropdowns that choose a protocol
+- [x] 15.2 File list at most 270 px, with tooltips for names and statuses that are cut off
+- [x] 15.3 TOML view, diff and a version's text take the height left in the pane, with a minimum height; at the end of the file the wheel scrolls the pane or page
+- [x] 15.4 History: what changed in a version since the one before it, above its text; Open in editor in place of Load; Changes without a change says Nothing to install and leads to History; tests
+- [x] 15.5 Measurement and Parameter cards say why they are on while the file has no entry for them; tests
+- [x] 15.6 Add file: File already on the gateway, with the line that nothing is created or sent; Create file as the main button of a file that is Not on gateway
+- [x] 15.7 Browse: in a library the namespace file of a device on the gateway that uses it; next to the node ID; a click on a folder opens it; uploaded namespace files and those of other gateways in the list; tests
+- [x] 15.8 Walk through the tab as a new user, with mouse, wheel and keyboard, at 1440 and 2560 px: a new file, a changed point, a library, a new device per protocol, a file in each state; fix what comes up
+- [x] 15.9 From the walk, Add device: every protocol can be added, also without points and with a Modbus `transport`; connection fields at a usable width; Next enabled while typing; Paste a list only where lists work; tests
+- [x] 15.10 From the walk, install: a pending step follows its operation, and an offline gateway is named; a declared file's read is followed; tests
+- [x] 15.11 From the walk, small screens: opening a file and picking a version bring them into view; Discard and Install stay above the table's header
+- [x] 15.12 User doc, release note and `TESTING.md` of the next build; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 16. After the review: explanations, read interval, Add points, severity
+
+- [x] 16.1 Bring three explanations back: an example of a name that fits the kind and the start in Add file, *Added to tedge-configuration-plugin.toml* in the confirmation of a declaration, *Declared, but no file at this path* for Not on gateway
+- [x] 16.2 Read interval: *Data reporting defaults* in Connector settings with the line that each point can set its own, and a device's own at the start of Advanced in Device settings, which names its fields while closed
+- [x] 16.3 **Add points** above the table with the sources of Add device: Browse server, Library and Paste a list beside Add point; IDs the device has are marked and, in a list, left out; no Library in a library's own form; each is one edit; tests
+- [x] 16.4 Add device goes on without points, with the way to scan the server after Install in Review; a gateway accepts a device without points (checked on a real one)
+- [x] 16.5 Cumulocity's icon for an alarm's severity in the points table, its word in the tooltip and for screen readers, at least 3:1 in light and dark
+- [x] 16.6 Walk the journeys on a real gateway: every start of Add file, changed points, a library used by two devices, a scan of two servers, Modbus and OPC UA devices that connect, every state of a file, a failed install and one while the gateway is offline
+- [x] 16.7 From the walk: a device that registers after an install gets its values without a reload; an install the gateway doesn't pick up says so after 15 seconds; why Install is disabled stands in sight; why a node has no point; layout of the facts, the drawers' arrows and the wizard's rows
+- [x] 16.8 Spec, design, user doc, release note and `TESTING.md` of the next build; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`

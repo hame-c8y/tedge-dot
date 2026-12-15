@@ -40,6 +40,20 @@ export const ADDRESS_OPTIONS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+/** The key of `protocol_address` that says where a device is: without it, no connector can reach the device. */
+export function connectionKey(protocol: string, transport?: unknown): string | undefined {
+  const keys: Record<string, string> = {
+    opcua: 'endpoint',
+    modbus: transport === 'rtu' ? 'serial_port' : 'host',
+    snmp: 'host',
+    canbus: 'interface',
+    canopen: 'node_id',
+    profibus: 'station_address',
+    'aveva-pi': 'base_url',
+  };
+  return keys[protocol];
+}
+
 /** Where a device connects, in a few characters, from its `protocol_address`. */
 export function addressSummary(protocol: string, address: unknown): string | undefined {
   if (!address || typeof address !== 'object' || Array.isArray(address)) {

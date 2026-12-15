@@ -1,5 +1,6 @@
 import type { NamespaceMetadata } from './namespace-file';
-import { sameEndpoint, scanChoices, withBrowsedNode } from './namespace-match';
+import { parseToml } from '../generated/config-builder';
+import { endpointsUsing, sameEndpoint, scanChoices, withBrowsedNode } from './namespace-match';
 
 const meta = (endpoint: string, scannedAt: string, extra: Partial<NamespaceMetadata> = {}) =>
   ({ formatVersion: 1, protocol: 'opcua', endpoint, scannedAt, namespaces: [], tool: 'tedge-dot-opcua-scan', nodes: 1, points: 1, truncated: false, scope: { root: 'i=85', include: [], exclude: [], types: [] }, ...extra }) as NamespaceMetadata;
@@ -21,7 +22,7 @@ describe('scanChoices', () => {
   ];
 
   it('lists the scans of the endpoint first, newest first, then the others', () => {
-    expect(scanChoices(stored, 'opcua', 'opc.tcp://10.0.4.21:4840').map(c => [c.id, c.matches])).toEqual([
+    expect(scanChoices(stored, 'opcua', ['opc.tcp://10.0.4.21:4840']).map(c => [c.id, c.matches])).toEqual([
       ['3', true],
       ['1', true],
       ['2', false],
@@ -29,13 +30,63 @@ describe('scanChoices', () => {
   });
 
   it('says when no scan is of the endpoint', () => {
-    const choices = scanChoices(stored, 'opcua', 'opc.tcp://10.0.4.22:4840');
+    const choices = scanChoices(stored, 'opcua', ['opc.tcp://10.0.4.22:4840']);
     expect(choices.some(c => c.matches)).toBe(false);
     expect(choices.map(c => c.id)).toEqual(['3', '2', '1']);
   });
 
   it('names a scan by its device', () => {
-    expect(scanChoices(stored, 'opcua', undefined)[1]).toMatchObject({ name: 'Mixer', endpoint: 'opc.tcp://10.0.4.30:4840', matches: false });
+    expect(scanChoices(stored, 'opcua', [])[1]).toMatchObject({ name: 'Mixer', endpoint: 'opc.tcp://10.0.4.30:4840', matches: false });
+  });
+
+  it('takes the first of several endpoints that has a scan, also when another has a newer one', () => {
+    const library = ['opc.tcp://10.0.4.99:4840', 'opc.tcp://10.0.4.30:4840', 'opc.tcp://10.0.4.21:4840'];
+    expect(scanChoices(stored, 'opcua', library).map(c => c.id)).toEqual(['2', '3', '1']);
+  });
+
+  it('opens the newest of all without an endpoint', () => {
+    expect(scanChoices(stored, 'opcua', []).map(c => [c.id, c.matches])).toEqual([
+      ['3', false],
+      ['2', false],
+      ['1', false],
+    ]);
+  });
+
+  it("doesn't match the same address behind another gateway, and matches an uploaded file", () => {
+    const endpoint = 'opc.tcp://192.168.0.10:4840';
+    const files = [
+      { id: 'other', meta: meta(endpoint, '2026-12-14T09:00:00Z', { gatewayId: '77' }) },
+      { id: 'own', meta: meta(endpoint, '2026-12-02T09:00:00Z', { gatewayId: '42' }) },
+      { id: 'uploaded', meta: meta(endpoint, '2026-12-03T09:00:00Z') },
+    ];
+    expect(scanChoices(files, 'opcua', [endpoint], '42').map(c => [c.id, c.matches])).toEqual([
+      ['uploaded', true],
+      ['own', true],
+      ['other', false],
+    ]);
+    // Under Management there is no gateway to tell them apart.
+    expect(scanChoices(files, 'opcua', [endpoint])[0]).toMatchObject({ id: 'other', matches: true });
+  });
+});
+
+describe('endpointsUsing', () => {
+  const file = (protocol: string, devices: string) => parseToml(`[connector]\nprotocol = "${protocol}"\n${devices}`);
+  const device = (name: string, host: string, libraries: string) =>
+    `[[device]]\nname = "${name}"\nprotocol_address = { endpoint = "opc.tcp://${host}:4840" }\npoints_from = [${libraries}]\n`;
+
+  it('lists the servers of the devices that use the library, in order and once', () => {
+    const configs = [
+      file('opcua', device('Mixer', 'mixer', '"mixer"') + device('Pump01', 'pump01', '"base", "pump"')),
+      file('modbus', device('Meter', 'meter', '"pump"')),
+      file('opcua', device('Pump02', 'pump02', '"pump"') + device('Pump01b', 'pump01', '"pump"')),
+    ];
+    expect(endpointsUsing(configs, 'opcua', 'pump')).toEqual(['opc.tcp://pump01:4840', 'opc.tcp://pump02:4840']);
+    expect(endpointsUsing(configs, 'opcua', 'valve')).toEqual([]);
+  });
+
+  it('skips paths, devices without an endpoint and files without devices', () => {
+    const configs = [{}, file('opcua', ''), file('opcua', '[[device]]\nname = "a"\npoints_from = ["pump"]\n' + device('b', 'b', '"points/pump.toml"'))];
+    expect(endpointsUsing(configs, 'opcua', 'pump')).toEqual([]);
   });
 });
 

@@ -92,7 +92,8 @@ Up to five devices show as tabs, each with its number of points. From six device
 the left replaces the tabs: filter it by name or address. Each entry shows where the device
 connects and, on a gateway's tab, its state: the time of its newest data, *No data since* and a
 time when Cumulocity marks it unavailable, or *No device yet* when the gateway hasn't registered
-it. **Add device** is the last tab or entry.
+it. A new device shows its values some seconds after its install. **Add device** is the last tab or
+entry.
 
 Under the tabs, the device's line says where it connects, such as its OPC UA endpoint or its Modbus
 host and port, with its security and sign-in for OPC UA and the device type in force. **Edit**
@@ -105,7 +106,8 @@ libraries, marked with the library. Its columns are:
 
 - **Point**: the id, with the data type and unit below it.
 - **In Cumulocity**: what the point becomes: a measurement with its fragment and series, an alarm
-  with its type and severity, an event, a parameter or a method.
+  with its type and Cumulocity's icon for its severity, an event, a parameter or a method. The
+  tooltip shows a long name in full and names the severity.
 - **Last value**, on a gateway's tab: see [Last values](#last-values). A table too narrow for it
   leaves it out; the point's drawer shows it, too.
 
@@ -120,8 +122,18 @@ Select points with their checkboxes for the same on several at once: the bar abo
 **Cancel**. Inherited points can be exported but not deleted: Delete leaves them in place and says
 so.
 
-**Add points** adds an empty point, or, for OPC UA, points from a namespace scan (see
-[Points from a namespace scan](#points-from-a-namespace-scan)).
+**Add points** offers **Add point**, which opens a new point with example settings, and the sources
+[Add device](#add-device) has:
+
+- **Browse server** (OPC UA) opens a namespace file of the device's server (see
+  [Points from a namespace scan](#points-from-a-namespace-scan)).
+- **Library** adds a point library to the device's libraries, after a look at its points. A point
+  the device has itself, or gets from a library before it, is marked: the device's own counts, and
+  of two libraries the later one. A library's own form doesn't offer it.
+- **Paste a list** (Modbus, OPC UA and SNMP) adds the rows of a spreadsheet (see
+  [Point lists](#point-lists)). A row whose id the device already has is left out.
+
+Each is one edit, and the table goes to the first point added. Nothing is sent before Install.
 
 With the keyboard, tab to the points: the up and down arrows move from row to row, Enter opens the
 point, and Tab goes on to the row's checkbox, Edit and Delete.
@@ -133,14 +145,17 @@ next point, in the table's order. On a gateway's tab, the point's last value sta
 cards. The sections:
 
 - **On the device**: the id, the address fields of the protocol, the data type, the unit and the
-  access. For OPC UA, **Browse** picks a node in a namespace file of the device's server, in place
-  of the sections: the newest file of the device's endpoint first, others on request. **Use node**
-  sets the point's address and data type, the unit when the point has none, and shows the type the
-  server reports next to the data type; **Back** changes nothing. Without a namespace file, Browse
-  offers to upload one and, on the tab of a gateway that can scan, to scan the device.
+  access. For OPC UA, **Browse** next to the node ID picks a node in a namespace file of the
+  device's server, in place of the sections: the newest file of the device's endpoint first, others
+  on request. On a gateway's tab, a point library opens the file of the first device there that uses
+  the library and has one. A click on a folder opens or closes it. **Use node** sets the point's
+  address and data type, the unit when the point has none, and shows the type the server reports
+  next to the data type; **Back** changes nothing. Without a namespace file, Browse offers to upload
+  one and, on the tab of a gateway that can scan, to scan the device.
 - **In Cumulocity**: one card for each thing the point can become, with a switch. Each card writes
   the point's `meta` as the flows read it ([flows/README.md](../flows/README.md)), changing only
-  the keys it sets:
+  the keys it sets. A card that is on without an entry in the file says why: *On by default*, or
+  *On because access is read_write*:
   - *Measurement*: off writes `meta.measurement = false`; type, fragment and series write
     `meta.measurement = { type, fragment, series }`. Text points can't be measurements.
   - *Alarm*: `meta.alarm`, one table for one alarm and a list for more. *When* is while the
@@ -183,13 +198,16 @@ and the button that opens the drawer where the field is.
 each section's title on the left of its fields:
 
 - *Connector settings*: the service (protocol, service name, log level), the data reporting
-  defaults, the protocol's `[connection]` settings (for OPC UA the client, with the default
-  security as one choice), and Advanced: the output, requests in flight, the MQTT broker,
-  timeouts, the point library path, and the measurement names of grouped output.
+  defaults, which each point can change for itself, the protocol's `[connection]` settings (for OPC
+  UA the client, with the default security as one choice), and Advanced: the output, requests in
+  flight, the MQTT broker, timeouts, the point library path, and the measurement names of grouped
+  output.
 - *Device settings*: the connection (for OPC UA the endpoint, the security as one choice of policy
-  and mode, and the sign-in: anonymous, user and password, or certificate; for Modbus the
-  transport and only its fields), the device's name, type and point libraries in order, its data
-  reporting, and Advanced. **Delete device** at the end asks first. Apply removes the keys of the
+  and mode, and the sign-in: anonymous, user and password, or certificate; for Modbus the transport
+  and only its fields), the device's name, type and point libraries in order, and Advanced, which
+  starts with the device's data reporting: cyclic read rate, sampling interval and Transmit, where
+  empty fields use the connector settings. Advanced names its fields while it is closed, and opens
+  when one of them is set. **Delete device** at the end asks first. Apply removes the keys of the
   sign-in or transport not chosen.
 - *Library settings*: the protocol, device type, version, description and, for OPC UA, the
   namespace table.
@@ -204,18 +222,21 @@ The editor's dialogs that confirm something, such as deleting points, stay dialo
 
 **Add device** opens a bottom drawer with three steps, **Connect**, **Points** and **Review**:
 
-- **Connect**: the protocol (the preview protocols under *More*; under Management, the file's
-  protocol), the device's name, unique in the file it goes to, and its connection, as Device
-  settings ask for it. On a gateway's tab, the device can go to the open file when it has the
-  protocol, another connector file of the gateway with the protocol, or a new file. Under
-  Management it goes to the open file.
-- **Points**: from the server, a library or a list.
+- **Connect**: the protocol (under Management, the file's protocol), the device's name, unique in
+  the file it goes to, and its connection, as Device settings ask for it. On a gateway's tab, the
+  device can go to the open file when it has the protocol, another connector file of the gateway
+  with the protocol, or a new file. Under Management it goes to the open file.
+- **Points**: from the server, a library or a list. You can also leave them out: **Next** works
+  without points, and **Add points** adds them to the device later.
   - *Browse server* (OPC UA) shows the newest namespace file of the device's endpoint as a tree;
     choose another file, such as one scanned from a device of the same model. Tick variables and
-    methods. Add device sends nothing to the gateway, so a device no namespace file covers takes
-    its points from a library or a list, or is scanned from the tab after Install.
+    methods. Add device sends nothing to the gateway, so it can't scan a new server. For a device
+    no namespace file covers, go on without points, **Install**, scan the server with
+    **Scan address space** below the files, then use **Add points**, **Browse server** and install
+    again.
   - *Library* references a point library of the protocol, as Device settings do.
-  - *Paste a list* takes rows from a spreadsheet (see [Point lists](#point-lists)).
+  - *Paste a list* (Modbus, OPC UA and SNMP) takes rows from a spreadsheet (see
+    [Point lists](#point-lists)).
 
   For points from the server, and list rows without an In Cumulocity cell, the step suggests what
   each becomes in Cumulocity, by rules: a method a Method, a writable value a Parameter without a
@@ -225,7 +246,8 @@ The editor's dialogs that confirm something, such as deleting points, stay dialo
   repository entries can tick **Save as library**: Add then creates the library
   `tedge-dot-points.<protocol>.<name>` in the repository first, and the device references it
   instead of holding the points. If the library can't be saved, nothing is added.
-- **Review** shows the connection, the points with what each becomes, and the file.
+- **Review** shows the connection, the points with what each becomes, or *None yet* and how to add
+  them, how many rows of a list were left out, and the file.
 
 **Add** writes the device at the end of the file as one edit and opens it. On another file of the
 gateway, that file opens with the device as a change; a new file becomes a new file on the tab.
@@ -234,11 +256,11 @@ library Save as library creates.
 
 #### Point lists
 
-Paste a list and **Export**, in the bar of a selection, use the same columns: **Point**, **Address**, **Type**, **Unit**,
-**Scale**, **In Cumulocity** and **Access**. Point and Address are needed; the other columns are
-optional and may come in any order, with headers in any case. Cells are separated by tabs, as a
-spreadsheet copies them, or the file is CSV with `,` or `;`. Lists work for Modbus, OPC UA and
-SNMP.
+Paste a list and **Export**, in the bar of a selection, use the same columns: **Point**,
+**Address**, **Type**, **Unit**, **Scale**, **In Cumulocity** and **Access**. Point and Address are
+needed; the other columns are optional and may come in any order, with headers in any case. Cells
+are separated by tabs, as a spreadsheet copies them, or the file is CSV with `,` or `;`. Lists work
+for Modbus, OPC UA and SNMP.
 
 ```text
 Point,Address,Type,Unit,Scale,In Cumulocity,Access
@@ -307,11 +329,11 @@ builder: TOML syntax, then the contract schema (`doc/contract/schemas/config.sch
 each protocol's address shapes. Syntax errors are marked at their line; schema errors are listed
 with the key they concern, for example `device "Pump01" › point "flow" › datatype`.
 
-For OPC UA, it also makes the security checks the connector makes before it connects
-([OPC UA connector spec §3.3](connectors/opcua-connector-spec.md#33-policy-and-mode)): a policy or mode it does not
-know, a deprecated policy without `allow_deprecated_security`, the mode `none` with a secure
-policy, and `sign` or `sign_and_encrypt` with the policy `None`. The error shows at the field that
-sets the value, which may be in `[connection]` when the device takes its setting from there.
+For OPC UA, it also makes the security checks the connector makes before it connects ([OPC UA
+connector spec §3.3](connectors/opcua-connector-spec.md#33-policy-and-mode)): a policy or mode it
+does not know, a deprecated policy without `allow_deprecated_security`, the mode `none` with a
+secure policy, and `sign` or `sign_and_encrypt` with the policy `None`. The error shows at the field
+that sets the value, which may be in `[connection]` when the device takes its setting from there.
 
 Every name in a device's `points_from` must be a point library that exists for the file's
 protocol: one in the repository, or one the tedge-dot packages install (see
@@ -400,9 +422,9 @@ full.
 
 The checked points are listed on the right. Change a point's id, name or unit in place, or mark
 several and set subscribe or poll with an interval, the access, and the measurement type and
-fragment at once. Method points take only an id and a name: a change of several points leaves
-their other settings alone and says so. Two points with the same id are marked, and the result cannot be created until
-one is renamed.
+fragment at once. Method points take only an id and a name: a change of several points leaves their
+other settings alone and says so. Two points with the same id are marked, and the result cannot be
+created until one is renamed.
 
 Choose where the points go:
 
@@ -420,7 +442,7 @@ When a scan's connector file and device are in the repository, the picker starts
 as the target, so a scan made from a gateway lands in the right file without choosing it.
 
 You can also start from the file: in the editor of an OPC UA connector file, **Add points** above
-the points table has **From namespace**; an OPC UA library has it too. The picker opens with the
+the points table has **Browse server**; an OPC UA library has it too. The picker opens with the
 device's scan (one made from the same connector file first, then the newest; choose another at the
 top) and the file you are editing as the target, unsaved changes included. If the device has no
 scan yet, scan it or upload a file from there. **Open in editor** brings you back with the points
@@ -443,7 +465,8 @@ shows its status:
   from what was sent, or the file Cumulocity sent can't be read any more.
 - **Reading** or **Installing** while a snapshot request or an install runs.
 - **Install failed** after a failed send, until the next one.
-- **Not on gateway**: the file is declared, but the gateway has no file at its path.
+- **Not on gateway**: the file is declared, but the gateway has no file at its path. The pane shows
+  the path and offers **Create file**.
 - **Not read**: Cumulocity has no content for the file yet. Selecting it reads it.
 - **1 change**, **2 changes** and so on: unsent changes in this browser.
 
@@ -452,7 +475,9 @@ editor's checks. Above them, the pane shows the file's status, path and service,
 content came from, such as a repository entry. **Check data** opens the gateway's child devices,
 and **Sync from gateway** reads the file again; when a read fails, the pane shows the gateway's
 reason. **Changes** compares your changes with the gateway's file, with their number. **History**
-lists the file's snapshots: select one to see it, and **Load** it as a change.
+lists the file's newest snapshots. Select one to see what changed since the one before it, by device
+and point, with its text below. **Open in editor** makes that version a change, which you install
+like any other; it asks first when it would replace unsent changes.
 
 There is no *Get snapshot* step: the tab shows what Cumulocity already has, the file of the last
 successful send or the newest snapshot. It asks the gateway for a snapshot only for a selected
@@ -465,11 +490,12 @@ Changes stay in your browser until you install or discard them, also over a relo
 per tenant, user, gateway and file, and the pane says when the gateway's file changed since your
 change started. **Discard** drops them.
 
-A change is what you did to one point, to a device's settings or to the file's, however many keys
-it touches; a device added or removed is one change, and so is a new file. The number beside
+A change is what you did to one point, to a device's settings or to the file's, however many keys it
+touches; a device added or removed is one change, and so is a new file. The number beside
 **Install** opens a list of the changes, by device and point. Until they are installed, the form
-marks them: a changed point has an orange edge in the table, and a card you switched on says
-**New** in the point's drawer.
+marks them: a changed point has an orange edge in the table, and a card you switched on says **New**
+in the point's drawer. While the file has problems, **Install** is disabled, and their number beside
+it leads to the list.
 
 The pane's menu adds:
 
@@ -500,16 +526,17 @@ the gateway's Control tab:
 5. **Read back**: a snapshot of the file, also after a failed send, so the pane shows what the
    gateway has.
 
-Install asks once before it changes anything. It shows the entries a new file adds to the
-gateway's list, measurements that a changed connector file renames or removes compared with the
-gateway's file (they start new series in Cumulocity), and warnings. A send the gateway hasn't
-picked up yet shows as pending, not as failed, and leaving the tab doesn't stop it. While a
-library's send is pending, the file itself waits: **Install** again once the gateway has the
-library, and the install follows that send instead of repeating it. A failed send
-shows the gateway's reason, and the change stays for **Retry** or **Edit**. The tab installs one
-file at a time: select another file meanwhile, and the install keeps its steps with its own file.
-A change you make while a file installs stays as a change. A reload or another browser shows a
-running install as Installing.
+Install asks once before it changes anything. It shows the entries a new file adds to the gateway's
+list, `tedge-configuration-plugin.toml`, measurements that a changed connector file renames or
+removes compared with the gateway's file (they start new series in Cumulocity), and warnings. A send
+the gateway hasn't picked up after 15 seconds says that it waits for the gateway; after 5 minutes it
+shows as pending, not as failed, and leaving the tab doesn't stop it. When the gateway connects
+later and takes it, the step and the result follow while the tab is open. While a library's send is
+pending, the file itself waits: **Install** again once the gateway has the library, and the install
+follows that send instead of repeating it. A failed send shows the gateway's reason, and the change
+stays for **Retry** or **Edit**. The tab installs one file at a time: select another file meanwhile,
+and the install keeps its steps with its own file. A change you make while a file installs stays as
+a change. A reload or another browser shows a running install as Installing.
 
 When a send succeeds or fails, the tab deletes the `tedge-dot-install` binaries of the file's
 earlier sends. It keeps the one the last successful send used, which Cumulocity links to as the
@@ -518,8 +545,8 @@ gateway's current file, and a failed one after it.
 ### Adding a file
 
 **Add file** adds a connector file or a point library. Give it a name, and a library its protocol:
-the dialog shows the path and refuses a name that isn't valid or that the gateway already
-manages. Start from:
+the dialog shows an example of a name and the path, and refuses a name that isn't valid or that the
+gateway already manages. Start from:
 
 - the protocol's **example**;
 - a **repository entry** of the kind, for the gateway's device type or for no device type, picked
@@ -527,13 +554,15 @@ manages. Start from:
 - a file you **upload**;
 - a file **copied from another gateway**: the newest snapshot of one of its files of the kind.
   Nothing is requested from that gateway.
-- a file already **on the gateway**, such as a packaged `modbus.toml`. The file is declared and
-  read, not created or sent.
+- a **file already on the gateway**, such as a packaged `modbus.toml`. The file is declared and
+  read, not created or sent. If the gateway has no such file, the tab shows it as **Not on
+  gateway**.
 
 *Create* adds the file to the list as a change, marked **New**, and *Install* declares and sends
 it. A new connector file's service name follows its name, `tedge-dot-<name>`, also when a copied
-file used `tedge-dot-<its file name>`. A file that is declared but **Not on gateway** has the
-same starts, with its name fixed.
+file used `tedge-dot-<its file name>`. For a file that is declared but **Not on
+gateway**, **Create file** in the pane has the same starts, with its name fixed, and asks for the
+protocol of a connector file.
 
 ### Checks against the gateway
 
@@ -549,12 +578,13 @@ Besides the editor's checks, the tab knows the gateway's other files and softwar
   gateway manages them. Another name is a warning, as the gateway may have the file anyway.
 - tedge-dot before 0.0.13 applies a changed file only after a restart, and thin-edge.io before
   2.1 doesn't create the folder for a protocol's first library. Both are warnings.
-- When Cumulocity reports the gateway as unavailable, the pane says since when.
+- When Cumulocity reports the gateway as unavailable, the pane says since when it is offline, and an
+  install waits for it to connect.
 
-Below the list and the pane, **Namespaces** lists the namespace files this gateway's scans
-produced, with **Scan address space** when the gateway supports it ([Points from a namespace
-scan](#points-from-a-namespace-scan)). *Add points from namespace* in the pane's editor opens the
-picker with the file as the target, unsent changes included; *Open in editor* brings you back to
+Below the list and the pane, **Namespaces** lists the namespace files this gateway's scans produced,
+with **Scan address space** when the gateway supports it ([Points from a namespace
+scan](#points-from-a-namespace-scan)). **Add points**, **Browse server** in the pane's editor opens
+the picker with the file as the target, unsent changes included; *Open in editor* brings you back to
 the tab with the points as a change.
 
 ## Declaring a file on a gateway

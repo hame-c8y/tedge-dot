@@ -2,9 +2,9 @@ import { Component, computed } from '@angular/core';
 import { CoreModule, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
-import { PROTOCOL_IDS, protocolInfo, type Config } from '../../generated/config-builder';
+import type { Config } from '../../generated/config-builder';
 import { extraKeys, switchLibraryProtocol } from '../../shared/form-model';
-import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormState, type InputOption } from '../form-parts';
+import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormState, PROTOCOL_OPTIONS } from '../form-parts';
 import { DRAWER_COLUMNS, DrawerFrameComponent, DrawerSectionComponent } from './drawer-parts';
 import { SettingsDrawer } from './editor-drawer';
 
@@ -50,10 +50,7 @@ export class LibrarySettingsDrawerComponent extends SettingsDrawer {
   protocolFixed = false;
 
   readonly columns = DRAWER_COLUMNS;
-  readonly protocols: InputOption[] = PROTOCOL_IDS.map(id => {
-    const info = protocolInfo(id);
-    return { value: id, label: `${info.label}${info.preview ? ' (preview)' : ''}` };
-  });
+  readonly protocols = PROTOCOL_OPTIONS;
   readonly protocol = this.state.protocol;
   readonly otherKeys = computed(() => extraKeys((this.copy()['library'] ?? {}) as Config, KNOWN_LIBRARY_KEYS));
 

@@ -7,12 +7,17 @@ import {
   deviceRows,
   filterRows,
   kindCounts,
+  libraryClashes,
+  libraryRefs,
   libraryRows,
   matchesSearch,
   overridePoint,
   pointAddress,
   removalText,
   searchText,
+  withLibraryRef,
+  withNewLibraryPoints,
+  withNewPoints,
   withoutLibraryPoints,
   withoutPoints,
 } from './points-model';
@@ -342,6 +347,56 @@ protocol_address = { endpoint = "opc.tcp://192.168.0.20:4840/" }
     expect(Object.keys(empty['device'][0])).toEqual(['name', 'protocol_address']);
     expect(withoutPoints(config, 0, [7])).toBe(config);
     expect(withoutPoints(config, 3, [0])).toBe(config);
+  });
+
+  it('adds the points of a list after the own ones as one edit that keeps the file', () => {
+    const text = `[connector]
+protocol = "modbus"
+
+[[device]]
+name = "Press1" # hall 3
+protocol_address = { transport = "tcp", host = "10.0.0.5", unit_id = 1 }
+
+  [[device.point]]
+  id       = "speed"
+  datatype = "uint16"
+  address  = { table = "holding", address = 3, count = 1 }
+`;
+    const config = parseToml(text);
+    const added = [
+      { id: 'flow', datatype: 'uint16', address: { table: 'holding', address: 4, count: 1 } },
+      { id: 'level', datatype: 'uint16', address: { table: 'holding', address: 5, count: 1 } },
+    ];
+    const next = withNewPoints(config, 0, added);
+    expect(next['device'][0]['point'].map((p: Config) => p['id'])).toEqual(['speed', 'flow', 'level']);
+    expect(config['device'][0]['point']).toHaveLength(1);
+    expect(writeKeepingLayout(text, next)).toContain('# hall 3');
+    // A device without points gets its first ones; no points and no device d change nothing.
+    expect(withNewPoints({ device: [{ name: 'Press2' }] }, 0, added)['device'][0]['point']).toEqual(added);
+    expect(withNewPoints(config, 0, [])).toBe(config);
+    expect(withNewPoints(config, 4, added)).toBe(config);
+  });
+
+  it('adds points to a library', () => {
+    const next = withNewLibraryPoints(EXTRAS, [{ id: 'noise' }]);
+    expect(next['point'].map((p: Config) => p['id'])).toEqual(['flow', 'vibration', 'noise']);
+    expect(next['library']).toEqual(EXTRAS['library']);
+  });
+
+  it('references another library last, and each library once', () => {
+    expect(libraryRefs(FILE, 0)).toEqual(['pump-v2', 'site-extras']);
+    expect(libraryRefs(FILE, 5)).toEqual([]);
+    expect(libraryRefs(withLibraryRef(FILE, 0, 'acme'), 0)).toEqual(['pump-v2', 'site-extras', 'acme']);
+    expect(withLibraryRef(FILE, 0, 'pump-v2')).toBe(FILE);
+    expect(libraryRefs(withLibraryRef({ device: [{ name: 'Pump02' }] }, 0, 'pump-v2'), 0)).toEqual(['pump-v2']);
+  });
+
+  it('says what another library changes at the points the device has', () => {
+    const clashes = libraryClashes(deviceRows(FILE, 0, catalog));
+    expect(clashes.get('flow')).toBe('Changes the point of pump-v2');
+    expect(clashes.get('bearingTemperature')).toBe("Overridden by the device's own");
+    expect(clashes.get('ambient')).toBe("Overridden by the device's own");
+    expect(clashes.has('pressure')).toBe(false);
   });
 
   it('brings the library point back when the point overriding it is deleted', () => {

@@ -21,18 +21,20 @@ import { EntryListComponent } from './entry-list.component';
       <i c8yIcon="exchange"></i>
       <h4 class="modal-title">{{ 'Replace with repository entry' | translate }}</h4>
     </div>
-    <div class="modal-body">
-      <tdot-entry-list [scope]="scope" [selectedId]="entry()?.id" maxHeight="200px" (picked)="pick($event)" />
-      @if (entry(); as picked) {
-        <p class="text-label-small m-t-16 m-b-4 text-truncate">{{ 'Changes' | translate }} · {{ picked['name'] }}</p>
-        @if (text() === undefined) {
-          <p class="text-muted">{{ 'Loading' | translate }}</p>
-        } @else if (text() === current) {
-          <p class="text-muted">{{ 'No changes' | translate }}</p>
-        } @else {
-          <tdot-diff-view [before]="current" [after]="text()!" style="--tdot-editor-height: 280px" />
+    <div class="modal-inner-scroll">
+      <div class="modal-body">
+        <tdot-entry-list [scope]="scope" [selectedId]="entry()?.id" maxHeight="200px" (picked)="pick($event)" />
+        @if (entry(); as picked) {
+          <p class="text-label-small m-t-16 m-b-4 text-truncate">{{ 'Changes' | translate }} · {{ picked['name'] }}</p>
+          @if (text() === undefined) {
+            <p class="text-muted">{{ 'Loading' | translate }}</p>
+          } @else if (text() === current) {
+            <p class="text-muted">{{ 'No changes' | translate }}</p>
+          } @else {
+            <tdot-diff-view [before]="current" [after]="text()!" style="--tdot-editor-height: 280px" />
+          }
         }
-      }
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-default" type="button" (click)="ref.hide()">{{ 'Cancel' | translate }}</button>

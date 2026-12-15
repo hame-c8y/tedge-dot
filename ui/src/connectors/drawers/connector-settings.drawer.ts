@@ -2,11 +2,11 @@ import { Component, computed } from '@angular/core';
 import { CoreModule, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
-import { PROTOCOL_IDS, SCHEMA, protocolInfo, type Config } from '../../generated/config-builder';
+import { SCHEMA, protocolInfo, type Config } from '../../generated/config-builder';
 import { OUTPUTS, POLICIES } from '../../generated/form-options';
 import { switchProtocol } from '../../shared/form-model';
 import { pairOf, securityPairs, withPair } from '../../shared/opcua-security';
-import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, type InputOption } from '../form-parts';
+import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, type InputOption, PROTOCOL_OPTIONS } from '../form-parts';
 import { TransmitComponent } from '../points/transmit.component';
 import { DRAWER_COLUMNS, DrawerFrameComponent, DrawerSectionComponent } from './drawer-parts';
 import { SettingsDrawer } from './editor-drawer';
@@ -49,7 +49,7 @@ const SECURITY_KEYS = ['security_policy', 'security_mode'];
         <tdot-field path="/connector/log_level" [label]="'Log level' | translate" kind="choice" [options]="logLevels" />
       </tdot-drawer-section>
 
-      <tdot-drawer-section [title]="'Data reporting'" [description]="'Defaults for all devices and points'">
+      <tdot-drawer-section [title]="'Data reporting defaults'" [description]="'Each point can set its own'">
         <tdot-field path="/connector/poll_interval" [label]="'Cyclic read rate' | translate" [placeholder]="'2 s'" />
         @if (protocol() === 'opcua') {
           <tdot-field path="/connector/sampling_interval" [label]="'Sampling interval' | translate" [placeholder]="'As the rate' | translate" />
@@ -76,7 +76,7 @@ const SECURITY_KEYS = ['security_policy', 'security_mode'];
               (valueChange)="setPair($any($event))"
             />
           }
-          <tdot-shape base="/connection" [schema]="info().connection" [skip]="protocol() === 'opcua' ? securityKeys : []" />
+          <tdot-shape class="col-xs-12" base="/connection" [schema]="info().connection" [skip]="protocol() === 'opcua' ? securityKeys : []" />
         </tdot-drawer-section>
       }
 
@@ -119,10 +119,7 @@ export class ConnectorSettingsDrawerComponent extends SettingsDrawer {
   fileName = '';
 
   readonly columns = DRAWER_COLUMNS;
-  readonly protocols: InputOption[] = PROTOCOL_IDS.map(id => {
-    const info = protocolInfo(id);
-    return { value: id, label: `${info.label}${info.preview ? ' (preview)' : ''}` };
-  });
+  readonly protocols = PROTOCOL_OPTIONS;
   readonly logLevels = CONNECTOR.log_level.enum as string[];
   readonly policies = POLICIES.map(p => p.id);
   readonly securityKeys = SECURITY_KEYS;

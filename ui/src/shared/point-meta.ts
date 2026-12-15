@@ -229,6 +229,8 @@ export function kindsOf(point: Config): PointKind[] {
 export interface MeasurementCard {
   /** Whether the point becomes a measurement. */
   on: boolean;
+  /** On or off only because of the point's value, with no meta.measurement. */
+  implicit: boolean;
   /** Whether the card can be on at all (measurable). */
   available: boolean;
   type?: string;
@@ -252,7 +254,7 @@ export function measurementCard(point: Config): MeasurementCard {
   const available = measurable(point);
   const value = metaOf(point)['measurement'];
   const names = tableOf(value);
-  const card: MeasurementCard = { on: available && value !== false, available };
+  const card: MeasurementCard = { on: available && value !== false, implicit: value === undefined || value === null, available };
   for (const key of NAME_KEYS) {
     const name = textOf(names[key]);
     if (name !== undefined) {

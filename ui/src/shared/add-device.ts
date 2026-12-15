@@ -14,7 +14,16 @@
  */
 import { newConfig, type Config, type ProtocolId } from '../generated/config-builder';
 import { type ManagedFile, isValidConnectorName, isValidName, libraryFile, normalizeName } from './naming';
+import { LIST_PROTOCOLS } from './point-list';
 import { serviceNameOf } from './service-name';
+
+/** Where new points come from. */
+export type PointSource = 'server' | 'library' | 'list';
+
+/** The sources of a protocol, in the order Add device and Add points offer them; a list needs an address in one cell. */
+export function pointSources(protocol: string): PointSource[] {
+  return [...(protocol === 'opcua' ? (['server'] as const) : []), 'library', ...(LIST_PROTOCOLS.includes(protocol) ? (['list'] as const) : [])];
+}
 
 /** What the drawer's steps collect for a new device. */
 export interface NewDeviceDraft {
@@ -22,7 +31,7 @@ export interface NewDeviceDraft {
   name: string;
   protocolAddress: Config;
   /** Where the points come from. */
-  source: 'server' | 'library' | 'list';
+  source: PointSource;
   library?: string;
   points: readonly Config[];
   saveAsLibrary?: { name: string; type?: string };

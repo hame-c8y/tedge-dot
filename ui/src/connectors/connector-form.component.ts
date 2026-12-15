@@ -4,7 +4,7 @@ import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
 import type { Config } from '../generated/config-builder';
-import { withNewDevice } from '../shared/add-device';
+import { type PointSource, withNewDevice } from '../shared/add-device';
 import { type Installed, changedKeys, deviceBefore } from '../shared/file-changes';
 import type { FileCheckOptions } from '../shared/file-checks';
 import { addPoint, addressSummary } from '../shared/form-model';
@@ -14,9 +14,10 @@ import { isCompactForm } from '../shared/layout';
 import type { KnownLibrary, LibraryCatalog } from '../shared/libraries';
 import { exportPointList } from '../shared/point-list';
 import { type PointView, contextOf, deviceLine, lookupOf, pointView } from '../shared/point-views';
-import { deviceRows, removalText, withoutPoints } from '../shared/points-model';
+import { deviceRows, libraryRefs, removalText, withLibraryRef, withNewPoints, withoutPoints } from '../shared/points-model';
 import { type FieldProblem } from '../shared/validation';
 import { type AddDeviceResult, AddDeviceDrawerComponent, type GatewayFileChoice } from './drawers/add-device.drawer';
+import { AddPointsDrawerComponent } from './drawers/add-points.drawer';
 import { ConnectorSettingsDrawerComponent } from './drawers/connector-settings.drawer';
 import { DeviceSettingsDrawerComponent } from './drawers/device-settings.drawer';
 import { EditorDrawersService } from './drawers/editor-drawer';
@@ -25,7 +26,8 @@ import { FormState } from './form-parts';
 import { type DeviceEntry, DeviceLineComponent, DeviceListComponent, DeviceTabsComponent } from './points/devices.component';
 import { hostWidth } from './points/host-width';
 import { LAST_VALUES_PROVIDERS, LastValuesService } from './points/last-values.service';
-import { type OpenPoint, PointsTableComponent, saveCsv } from './points/points-table.component';
+import { type OpenPoint, PointsTableComponent } from './points/points-table.component';
+import { saveCsv } from './points/save-csv';
 
 /** From this many devices on, a list on the left replaces the tabs (design.md "Layout"). */
 const LIST_FROM = 6;
@@ -111,7 +113,7 @@ export type DeviceForFile = AddDeviceResult;
               [confirmRemove]="confirmRemove"
               (open)="openPoint($event)"
               (add)="addPointHere()"
-              (addFromNamespace)="pointsFromNamespace.emit(selected())"
+              (addFrom)="addPointsFrom($event)"
               (exportPoints)="exportList($event)"
             />
           </div>
@@ -147,7 +149,7 @@ export class ConnectorFormComponent {
   readonly installed = input<Installed>();
   /** Writes an edit into the file; resolves with whether it went in. */
   readonly write = input.required<(config: Config) => Promise<boolean>>();
-  /** "From namespace" on device `d` (OPC UA). */
+  /** Add points, Browse server on device `d` (OPC UA). */
   readonly pointsFromNamespace = output<number>();
   /** Add device chose another file of the gateway, or a new file. */
   readonly deviceForFile = output<DeviceForFile>();
@@ -176,6 +178,11 @@ export class ConnectorFormComponent {
   readonly views = computed<PointView[]>(() =>
     this.rows().map(row => pointView(row, contextOf(this.config(), this.selected(), row), this.protocol(), this.grouped()))
   );
+  /** The names of the devices the gateway's file has: they change when an install adds one. */
+  private readonly installedNames = computed(() => {
+    const devices = this.installed()?.config['device'];
+    return Array.isArray(devices) ? devices.map(d => String(d['name'] ?? '')).join('\n') : '';
+  });
   /** The rows of the points with changes that are not installed yet. */
   readonly changedKeys = computed(() => changedKeys(this.installed()?.changes ?? [], this.selected()));
   /** Rows whose own point has a problem. */
@@ -287,6 +294,12 @@ export class ConnectorFormComponent {
       const names = this.devices().map(d => String(d['name'] ?? ''));
       this.live.watch(this.gateway(), names, this.devices().length ? this.deviceName() : undefined);
     });
+    // A device just installed: the gateway registers it some seconds later.
+    effect(() => {
+      if (this.installedNames()) {
+        untracked(() => this.live.installed());
+      }
+    });
   }
 
   selectDevice(index: number): void {
@@ -300,6 +313,36 @@ export class ConnectorFormComponent {
   addPointHere(): void {
     const key = `own:${Array.isArray(this.device()['point']) ? this.device()['point'].length : 0}`;
     this.showPoint({ config: addPoint(this.config(), this.selected()), key, isNew: true });
+  }
+
+  /** Add points from Browse server, which is the namespace picker's page, a library or a list. */
+  async addPointsFrom(source: PointSource): Promise<void> {
+    const d = this.selected();
+    if (source === 'server') {
+      this.pointsFromNamespace.emit(d);
+      return;
+    }
+    let added: string | undefined;
+    const result = await this.drawers.open(AddPointsDrawerComponent, {
+      source,
+      protocol: this.protocol(),
+      of: this.deviceName(),
+      rows: this.rows(),
+      refs: libraryRefs(this.config(), d),
+      catalog: this.catalog(),
+      returnFocus: () => (added ? this.table()?.focusPoints(added) : this.table()?.focusAdd()),
+    });
+    if (!result) {
+      return;
+    }
+    const before = new Set(this.rows().map(r => r.key));
+    const next = 'library' in result ? withLibraryRef(this.config(), d, result.library) : withNewPoints(this.config(), d, result.points);
+    if (await this.write()(next)) {
+      added = deviceRows(next, d, this.catalog()).find(r => !before.has(r.key))?.key;
+      if (added) {
+        this.table()?.reveal(added);
+      }
+    }
   }
 
   /** The point's drawer; closed, the focus goes to the row it showed last, or back to Add points. */

@@ -91,6 +91,9 @@ export function parseValues(text: string): (string | number | boolean)[] {
                 <span class="tag tag--warning">{{ 'New' | translate }}</span>
               }
             </div>
+            @if (measurement().on && measurement().implicit) {
+              <p class="text-muted small m-t-4 m-b-0">{{ 'On by default' | translate }}</p>
+            }
             @if (measurement().on) {
               <div class="row d-flex flex-wrap m-t-8">
                 <tdot-input [label]="'Type' | translate" [value]="measurement().type" [placeholder]="names().type.value" [hint]="nameHint('type')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ type: $any($event) })" />
@@ -212,6 +215,9 @@ export function parseValues(text: string): (string | number | boolean)[] {
                 <span class="tag tag--warning">{{ 'New' | translate }}</span>
               }
             </div>
+            @if (parameter().on && parameter().implicit) {
+              <p class="text-muted small m-t-4 m-b-0">{{ 'On because access is' | translate }} {{ point()['access'] }}</p>
+            }
             @if (parameter().on) {
               <div class="row d-flex flex-wrap m-t-8">
                 <tdot-input [label]="'Set' | translate" [value]="listText(parameter().set)" [placeholder]="sets()[0]" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ set: $any($event) })" />

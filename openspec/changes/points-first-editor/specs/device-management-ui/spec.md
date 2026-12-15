@@ -159,15 +159,18 @@ it, the Changes button MAY leave the number to the button beside Install. The po
 a secret's value. The points the popover lists SHALL be the ones the points table marks as changed,
 and the kinds it lists as added SHALL carry New in the point's drawer, until they are installed or
 discarded. The points of an added device or a new file SHALL carry neither, as the device or the
-file is the change. The pane's menu SHALL offer Replace with repository entry, Replace with
-uploaded file, Save to repository for users who can add repository entries, and Download. Replace
-with repository entry SHALL open a dialog that lists the repository entries of the file's type for
-the gateway's device type or none, newest first, with a search by name, loading more as the list
-scrolls so that any number of entries works, and that shows how a picked entry differs from the
-pane's content before Replace loads it. Loaded content SHALL be a change like any other. The pane
-SHALL name where the content came from: the entry or uploaded file a change was loaded from, or else
-the repository entry whose binary the gateway's `c8y_Configuration_<type>` links to. Points added
-from a namespace scan SHALL return to the tab as a change to the file.
+file is the change. While problems of a changed file keep Install disabled, the pane SHALL show
+their number beside Install, and a click on it SHALL lead to them. A service name another file of
+the gateway uses SHALL be named above the file's content, with the offer of "Checks against the
+gateway". The pane's menu SHALL offer Replace with repository entry, Replace with uploaded file,
+Save to repository for users who can add repository entries, and Download. Replace with repository
+entry SHALL open a dialog that lists the repository entries of the file's type for the gateway's
+device type or none, newest first, with a search by name, loading more as the list scrolls so that
+any number of entries works, and that shows how a picked entry differs from the pane's content
+before Replace loads it. Loaded content SHALL be a change like any other. The pane SHALL name where
+the content came from: the entry or uploaded file a change was loaded from, or else the repository
+entry whose binary the gateway's `c8y_Configuration_<type>` links to. Points added from a namespace
+scan SHALL return to the tab as a change to the file.
 
 #### Scenario: Change kept over a reload
 - **WHEN** a user changes Pump01's measurement `flow` to `flowRate` in the form and reloads the page
@@ -180,6 +183,10 @@ from a namespace scan SHALL return to the tab as a change to the file.
 #### Scenario: List of changes
 - **WHEN** `bearingTemperature` of Pump01 got the alarm `bearingHot`, above 80 with hysteresis 2 and severity Major, and a user clicks 1 change beside Install
 - **THEN** a popover lists Pump01 · bearingTemperature with the alarm `bearingHot` as added, its condition and its severity, and says that the full diff is under Changes, whose button shows 1
+
+#### Scenario: Why Install is disabled
+- **WHEN** a user gives one of the 22 points of Line1 a data type that doesn't exist in the TOML view and opens the form
+- **THEN** 1 problem stands beside the disabled Install, and a click on it shows the problem below the points
 
 #### Scenario: Marks until Install
 - **WHEN** a user switches an alarm on for `bearingTemperature`, applies it, and opens the point again before and after Install
@@ -224,6 +231,168 @@ from a namespace scan SHALL return to the tab as a change to the file.
 #### Scenario: Points from a namespace scan
 - **WHEN** a user adds points to Pump01 from a namespace scan in the pane of `opcua-pump.toml` and chooses Open in editor
 - **THEN** the tab shows `opcua-pump.toml` with the points in the editor, and Install sends them
+
+### Requirement: History of a file
+The History view SHALL list the file's newest 50 snapshots on this gateway, newest first, with their
+times. For the version a user picks, it SHALL show the text, with passwords masked, and above it
+what changed since the version before, by device and point in the words of the list of changes
+("Editing a file on the tab"). When the two versions are the same, differ only in comments or
+layout, or can't be compared, it SHALL say so, and for the oldest version there is that it is the
+oldest. It SHALL read only the picked snapshot and the one before it. Open in editor SHALL make the
+picked version an unsent change, to be installed like any other, and SHALL show it in Changes; it
+SHALL ask first when the file has other unsent changes, which the version replaces. When the file
+has no change, Changes SHALL say that there is nothing to install and SHALL lead to History.
+
+#### Scenario: Back to an earlier version
+- **WHEN** a user opens History for `opcua-pump.toml`, picks the snapshot of 3 Dec and chooses Open in editor
+- **THEN** the editor holds that content as a change, and Install puts it on the gateway
+
+#### Scenario: Earlier version over unsent changes
+- **WHEN** a user changed the unit of `flow`, opens History, picks the snapshot of 3 Dec and chooses Open in editor
+- **THEN** the tab asks before it replaces the change, and Cancel keeps it
+
+#### Scenario: What changed in a version
+- **WHEN** a user picks the snapshot of 3 Dec, which has the unit of `flow` as `m³/h`, and the one before it has `l/min`
+- **THEN** History shows `Pump01 · flow` with `Unit m³/h, was l/min` above the text, and reads no other snapshot
+
+#### Scenario: Same version twice
+- **WHEN** a user picks a snapshot with the same content as the one before it
+- **THEN** History says that it is the same as the version before
+
+#### Scenario: Nothing to install
+- **WHEN** a user opens Changes for a file without changes
+- **THEN** the view says that there is nothing to install, and Show history opens History
+
+### Requirement: Adding a file on the tab
+Add file SHALL ask for the kind, connector file or point library, the name, the protocol, and where
+to start: *<Protocol> example*, *Repository entry* (entries of that kind, for the gateway's device
+type or none, listed and searched as in Replace with repository entry), *Upload a file*, *Copy from
+another gateway*, or *File already on the gateway*. It SHALL show the path the name gives, and an
+example of a name that fits the kind and the start: a file the gateway can have already, such as
+`modbus`, for *File already on the gateway*, and for a new file a name of the user's own, such as
+`line2-press` for a connector file and `hydraulic-press`, a device type, for a point library. It
+SHALL refuse a name that is not valid, and SHALL refuse a name the gateway already manages, naming
+that file. Create SHALL add the file to the list and open it in the pane as an unsent change, with
+nothing changed on the gateway until Install, and SHALL say that Install declares the file first.
+*Copy from another gateway* SHALL offer the files of that kind that another thin-edge.io gateway has
+a snapshot of, and SHALL request nothing from that gateway. *File already on the gateway* SHALL say
+that it creates and sends nothing, and SHALL instead declare the file, after the confirmation
+"Registering a file on a gateway" describes, and request a snapshot of it, sending nothing else; the
+tab SHALL follow that request and show its result without a reload. A new connector file's service
+name SHALL follow its name, as "Service name of a new connector file" describes, also when it starts
+as `tedge-dot-<file name>` of the file it was copied from.
+
+#### Scenario: New file from the example
+- **WHEN** a user adds the connector file `line2-press` with the protocol Modbus, starting from the Modbus example
+- **THEN** the list shows `line2-press.toml` with 1 change, the pane holds the example with the service name `tedge-dot-line2-press`, and the gateway gets no operation
+
+#### Scenario: File already on the gateway
+- **WHEN** a user adds `modbus` as a *File already on the gateway* on a gateway that has the packaged `modbus.toml` but doesn't manage it
+- **THEN** after the confirmation the gateway supports `tedge-dot-modbus`, and the pane shows the packaged file as read from the gateway
+
+#### Scenario: Copy from another gateway
+- **WHEN** a user adds `opcua-pump` as a copy of `line1-gateway`'s `opcua-pump.toml`, whose newest snapshot is from 3 Dec
+- **THEN** the pane holds that snapshot's content, and `line1-gateway` gets no operation
+
+#### Scenario: Name already managed
+- **WHEN** a user enters the name `opcua-pump` on a gateway that supports `tedge-dot-opcua-pump`
+- **THEN** Add file refuses it and names `opcua-pump.toml`
+
+#### Scenario: File the gateway doesn't have
+- **WHEN** a user adds `line3` as a *File already on the gateway*, and the gateway has no `line3.toml`
+- **THEN** the list shows `line3.toml` as Not on gateway, and its pane offers Create file
+
+### Requirement: Registered file missing on the gateway
+When the newest `c8y_UploadConfigFile` or `c8y_DownloadConfigFile` operation of a file's type is a
+failed snapshot request whose failure reason contains "Config file not found", the tab SHALL show
+the file as Not on gateway. When the file is selected, the pane SHALL say that the file is declared
+but that there is no file at its path, show the path and offer Create file as its main action, with
+Add file's starts, except *File already on the gateway*, to give it content, and for a connector
+file with the choice of the protocol, which its name doesn't tell; Install SHALL then create the
+file.
+
+#### Scenario: Snapshot of a missing file
+- **WHEN** the snapshot request for `tedge-dot-opcua2` failed with `Config file not found: /etc/tedge/plugins/ot/opcua2.toml`
+- **THEN** the list shows `opcua2.toml` as Not on gateway, and the pane shows `/etc/tedge/plugins/ot/opcua2.toml` and Create file with the starts of Add file
+
+#### Scenario: File sent afterwards
+- **WHEN** a file of type `tedge-dot-opcua2` was sent successfully after that failed request
+- **THEN** the list shows it as Written
+
+### Requirement: Installing a file
+Install SHALL put the pane's content on the gateway in steps, each shown with its state and its
+operation:
+- check the content with the editor's checks and "Checks against the gateway"; a problem stops the
+  install;
+- declare the file when the gateway doesn't support its type, as "Registering a file on a gateway"
+  describes, together with the repository libraries the file references and the gateway doesn't
+  support, which are then installed first, as "Sending with libraries" describes; the confirmation
+  SHALL say that the entries it shows are added to `tedge-configuration-plugin.toml`;
+- install first, also, a referenced repository library the gateway supports but that neither a
+  send nor a snapshot shows on it, or that is Not on gateway, such as after a failed library send,
+  following a send of it that hasn't finished instead of sending it again;
+- ask once to confirm, naming them, when the change renames or removes measurements, compared with
+  the gateway's current content;
+- send the file as a `c8y_DownloadConfigFile` operation, with the binary of a repository entry when
+  the content is that entry's unchanged, otherwise with an upload of the content, and follow the
+  operation through PENDING, EXECUTING, and SUCCESSFUL or FAILED with the gateway's failure reason;
+- request a snapshot of the file right after the send.
+
+The send's status SHALL be the install's result. After SUCCESSFUL the status SHALL be Written, with
+a link to check the data on the gateway's devices, and the installed change SHALL be done; an edit
+made while the install ran SHALL stay as a change to the installed content. After FAILED the status
+SHALL be Install failed, the step SHALL show the failure reason as the operation reports it, and the
+change SHALL stay for Retry or Edit. A file SHALL have one install at a time, and the tab SHALL run
+one install at a time. An install's steps, result and confirmation SHALL stay with its file when
+another file is selected. An operation the gateway hasn't picked up SHALL show as pending, not as
+failed, and leaving the tab SHALL not stop it. A step that shows as pending SHALL follow its
+operation while the tab is open, and SHALL show its end, and the install's result with it, when the
+gateway picks it up later. While a library's send is pending, the file SHALL not be sent, and the
+pane SHALL say to install again once the gateway has the library. When Cumulocity reports the
+gateway as unavailable, the pane SHALL say since when the gateway is offline, and an install that
+runs meanwhile SHALL say that it waits for the gateway to connect. A step whose operation the
+gateway hasn't picked up after 15 seconds SHALL say that it waits for the gateway, also before
+Cumulocity reports it as unavailable.
+
+#### Scenario: Changed measurement
+- **WHEN** a user installs the change of Pump01's `flow` to `flowRate` in `opcua-pump.toml`
+- **THEN** Install asks to confirm the renamed measurement, the gateway gets one `c8y_DownloadConfigFile` operation of type `tedge-dot-opcua-pump`, and after SUCCESSFUL and the read-back the list shows Written with the send's time
+
+#### Scenario: New file
+- **WHEN** a user installs the new connector file `line2-press`
+- **THEN** Install shows its `[[files]]` entry for confirmation, the gateway supports `tedge-dot-line2-press`, and then gets the file
+
+#### Scenario: Failed send
+- **WHEN** the send fails with `No space left on device (os error 28)`
+- **THEN** the step shows that reason, the list shows Install failed, the read-back shows the gateway's previous file, and the change stays in the editor
+
+#### Scenario: Unchanged repository entry
+- **WHEN** a user replaces the file with the entry "Press controller, hall 2" and installs it unchanged
+- **THEN** the operation links to the entry's binary, and nothing is uploaded
+
+#### Scenario: Gateway not reachable
+- **WHEN** the gateway doesn't pick up the send while the tab waits
+- **THEN** the step stays PENDING, and after a reload the list still shows Installing
+
+#### Scenario: Gateway connects after the wait
+- **WHEN** the send shows as pending because the gateway was offline, and the gateway connects and takes the file while the tab is open
+- **THEN** the step shows as done and the install as Installed
+
+#### Scenario: Retry after a failed library
+- **WHEN** Install declared the library `tedge-dot-points.modbus.acme-meter` with `line2-press.toml`, the library's send failed, and the user chooses Retry
+- **THEN** the library is sent again before `line2-press.toml`, without declaring it again
+
+#### Scenario: Library pending
+- **WHEN** the gateway doesn't pick up the send of a library that Install declared with `line2-press.toml` while the tab waits
+- **THEN** `line2-press.toml` isn't sent, the pane says to install again once the gateway has the library, and the next Install follows that send instead of repeating it
+
+#### Scenario: Edit during an install
+- **WHEN** a user changes `opcua-pump.toml` again while its install runs, and the install succeeds
+- **THEN** the list shows the newer edit as a change against the installed file
+
+#### Scenario: Another file selected during an install
+- **WHEN** a user selects `modbus-press.toml` while `opcua-pump.toml` installs
+- **THEN** the pane of `modbus-press.toml` shows no install steps and keeps Install disabled until that install ends, and `opcua-pump.toml` shows its steps when selected again
 
 ## ADDED Requirements
 
@@ -278,12 +447,16 @@ describes. A disabled point (`enabled = false`) SHALL say so in its row. On a ga
 with changes that are not installed yet SHALL be marked in its row, with a color and for a screen
 reader.
 
-Above the grid, a toolbar SHALL hold the kind filters and Add points, which offers Add point and,
-for OPC UA, points from a namespace. The filters SHALL narrow the table to what the points become in
-Cumulocity, Measurement, Alarm, Event, Parameter, Method and Not sent, each with the number of
-points it holds. The grid's own header SHALL hold its title and, on the right, the search, which
-SHALL find points by id, name and address, although the table doesn't show the address. The title
-SHALL follow the filter: All points, Measurement points, Alarm points, Event points, Parameter
+An alarm's tag SHALL show the alarm's severity with the icon and the color Cumulocity has for it,
+also when the alarm's type is cut off, and SHALL name the severity in its tooltip and for a screen
+reader.
+
+Above the grid, a toolbar SHALL hold the kind filters and Add points, which offers Add point and the
+sources "Adding points to a device" describes. The filters SHALL narrow the table to what the points
+become in Cumulocity, Measurement, Alarm, Event, Parameter, Method and Not sent, each with the
+number of points it holds. The grid's own header SHALL hold its title and, on the right, the search,
+which SHALL find points by id, name and address, although the table doesn't show the address. The
+title SHALL follow the filter: All points, Measurement points, Alarm points, Event points, Parameter
 points, Method points or Points not sent, with the number of points it shows and the device, or the
 library in a library's form, such as "24 in Pump01". While a search leaves some out, the title SHALL
 say how many of them match, such as "2 of 24 in Pump01".
@@ -307,6 +480,10 @@ when they don't fit on one line.
 #### Scenario: Filter by kind
 - **WHEN** Pump01 has 24 points and 3 of them declare an alarm
 - **THEN** the filter offers Alarm 3, and choosing it shows those 3 points under the title Alarm points, 3 in Pump01
+
+#### Scenario: Severity of an alarm
+- **WHEN** Pump01's `pumpFault` declares the alarm `pumpFault_alarm` with severity critical
+- **THEN** its tag shows `pumpFault_alarm` and Cumulocity's red icon for critical, and its tooltip says pumpFault_alarm · Critical
 
 #### Scenario: Points that are not sent
 - **WHEN** 2 points of Pump01 become nothing in Cumulocity, and a user chooses the filter Not sent
@@ -373,10 +550,16 @@ only what changed on the point shown.
 The drawer SHALL have two columns: On the device, Data reporting and Advanced on the left, and In
 Cumulocity on the right. On a screen narrower than 992 pixels, they SHALL be one column in that
 order. On the device SHALL hold the point's id, its address fields, its data type, its unit and its
-access. For OPC UA, Browse SHALL show the device's namespace file, chosen as for Add points from
-namespace, as a tree in the drawer, in place of the point's sections. Use node SHALL set the
-picked node's address in the copy, and Back SHALL return to the point without a change. The data
-type field SHALL show the node's data type on the server when a namespace file holds the node.
+access. For OPC UA, Browse, next to the node ID, SHALL show a namespace file as a tree in the
+drawer, in place of the point's sections: the newest one of the device's endpoint, or in a point
+library on a gateway's tab, the newest one of the first device there that uses the library and has
+one, unsent changes included. Without such a file it SHALL say so and show the newest of the
+protocol. The user SHALL be able to pick another namespace file, whichever gateway scanned it or
+whether it was uploaded. A scan another gateway made SHALL not count as one of the device. A click
+on a node that gives a point SHALL pick it; on any other node with nodes below it, such as a folder,
+it SHALL open or close the node. A search that hides the picked node SHALL unpick it. Use node SHALL
+set the picked node's address in the copy, and Back SHALL return to the point without a change. The
+data type field SHALL show the node's data type on the server when a namespace file holds the node.
 Advanced SHALL hold the name, the description, the scaling, the value map, whether the point is
 enabled, the protocol's rarer keys and "Also set, kept as is". An inherited point's drawer SHALL be
 read-only, as "Library references" describes.
@@ -416,9 +599,58 @@ of the device's own, and Cancel SHALL leave the file as it was.
 - **WHEN** a user chooses Browse on a point of Pump01, whose namespace file holds the node `ns=2;s=Pump01.Flow` of type `Double`, picks that node and chooses Use node
 - **THEN** the drawer shows the point again, with `ns=2;s=Pump01.Flow` as its address and `Double` next to the data type, and Apply writes it
 
+#### Scenario: Browse in a point library
+- **WHEN** a user opens the library `pump-v2` on a gateway where Pump01 uses it and Mixer doesn't, with a newer namespace file of Mixer's server than of Pump01's, and chooses Browse on a point
+- **THEN** the tree shows the namespace file of Pump01's server, and the list offers the one of Mixer's
+
+#### Scenario: Click on a folder
+- **WHEN** a user clicks the folder `Pump01` in the tree
+- **THEN** the folder opens, no node is picked, and Use node stays disabled
+
 #### Scenario: No namespace file
 - **WHEN** a user chooses Browse on a point of a device without a namespace file
 - **THEN** the drawer says so and offers to scan the device or upload a namespace file
+
+### Requirement: Adding points to a device
+Add points SHALL offer, besides Add point, the sources Add device has for the protocol, with the
+same names: Browse server for OPC UA, Library, and Paste a list for the protocols "Point lists" has
+an address for. In a library's form it SHALL not offer Library, as a library holds points and
+references no other library. What a source adds SHALL be one form edit, and SHALL change nothing on
+the gateway and in the repository.
+- **Browse server** SHALL open the namespace picker for the device, or for the library.
+- **Library** SHALL open a bottom drawer that offers the libraries of the protocol the device
+  doesn't reference yet, and SHALL show the picked one's points before the user adds it. It SHALL
+  mark the points whose id the device already has, saying that the device's own point overrides it,
+  or that it changes the point of a library referenced before. Add SHALL add the library at the end
+  of the device's `points_from`. When the device references every library of the protocol, the
+  drawer SHALL say so.
+- **Paste a list** SHALL open a bottom drawer with the field and the preview "Point lists"
+  describes. A row whose id the device already has, of its own or from a library, SHALL be marked
+  and left out; in a library's form, a row whose id the library has.
+
+Add SHALL be disabled until there is something to add. After it, the table SHALL show the first
+point added and put the focus on it. Closing a drawer with a picked library or a pasted list SHALL
+ask first, as "Drawers in the editor" describes.
+
+#### Scenario: Library for a device
+- **WHEN** a user chooses Add points, Library and `pump-v2` for Pump01, which references no library
+- **THEN** the drawer shows the points of `pump-v2`, and Add writes `points_from = ["pump-v2"]` as one edit, with nothing sent to the gateway
+
+#### Scenario: No library picked
+- **WHEN** a user chooses Add points and Library and picks none
+- **THEN** the field says Required, and Add is disabled
+
+#### Scenario: List with points the device has
+- **WHEN** a user pastes a list with `flow` and `pressure` for Pump01, which has `flow`
+- **THEN** the row of `flow` says that the device already has it, 1 row is left out, and Add adds `pressure` only
+
+#### Scenario: Library with a point the device has
+- **WHEN** a user picks `pump-v2`, which has `flow`, for Pump01, which has a `flow` of its own
+- **THEN** the drawer says at `flow` that the device's own point overrides it
+
+#### Scenario: Points for a library
+- **WHEN** a user chooses Add points in the form of the library `pump-v2`
+- **THEN** the menu offers Add point, Browse server and Paste a list, and not Library
 
 ### Requirement: What a point becomes in Cumulocity
 The In Cumulocity section of a point's drawer SHALL show the kinds that apply to the point as cards
@@ -445,6 +677,10 @@ a card sets and keeping the other keys of `meta`:
 - **Method** SHALL show for a `call_method` point, instead of the other cards, and SHALL say that
   Cumulocity calls it with a `c8y_CallMethod` operation.
 
+A card that is on while the file has no entry for it SHALL say why: that a measurement is on by
+default, and a parameter because of the point's access, such as `read_write`. Opening the point
+SHALL not change the file.
+
 A point that becomes none of these SHALL show Not sent in the table. On a gateway's tab, a card that
 is on SHALL carry New while the installed file doesn't have that kind for the point, and with
 several alarms or events, not that alarm or event.
@@ -456,6 +692,10 @@ several alarms or events, not that alarm or event.
 #### Scenario: Measurement names
 - **WHEN** the point `flow` has `meta = { measurement = { group = "process", series = "flow" } }`
 - **THEN** the Measurement card shows the type and fragment `process` from `group`, marked deprecated, and the series `flow`, and changing the point's id to `flowRate` keeps the series `flow`
+
+#### Scenario: Cards on by default
+- **WHEN** a user opens `pumpSpeed`, which has `datatype = "uint16"`, `access = "read_write"` and no `meta`
+- **THEN** the Measurement card says that it is on by default, the Parameter card that it is on because access is `read_write`, and the file stays unchanged
 
 #### Scenario: Text value
 - **WHEN** a point has `datatype = "string"` and no `meta`
@@ -536,14 +776,14 @@ form.
 A point, Connector settings, Device settings, Library settings and Add device SHALL open in a bottom
 drawer, as the Codex describes it (`BottomDrawerService`), and not in a modal. A drawer SHALL span
 the content area, and SHALL have a header with its title, a body that scrolls and a footer with its
-buttons, centered as in the Codex. No drawer SHALL open over another: a namespace tree SHALL show
-inside the drawer that offers it. A click outside a drawer SHALL not close it. Cancel SHALL close
-the drawer and leave the file unchanged. Escape SHALL do the same, but SHALL ask first when the
-drawer holds changes that are not applied, and in Browse SHALL only go back to the point.
-Confirmations, such as Delete device, SHALL stay modals and open over the drawer; Escape SHALL then
-close only the confirmation. An open drawer SHALL take the focus on its first field, and a closed
-one SHALL give it back to the control that opened it, or after a point's drawer as "Editor by
-keyboard and screen reader" describes.
+buttons, centered as in the Codex and in view whatever the body holds. No drawer SHALL open over
+another: a namespace tree SHALL show inside the drawer that offers it. A click outside a drawer
+SHALL not close it. Cancel SHALL close the drawer and leave the file unchanged. Escape SHALL do the
+same, but SHALL ask first when the drawer holds changes that are not applied, and in Browse SHALL
+only go back to the point. Confirmations, such as Delete device, SHALL stay modals and open over the
+drawer; Escape SHALL then close only the confirmation. An open drawer SHALL take the focus on its
+first field, and a closed one SHALL give it back to the control that opened it, or after a point's
+drawer as "Editor by keyboard and screen reader" describes.
 
 #### Scenario: Settings in a drawer
 - **WHEN** a user chooses Edit on Pump01's line
@@ -564,15 +804,15 @@ keyboard and screen reader" describes.
 ### Requirement: Connector settings
 Connector settings SHALL open from the editor in a bottom drawer, with the section titles on the
 left and the fields on the right, and SHALL hold what applies to the whole file: Service (the
-protocol, the service name, with From the file name while it is `tedge-dot-<file name>`, and the
-log level), Data reporting (the defaults of "Data reporting of a point" for every device and
-point, and in grouped output how a device's readings are grouped), the protocol's shared settings
-from `[connection]` (for OPC UA the client's application name and URI, the connect and request
-timeouts, and the default security), and in Advanced the output, the requests in flight, the MQTT
-broker, the timeouts and the measurement names of grouped output. Apply SHALL change the file in
-the editor as one edit, and Cancel SHALL leave it unchanged; neither SHALL change anything in the
-repository or on the gateway. Switching the protocol SHALL ask for confirmation first, as it
-changes every device and point.
+protocol, the service name, with From the file name while it is `tedge-dot-<file name>`, and the log
+level), Data reporting defaults (those of "Data reporting of a point" for every device and point,
+saying that each point can set its own, and in grouped output how a device's readings are grouped),
+the protocol's shared settings from `[connection]` (for OPC UA the client's application name and
+URI, the connect and request timeouts, and the default security), and in Advanced the output, the
+requests in flight, the MQTT broker, the timeouts and the measurement names of grouped output. Apply
+SHALL change the file in the editor as one edit, and Cancel SHALL leave it unchanged; neither SHALL
+change anything in the repository or on the gateway. Switching the protocol SHALL ask for
+confirmation first, as it changes every device and point.
 
 #### Scenario: Apply
 - **WHEN** a user sets the log level to `debug` in Connector settings and chooses Apply
@@ -584,7 +824,7 @@ changes every device and point.
 
 ### Requirement: Device settings
 Device settings SHALL open from Edit on the device's line in a bottom drawer laid out like Connector
-settings, with the sections Connection, Device, Data reporting and Advanced:
+settings, with the sections Connection, Device and Advanced:
 - **Connection**: the protocol's address. For OPC UA, the endpoint, the security as one choice,
   and the sign-in as one of Anonymous, User and password, or Certificate, showing only the chosen
   one's fields. For Modbus, the transport, then only its fields: the host and port for
@@ -592,14 +832,19 @@ settings, with the sections Connection, Device, Data reporting and Advanced:
 - **Device**: the name, unique in the file; the type, with the type the device inherits from its
   first library as placeholder; the point libraries; and in grouped output the measurement type,
   fragment and series of its points, with the connector's as placeholders.
-- **Data reporting**: the device's defaults, with the connector's as placeholders.
-- **Advanced**: for OPC UA the namespaces, the server certificate checks, deprecated security,
-  plaintext passwords and the password file; the requests in flight, the default value mode and
-  whether the device is enabled.
+- **Advanced**: the device's defaults for "Data reporting of a point", with the connector's as
+  placeholders, saying that empty fields use the connector settings; for OPC UA the namespaces, the
+  server certificate checks, deprecated security, plaintext passwords and the password file; the
+  requests in flight, the default value mode and whether the device is enabled. It SHALL be open
+  when one of its values is set, and SHALL name its fields while it is closed.
 
 Delete device SHALL be at the end of Device settings, SHALL ask for confirmation and SHALL remove
 the device's section. Apply and Cancel SHALL work as in Connector settings. Choosing a sign-in or
 a transport SHALL remove the keys of the other choices on Apply.
+
+#### Scenario: Device with a read interval of its own
+- **WHEN** Pump01 sets `poll_interval` and a user opens its settings
+- **THEN** Advanced is open and shows the value, and for a device without one Advanced is closed and names Cyclic read rate among its fields
 
 #### Scenario: Sign-in fields
 - **WHEN** a user picks User and password as the sign-in of Pump01
@@ -615,16 +860,22 @@ a transport SHALL remove the keys of the other choices on Apply.
 
 ### Requirement: Adding a device
 Add device SHALL open a bottom drawer with three steps, Connect, Points and Review, with Back and
-Next in its footer, and Next disabled until the step's required fields are set. Connect SHALL ask
-for the protocol, as tiles with the preview protocols under More; the device's name, unique in the
-target file; its connection, as Device settings ask for it; and the target: the open
-file when it has that protocol, on the OT connectors tab also another connector file of the
-gateway with that protocol, or a new file, named as Add file names one. Under Management, the
-protocol SHALL be the file's and the target the open file. Points SHALL be as "Points for a new
-device" describes. Review SHALL show the device's connection, its points with what each becomes in
-Cumulocity, and the target. Add SHALL write the device at the end of the target file as one form
-edit and open it in the editor. Nothing SHALL change on the gateway until Install, and nothing in
-the repository until Save, except Save as library.
+Next in its footer. Next SHALL be disabled until the step's required fields are set, as the user
+types, and each of these that is empty SHALL say Required. Connect SHALL ask for the protocol, in a
+list of all protocols that marks the preview ones; the device's name, unique in the target file; its
+connection, as Device settings ask for it, for every protocol; and the target: the open file when it
+has that protocol, on the OT connectors tab also another connector file of the gateway with that
+protocol, or a new file, named as Add file names one. Under Management, the protocol SHALL be the
+file's and the target the open file. Points SHALL be as "Points for a new device" describes, and
+SHALL be optional for every protocol and source, as points can be added to the device later. Only a
+problem SHALL keep Next disabled there: a point id used twice, a pasted list without a row that can
+be read, or a library name that is missing, not valid or taken. Review SHALL show the device's
+connection, its points with what each becomes in Cumulocity, or that it has none yet and how they
+are added later, how many rows of a pasted list were left out, and the target. Each step SHALL open
+at its top. A choice the drawer shows as made, such as the transport TCP of a Modbus device, SHALL
+be written also when the user didn't touch it. Add SHALL write the device at the end of the target
+file as one form edit and open it in the editor. Nothing SHALL change on the gateway until Install,
+and nothing in the repository until Save, except Save as library.
 
 #### Scenario: Second pump
 - **WHEN** a user adds `Pump02` to `opcua-pump.toml` with an endpoint and the library `pump-v2`, and chooses Add
@@ -634,17 +885,33 @@ the repository until Save, except Save as library.
 - **WHEN** a user enters the name `Pump01` for a device in a file that has `Pump01`
 - **THEN** the field says that the file has a device of that name, and Next stays disabled
 
+#### Scenario: Device without points
+- **WHEN** a user adds the AVEVA PI device `Historian`, for which there is no point library and no list, and goes through Points without a choice
+- **THEN** Review shows None yet as its points, and Add writes the device, whose points the user adds in the form
+
+#### Scenario: Server that was never scanned
+- **WHEN** a user adds the OPC UA device `Pump02`, for whose endpoint there is no namespace file, on a gateway's tab and chooses Next in Points without ticking a node
+- **THEN** Review shows None yet and says to scan the server after Install, and after Install the gateway can scan Pump02's server, whose nodes Add points, Browse server then offers
+
+#### Scenario: Modbus device over TCP
+- **WHEN** a user adds a Modbus device and enters only its name and host
+- **THEN** the file holds `transport = "tcp"` and the host, and the editor's checks find no problem
+
 #### Scenario: Other protocol
 - **WHEN** a user adds a device from `opcua-pump.toml` on the tab and picks Modbus
 - **THEN** the target offers the gateway's Modbus connector files and a new file, and not `opcua-pump.toml`
 
 ### Requirement: Points for a new device
-The Points step SHALL offer three sources: Browse server (OPC UA), Library and Paste a list.
+The Points step SHALL offer up to three sources: Browse server (OPC UA), Library, and Paste a list
+for the protocols "Point lists" has an address for. It SHALL show no choice of source when there is
+only one, and SHALL say in a few words how to go on without points where a source has none to offer.
 - **Browse server** SHALL show as a tree the newest namespace file whose endpoint is the device's,
   and SHALL let the user pick another namespace file. Without a matching file, the step SHALL say
-  so and SHALL offer the other namespace files, Library and Paste a list. Variables and methods
-  SHALL be ticked in the tree and listed with the point each gives. Add device SHALL send no
-  operation to the gateway.
+  so, SHALL say on a gateway's tab that the server can be scanned after Install, and SHALL offer the
+  other namespace files, Library and Paste a list. When the namespace files can't be read, it SHALL
+  show the error. Variables and methods SHALL be ticked in the tree and listed with the point each
+  gives; one that gives none SHALL be disabled and SHALL say why, such as an array. Add device SHALL
+  send no operation to the gateway.
 - **Library** SHALL reference a library of the protocol, as Device settings do, and SHALL show its
   points.
 - **Paste a list** SHALL take points as "Point lists" describes.
@@ -663,7 +930,7 @@ instead of holding the points.
 
 #### Scenario: No namespace file for the endpoint
 - **WHEN** a user picks Browse server for `Pump02`, whose endpoint `opc.tcp://10.0.4.22:4840` no namespace file has
-- **THEN** the step says that no namespace file matches, offers the other namespace files, Library and Paste a list, and `gw-1` gets no operation
+- **THEN** the step says that no namespace file matches and that the server can be scanned after Install, offers the other namespace files, Library and Paste a list, and `gw-1` gets no operation
 
 #### Scenario: Suggestions
 - **WHEN** a user ticks the nodes `Flow` (Double), `Running` (Boolean), `PumpFault` (Boolean), `Mode` (String), `SpeedSetpoint` (Double, writable) and the method `startPump`
@@ -690,15 +957,15 @@ Type, Unit, Scale, In Cumulocity and Access are optional.
 - **Access**: `read`, `write` or `read_write`; empty, `read_write` for a parameter and `read` for
   the rest.
 
-Each row SHALL be checked before it is added. A register number SHALL be converted, and the
-preview SHALL show the number pasted below the address it became. A Modbus register row without a
-type SHALL be read as `uint16`, with a warning, and a coil or discrete input as `bool`. A row that
-cannot be read, or whose point an earlier row has, SHALL be left out with the reason. Nothing SHALL
-be added before Next. Download template SHALL give a file with the header row and an example row
-for the protocol, and Export in the points table SHALL write the selected points in the same
-columns, in the table's order, so that a list can go to a spreadsheet and back. Export SHALL leave
-out disabled points and the points a list cannot hold, such as methods, and SHALL not show while
-the selection holds nothing else.
+Each row SHALL be checked before it is added. A register number SHALL be converted, and the preview
+SHALL show the number pasted below the address it became. A Modbus register row without a type SHALL
+be read as `uint16`, with a warning, and a coil or discrete input as `bool`. A row that cannot be
+read, or whose point an earlier row has, SHALL be left out with the reason. Nothing SHALL be added
+before Next, or before Add in Add points. Download template SHALL give a file with the header row
+and an example row for the protocol, and Export in the points table SHALL write the selected points
+in the same columns, in the table's order, so that a list can go to a spreadsheet and back. Export
+SHALL leave out disabled points and the points a list cannot hold, such as methods, and SHALL not
+show while the selection holds nothing else.
 
 #### Scenario: Register number
 - **WHEN** a pasted row has the address `30001`
@@ -726,17 +993,19 @@ the selection holds nothing else.
 
 ### Requirement: Last value of a point
 When the editor knows the gateway, the Last value column SHALL show what Cumulocity last received
-for each point on the device's child device, whose external ID is
-`<gateway's c8y_Serial>:device:<device name>`: the newest value of the point's measurement series
-with its time, whether its alarm is active with its severity and time, its newest event's time and
-text, its parameter's value from the child device's managed object, and a method's last call with
-its status. When the device is shown, the editor SHALL load these with one request each: the
-child device's managed object, with its latest measurements where the tenant provides them, else
-one measurement query for the recent minutes, newest first; its active alarms; its recent events;
-and its recent operations. It SHALL then update them from realtime notifications
-while the device is shown, SHALL not poll, and SHALL read nothing on the gateway. The line above
-the points SHALL show the newest of these times. Before the gateway has registered the device, the
-column SHALL show No device yet. Without a gateway the column SHALL not show.
+for each point on the device's child device, whose external ID is `<gateway's
+c8y_Serial>:device:<device name>`: the newest value of the point's measurement series with its time,
+whether its alarm is active with its severity and time, its newest event's time and text, its
+parameter's value from the child device's managed object, and a method's last call with its status.
+When the device is shown, the editor SHALL load these with one request each: the child device's
+managed object, with its latest measurements where the tenant provides them, else one measurement
+query for the recent minutes, newest first; its active alarms; its recent events; and its recent
+operations. It SHALL then update them from realtime notifications while the device is shown, SHALL
+not poll, and SHALL read nothing on the gateway. The line above the points SHALL show the newest of
+these times. Before the gateway has registered the device, the line SHALL show No device yet. After
+an install that adds a device, the editor SHALL look for it again a few times within a minute, and
+whenever the device is shown, so that its values show without a reload. Without a gateway the column
+SHALL not show.
 
 #### Scenario: Measurement
 - **WHEN** the newest measurement of Pump01's child device holds `bearingTemperature` = 47.9 °C at 10:41:12 am
@@ -752,22 +1021,42 @@ column SHALL show No device yet. Without a gateway the column SHALL not show.
 
 #### Scenario: Device not registered yet
 - **WHEN** Pump02 was added but not installed
-- **THEN** its points show No device yet
+- **THEN** its line shows No device yet
+
+#### Scenario: Device just installed
+- **WHEN** an install adds Pump02, and the gateway registers it 5 seconds after it took the file
+- **THEN** Pump02's values show some seconds later, without a reload
 
 ### Requirement: OT connectors tab on any screen
 From 992 pixels wide, the OT connectors tab SHALL show the file list and the editor pane side by
 side in a card as high as the screen, each scrolling inside; the list SHALL take a third of the
-width up to 360 pixels, and the pane the rest. Below 992 pixels, the list SHALL sit above the pane,
-the page SHALL scroll, and Discard and Install SHALL stay at the bottom of the screen. The file's
-status, path and service SHALL scroll with the form.
+width up to 270 pixels, and the pane the rest. A name cut off in the list SHALL show in full in a
+tooltip. Below 992 pixels, the list SHALL sit above the pane, the page SHALL scroll, opening a
+file SHALL bring the pane into view, and Discard and Install SHALL stay at the bottom of the screen,
+above everything that scrolls. Below 768 pixels, where a version in History shows below the dates,
+picking a date SHALL bring the version into view. The file's status, path and service SHALL scroll
+with the form.
+
+The TOML view, the diff and the text of a version SHALL take the height left in the pane, whatever
+stands above or below them, such as the steps of an install or a warning, with a minimum height. The
+last line SHALL always be reachable with the mouse wheel: at its end, the wheel SHALL scroll the
+pane or the page around it.
 
 #### Scenario: Wide screen
 - **WHEN** a user opens the tab on a screen 2560 pixels wide
-- **THEN** the file list is 360 pixels wide and the editor pane takes the rest
+- **THEN** the file list is 270 pixels wide and the editor pane takes the rest
 
 #### Scenario: Phone
 - **WHEN** a user opens the tab on a phone and scrolls down Pump01's points
 - **THEN** the page scrolls, and Discard and Install stay at the bottom of the screen
+
+#### Scenario: Opening a file on a phone
+- **WHEN** a user opens the tab of a gateway with 12 files on a phone and taps the last file
+- **THEN** the page scrolls to the pane, which shows that file
+
+#### Scenario: TOML view below the install steps
+- **WHEN** an install of `opcua-pump.toml` has just ended and its steps show above the TOML view on a screen 900 pixels high
+- **THEN** the mouse wheel over the editor reaches the file's last line, with the steps still showing
 
 ### Requirement: Editor by keyboard and screen reader
 The OT connectors tab and the editor SHALL work with the keyboard alone and SHALL name what they
@@ -796,7 +1085,8 @@ The number of changes beside Install SHALL be a button that says whether its lis
 SHALL close the list and put the focus back on the button. An icon that marks a problem SHALL be
 read as Has problems, and the All filter SHALL be named All when it shows only its count. Text in
 the editor SHALL have a contrast of at least 4.5:1: warning and success text SHALL use the Codex's
-dark variants, and an alarm's severity SHALL be dark text beside a colored mark.
+dark variants. An alarm's severity SHALL be an icon with a contrast of at least 3:1, of its area or
+its outline, and a word for a screen reader.
 
 #### Scenario: Open a point by keyboard
 - **WHEN** a user tabs from the search to the points of Pump01, presses the down arrow and then Enter
@@ -824,4 +1114,4 @@ dark variants, and an alarm's severity SHALL be dark text beside a colored mark.
 
 #### Scenario: Severity on a tag
 - **WHEN** the In Cumulocity column shows the alarm `pumpCommandFailed` with severity major
-- **THEN** Major is dark text beside an orange mark, not orange text
+- **THEN** Cumulocity's orange icon for major has an outline with a contrast of at least 3:1, and a screen reader reads Major after the alarm's type

@@ -493,6 +493,15 @@ export function parsePointList(text: string, protocol: string): ParsedList {
   return { rows };
 }
 
+/**
+ * The rows with those left out whose point's id is in `taken`, the ids the device or library has
+ * already: a list adds points and never replaces one. `reason` says so at the row; a row that is
+ * left out for another reason keeps that one.
+ */
+export function leaveOutTaken(rows: readonly ListRow[], taken: ReadonlySet<string>, reason: string): ListRow[] {
+  return rows.map(({ point, ...row }) => (point && taken.has(String(point['id'])) ? { ...row, reason } : { ...row, ...(point ? { point } : {}) }));
+}
+
 // --- writing a list ---------------------------------------------------------------------------
 
 const isTable = (value: unknown): value is Config => typeof value === 'object' && value !== null && !Array.isArray(value);

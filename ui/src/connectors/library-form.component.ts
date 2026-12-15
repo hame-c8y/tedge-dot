@@ -1,20 +1,24 @@
 import { Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import type { IManagedObject } from '@c8y/client';
 import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
 import { protocolInfo, type Config } from '../generated/config-builder';
+import type { PointSource } from '../shared/add-device';
 import { type Installed, changedKeys } from '../shared/file-changes';
 import type { FileCheckOptions } from '../shared/file-checks';
 import { addLibraryPoint } from '../shared/form-model';
 import { exportPointList } from '../shared/point-list';
 import { type PointView, contextOf, pointView } from '../shared/point-views';
-import { libraryRows, removalText, withoutLibraryPoints } from '../shared/points-model';
+import { libraryRows, removalText, withNewLibraryPoints, withoutLibraryPoints } from '../shared/points-model';
 import { type FieldProblem } from '../shared/validation';
+import { AddPointsDrawerComponent } from './drawers/add-points.drawer';
 import { EditorDrawersService } from './drawers/editor-drawer';
 import { LibrarySettingsDrawerComponent } from './drawers/library-settings.drawer';
 import { PointDrawerComponent } from './drawers/point.drawer';
 import { FormState } from './form-parts';
-import { type OpenPoint, PointsTableComponent, saveCsv } from './points/points-table.component';
+import { type OpenPoint, PointsTableComponent } from './points/points-table.component';
+import { saveCsv } from './points/save-csv';
 
 /**
  * The form view of a point library (contract §3.4): its points in the points table and the
@@ -42,12 +46,13 @@ import { type OpenPoint, PointsTableComponent, saveCsv } from './points/points-t
       [rows]="views()"
       [of]="fileName() ? fileName() + '.toml' : ('this library' | translate)"
       [protocol]="protocol()"
+      [inLibrary]="true"
       [errorKeys]="errorKeys()"
       [changedKeys]="changedKeys()"
       [confirmRemove]="confirmRemove"
       (open)="openPoint($event)"
       (add)="addPointHere()"
-      (addFromNamespace)="pointsFromNamespace.emit()"
+      (addFrom)="addPointsFrom($event)"
       (exportPoints)="exportList($event)"
     />
     @if (!views().length) {
@@ -71,9 +76,12 @@ export class LibraryFormComponent {
   readonly checkOptions = input<FileCheckOptions>();
   /** On a gateway's tab: what the gateway has, for the marks of what is not installed yet. */
   readonly installed = input<Installed>();
+  /** On a gateway's tab: the gateway, and the servers of its devices that use the library, for Browse. */
+  readonly gateway = input<IManagedObject>();
+  readonly endpoints = input<readonly string[]>([]);
   /** Writes an edit into the file; resolves with whether it went in. */
   readonly write = input.required<(config: Config) => Promise<boolean>>();
-  /** "From namespace" (OPC UA libraries). */
+  /** Add points, Browse server (OPC UA libraries). */
   readonly pointsFromNamespace = output<void>();
 
   /** The data type the server reports, for points set with Browse. */
@@ -138,6 +146,30 @@ export class LibraryFormComponent {
     this.showPoint({ config: addLibraryPoint(this.config()), key, isNew: true });
   }
 
+  /** Add points from Browse server, which is the namespace picker's page, or a list. */
+  async addPointsFrom(source: PointSource): Promise<void> {
+    if (source === 'server') {
+      this.pointsFromNamespace.emit();
+      return;
+    }
+    let added: string | undefined;
+    const result = await this.drawers.open(AddPointsDrawerComponent, {
+      source: 'list',
+      protocol: this.protocol(),
+      of: this.fileName(),
+      rows: this.rows(),
+      taken: 'Already in the library',
+      returnFocus: () => (added ? this.table()?.focusPoints(added) : this.table()?.focusAdd()),
+    });
+    if (result && 'points' in result) {
+      const key = `own:${Array.isArray(this.config()['point']) ? this.config()['point'].length : 0}`;
+      if (await this.write()(withNewLibraryPoints(this.config(), result.points))) {
+        added = key;
+        this.table()?.reveal(key);
+      }
+    }
+  }
+
   /** The point's drawer; closed, the focus goes to the row it showed last, or back to Add points. */
   private showPoint(point: Pick<PointDrawerComponent, 'config' | 'key'> & Partial<PointDrawerComponent>, from: OpenPoint['from'] = 'points'): void {
     const installed = this.installed();
@@ -146,6 +178,8 @@ export class LibraryFormComponent {
       ...point,
       kind: 'library',
       checkOptions: this.checkOptions(),
+      gateway: this.gateway(),
+      libraryEndpoints: this.endpoints(),
       installed: installed && libraryRows(installed.config),
       serverTypes: this.serverTypes,
       write: config => this.write()(config),

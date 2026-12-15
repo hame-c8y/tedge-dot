@@ -5,7 +5,7 @@ import { gettext } from '@c8y/ngx-components/gettext';
 
 import { SCHEMA, getAt, protocolInfo, setAt, type Config } from '../../generated/config-builder';
 import { newKinds } from '../../shared/file-changes';
-import { extraKeys } from '../../shared/form-model';
+import { exampleIn, extraKeys } from '../../shared/form-model';
 import { type PointContext, deviceTypeInForce, hintFor, isGrouped, pollInterval, samplingInterval } from '../../shared/in-force';
 import type { LastValue } from '../../shared/last-values';
 import { withBrowsedNode } from '../../shared/namespace-match';
@@ -29,6 +29,8 @@ const FIELD_KEYS = [
   'name', 'description', 'enabled', 'transform', 'map', 'mode', 'endianness', 'word_order', 'sample',
 ];
 const ADVANCED_KEYS = ['name', 'enabled', 'description', 'transform', 'endianness', 'word_order', 'sample', 'map'];
+/** The key the drawer shows first, with Browse. */
+const NODE_KEY = ['node_id'];
 const READ_BY: InputOption[] = [
   { value: 'subscription', label: gettext('Subscription') },
   { value: 'cyclic', label: gettext('Cyclic read') },
@@ -62,8 +64,9 @@ const READ_BY: InputOption[] = [
     <tdot-drawer-frame [title]="row()?.id || newPoint" [subtitle]="subtitle()" [stacked]="true" [buttons]="!browsing()" (cancel)="cancel()" (apply)="apply()">
       <ng-container header>
         @if (order().length > 1) {
-          <!-- Not disabled at the ends: the focus stays on the arrow there. -->
-          <div class="d-flex flex-no-shrink">
+          <!-- On the right, where they don't move with the length of the id. Not disabled at the
+               ends: the focus stays on the arrow there. -->
+          <div class="d-flex flex-no-shrink m-l-auto">
             <button type="button" class="btn btn-clean" [class.disabled]="!neighbour(-1)" [attr.aria-disabled]="!neighbour(-1)" [attr.aria-label]="'Previous point' | translate" (click)="move(-1)">
               <i c8yIcon="chevron-up"></i>
             </button>
@@ -78,7 +81,7 @@ const READ_BY: InputOption[] = [
       @if (browsing()) {
         <div role="region" tabindex="-1" style="outline: none" [attr.aria-label]="'Browse' | translate" #browseRegion>
           <p class="legend form-block">{{ 'Browse' | translate }}</p>
-          <tdot-node-browser [protocol]="protocol()" [endpoint]="endpoint()" [gateway]="gateway" />
+          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [gateway]="gateway" />
         </div>
       } @else {
         <!-- Another point gets new fields: none keeps what was typed for the last one. -->
@@ -98,16 +101,18 @@ const READ_BY: InputOption[] = [
                 <div class="row d-flex flex-wrap">
                   <tdot-field [path]="base() + '/id'" [label]="'Point' | translate" [readonly]="readonly()" columns="col-xs-12" />
                 </div>
-                <div class="d-flex a-i-end">
-                  <div class="flex-grow min-width-0">
-                    <tdot-shape [base]="base() + '/address'" [schema]="info().address" [readonly]="readonly()" />
+                @if (protocol() === 'opcua') {
+                  <div class="row d-flex flex-wrap">
+                    <tdot-field [path]="base() + '/address/node_id'" [example]="nodeExample" [readonly]="readonly()" columns="col-xs-12">
+                      @if (!readonly()) {
+                        <button type="button" class="btn btn-default" (click)="browse()" #browseButton>
+                          <i c8yIcon="sitemap"></i> {{ 'Browse' | translate }}
+                        </button>
+                      }
+                    </tdot-field>
                   </div>
-                  @if (protocol() === 'opcua' && !readonly()) {
-                    <button type="button" class="btn btn-default btn-sm m-b-16 m-l-8 flex-no-shrink" (click)="browse()" #browseButton>
-                      <i c8yIcon="sitemap"></i> {{ 'Browse' | translate }}
-                    </button>
-                  }
-                </div>
+                }
+                <tdot-shape [base]="base() + '/address'" [schema]="info().address" [skip]="protocol() === 'opcua' ? nodeKey : []" [readonly]="readonly()" />
                 <div class="row d-flex flex-wrap">
                   <tdot-field [path]="base() + '/datatype'" [label]="'Data type' | translate" kind="choice" [options]="datatypes" [readonly]="readonly()" [hint]="serverType()" />
                   <tdot-field [path]="base() + '/unit'" [label]="'Unit' | translate" [readonly]="readonly()" />
@@ -227,7 +232,9 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   write: (config: Config) => Promise<boolean> = () => Promise.resolve(false);
   /** Called with the shown row's key, once the row is in the file. */
   shows?: (key: string) => void;
-  /** The gateway, when the host knows it: Browse lists its scans. */
+  /** In a point library: the servers of the gateway's devices that use it. */
+  libraryEndpoints: readonly string[] = [];
+  /** The gateway, when the host knows it: Browse opens the scans of its servers. */
   gateway?: IManagedObject;
   /** A row's last values, read as signals so that they stay live. */
   valuesOf?: (key: string) => readonly LastValue[];
@@ -237,6 +244,8 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   serverTypes: WritableSignal<ReadonlyMap<string, string>> = signal(new Map());
 
   readonly newPoint = gettext('New point');
+  readonly nodeKey = NODE_KEY;
+  readonly nodeExample = exampleIn(protocolInfo('opcua').address?.properties?.node_id?.description);
   readonly datatypes = POINT.datatype.enum as string[];
   readonly accesses = POINT.access.enum as string[];
   readonly byteOrders = POINT.endianness.enum as string[];
@@ -265,7 +274,11 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   });
   readonly readonly = computed(() => !!this.row()?.inherited);
   readonly deviceType = computed(() => (this.device === undefined ? this.copy()['library']?.type : deviceTypeInForce(this.copy(), this.device, this.catalog).value));
-  readonly endpoint = computed(() => (this.device === undefined ? '' : String(getAt(this.copy(), `/device/${this.device}/protocol_address/endpoint`) ?? '')));
+  /** The servers Browse looks for: the device's, or those of the devices that use the library. */
+  readonly endpoints = computed<readonly string[]>(() => {
+    const endpoint = this.device === undefined ? undefined : getAt(this.copy(), `/device/${this.device}/protocol_address/endpoint`);
+    return this.device === undefined ? this.libraryEndpoints : endpoint ? [String(endpoint)] : [];
+  });
   readonly subtitle = computed(() => {
     const device = this.device === undefined ? undefined : getAt(this.copy(), `/device/${this.device}/name`);
     return [device, this.row()?.address].filter(Boolean).join(' · ');

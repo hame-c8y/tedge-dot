@@ -25,7 +25,7 @@ export interface EntrySource {
 /**
  * Add file on a gateway's OT connectors tab: the kind, the name, the protocol, and what to start
  * from. Create adds the file as an unsent change; nothing changes on the gateway until Install.
- * *On the gateway* declares a file that is already there and reads it instead.
+ * *File already on the gateway* declares the file and reads it instead.
  *
  * With `fixed`, it gives content to a managed file that is missing on the gateway.
  */
@@ -38,107 +38,120 @@ export interface EntrySource {
       <i c8yIcon="plus-circle"></i>
       <h4 class="modal-title">{{ fixed ? fixed.name + '.toml' : ('Add file' | translate) }}</h4>
     </div>
-    <div class="modal-body">
-      @if (!fixed) {
-        <c8y-form-group>
-          <label>{{ 'Kind' | translate }}</label>
-          <div class="d-flex gap-16">
-            <label class="c8y-radio">
-              <input type="radio" name="kind" [checked]="kind() === 'connector'" (change)="setKind('connector')" />
-              <span></span><span>{{ 'Connector file' | translate }}</span>
-            </label>
-            <label class="c8y-radio">
-              <input type="radio" name="kind" [checked]="kind() === 'library'" (change)="setKind('library')" />
-              <span></span><span>{{ 'Point library' | translate }}</span>
-            </label>
+    <div class="modal-inner-scroll">
+      <div class="modal-body">
+        @if (!fixed) {
+          <c8y-form-group>
+            <label>{{ 'Kind' | translate }}</label>
+            <div class="d-flex gap-16">
+              <label class="c8y-radio">
+                <input type="radio" name="kind" [checked]="kind() === 'connector'" (change)="setKind('connector')" />
+                <span></span><span>{{ 'Connector file' | translate }}</span>
+              </label>
+              <label class="c8y-radio">
+                <input type="radio" name="kind" [checked]="kind() === 'library'" (change)="setKind('library')" />
+                <span></span><span>{{ 'Point library' | translate }}</span>
+              </label>
+            </div>
+          </c8y-form-group>
+          <div class="row">
+            <div class="col-sm-7">
+              <c8y-form-group [status]="nameError() ? 'error' : ''">
+                <label for="tdot-add-name">{{ 'Name' | translate }}</label>
+                <div class="input-group">
+                  <input id="tdot-add-name" class="form-control" [ngModel]="name()" (ngModelChange)="name.set($event)" [placeholder]="('e.g.' | translate) + ' ' + nameExample()" />
+                  <span class="input-group-addon">.toml</span>
+                </div>
+                <c8y-messages [helpMessage]="nameError() ? '' : (file()?.path ?? '')">
+                  @if (nameError(); as e) {
+                    <c8y-message>{{ e }}</c8y-message>
+                  }
+                </c8y-messages>
+              </c8y-form-group>
+            </div>
+            <div class="col-sm-5">
+              <ng-container [ngTemplateOutlet]="protocolField" />
+            </div>
           </div>
-        </c8y-form-group>
-        <div class="row">
-          <div class="col-sm-7">
-            <c8y-form-group [status]="nameError() ? 'error' : ''">
-              <label for="tdot-add-name">{{ 'Name' | translate }}</label>
-              <div class="input-group">
-                <input id="tdot-add-name" class="form-control" [ngModel]="name()" (ngModelChange)="name.set($event)" [placeholder]="('e.g.' | translate) + ' line2-press'" />
-                <span class="input-group-addon">.toml</span>
-              </div>
-              <c8y-messages [helpMessage]="nameError() ? '' : (file()?.path ?? '')">
-                @if (nameError(); as e) {
-                  <c8y-message>{{ e }}</c8y-message>
+        } @else if (fixed.kind === 'connector') {
+          <ng-container [ngTemplateOutlet]="protocolField" />
+        }
+        <ng-template #protocolField>
+          <c8y-form-group>
+            <label for="tdot-add-protocol">{{ 'Protocol' | translate }}</label>
+            <div class="c8y-select-wrapper">
+              <select id="tdot-add-protocol" class="form-control" [ngModel]="protocol()" (ngModelChange)="setProtocol($event)">
+                @for (p of protocols; track p) {
+                  <option [ngValue]="p">{{ protocolLabel(p) }}</option>
                 }
-              </c8y-messages>
-            </c8y-form-group>
-          </div>
-          <div class="col-sm-5">
-            <c8y-form-group>
-              <label for="tdot-add-protocol">{{ 'Protocol' | translate }}</label>
-              <div class="c8y-select-wrapper">
-                <select id="tdot-add-protocol" class="form-control" [ngModel]="protocol()" (ngModelChange)="setProtocol($event)">
-                  @for (p of protocols; track p) {
-                    <option [ngValue]="p">{{ protocolLabel(p) }}</option>
-                  }
-                </select>
-              </div>
-            </c8y-form-group>
-          </div>
-        </div>
-      }
+              </select>
+            </div>
+          </c8y-form-group>
+        </ng-template>
 
-      <c8y-form-group>
-        <label>{{ 'Start from' | translate }}</label>
-        @for (s of starts(); track s.id) {
-          <div class="m-b-8">
-            <label class="c8y-radio">
-              <input type="radio" name="start" [checked]="start() === s.id" (change)="chooseStart(s.id)" />
-              <span></span><span>{{ s.label | translate }}</span>
-            </label>
-            @if (start() === s.id) {
-              <div class="p-l-24 p-t-4">
-                @switch (s.id) {
-                  @case ('entry') {
-                    <tdot-entry-list [scope]="entryScope()" [selectedId]="entry()?.id" maxHeight="200px" (picked)="entry.set($event)" />
+        <c8y-form-group>
+          <label>{{ 'Start from' | translate }}</label>
+          @for (s of starts(); track s.id) {
+            <div class="m-b-8">
+              <label class="c8y-radio">
+                <input type="radio" name="start" [checked]="start() === s.id" (change)="chooseStart(s.id)" />
+                <span></span>
+                <span>
+                  {{ s.label | translate }}
+                  @if (s.text; as text) {
+                    <span class="d-block text-muted small">{{ text | translate }}</span>
                   }
-                  @case ('upload') {
-                    <input type="file" accept=".toml,text/plain" class="form-control" (change)="onUpload($any($event.target))" />
-                  }
-                  @case ('copy') {
-                    <div class="d-flex gap-8">
-                      <input class="form-control" style="flex: 1 1 0" [ngModel]="gatewayTerm()" (ngModelChange)="findGateways($event)" [placeholder]="'Gateway name' | translate" [attr.aria-label]="'Gateway name' | translate" />
-                      <div class="c8y-select-wrapper" style="flex: 1 1 0">
-                        <select class="form-control" [ngModel]="otherGatewayId()" (ngModelChange)="pickGateway($event)" [attr.aria-label]="'Gateway' | translate">
-                          @for (g of gateways(); track g.id) {
-                            <option [ngValue]="g.id">{{ g['name'] }}</option>
+                </span>
+              </label>
+              @if (start() === s.id) {
+                <div class="p-l-24 p-t-4">
+                  @switch (s.id) {
+                    @case ('entry') {
+                      <tdot-entry-list [scope]="entryScope()" [selectedId]="entry()?.id" maxHeight="200px" (picked)="entry.set($event)" />
+                    }
+                    @case ('upload') {
+                      <input type="file" accept=".toml,text/plain" class="form-control" (change)="onUpload($any($event.target))" />
+                    }
+                    @case ('copy') {
+                      <div class="d-flex gap-8">
+                        <input class="form-control" style="flex: 1 1 0" [ngModel]="gatewayTerm()" (ngModelChange)="findGateways($event)" [placeholder]="'Gateway name' | translate" [attr.aria-label]="'Gateway name' | translate" />
+                        <div class="c8y-select-wrapper" style="flex: 1 1 0">
+                          <select class="form-control" [ngModel]="otherGatewayId()" (ngModelChange)="pickGateway($event)" [attr.aria-label]="'Gateway' | translate">
+                            @for (g of gateways(); track g.id) {
+                              <option [ngValue]="g.id">{{ g['name'] }}</option>
+                            }
+                          </select>
+                        </div>
+                      </div>
+                      <div class="c8y-select-wrapper m-t-8">
+                        <select class="form-control" [ngModel]="copyType()" (ngModelChange)="copyType.set($event)" [attr.aria-label]="'File' | translate">
+                          @for (t of copyTypes(); track t.type) {
+                            <option [ngValue]="t.type">{{ t.name }}.toml</option>
+                          } @empty {
+                            <option [ngValue]="undefined" disabled>{{ 'No file read' | translate }}</option>
                           }
                         </select>
                       </div>
-                    </div>
-                    <div class="c8y-select-wrapper m-t-8">
-                      <select class="form-control" [ngModel]="copyType()" (ngModelChange)="copyType.set($event)" [attr.aria-label]="'File' | translate">
-                        @for (t of copyTypes(); track t.type) {
-                          <option [ngValue]="t.type">{{ t.name }}.toml</option>
-                        } @empty {
-                          <option [ngValue]="undefined" disabled>{{ 'No file read' | translate }}</option>
-                        }
-                      </select>
-                    </div>
+                    }
                   }
-                }
-              </div>
-            }
-          </div>
-        }
-      </c8y-form-group>
+                </div>
+              }
+            </div>
+          }
+        </c8y-form-group>
 
-      @if (file(); as f) {
-        @if (!fixed) {
-          <div class="alert alert-info m-b-0" role="status">
-            @if (start() === 'gateway') {
-              {{ 'Declares' | translate }} {{ f.type }} {{ 'and reads the file.' | translate }}
-            } @else {
-              {{ f.type }} {{ 'is new on this gateway. Install declares it first.' | translate }}
-            }
-          </div>
+        @if (file(); as f) {
+          @if (!fixed) {
+            <div class="alert alert-info m-b-0" role="status">
+              @if (start() === 'gateway') {
+                {{ 'Declares' | translate }} {{ f.type }} {{ 'and reads the file.' | translate }}
+              } @else {
+                {{ f.type }} {{ 'is new on this gateway. Install declares it first.' | translate }}
+              }
+            </div>
+          }
         }
-      }
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-default" type="button" (click)="ref.hide()">{{ 'Cancel' | translate }}</button>
@@ -165,8 +178,8 @@ export class AddFileComponent {
   fixed?: ManagedFile;
   /** A file to add, with its content. */
   onCreated: (text: string, source?: EntrySource, file?: ManagedFile) => void = () => undefined;
-  /** A file declared *On the gateway*. */
-  onDeclared: (file: ManagedFile) => void = () => undefined;
+  /** A file declared as one that is already on the gateway, with the snapshot request for it. */
+  onDeclared: (file: ManagedFile, operationId: string) => void = () => undefined;
 
   readonly protocols = PROTOCOL_IDS;
   readonly kind = signal<FileKind>('connector');
@@ -204,15 +217,23 @@ export class AddFileComponent {
     }
     return this.existing.includes(file.type) ? `Already managed: ${file.name}.toml` : undefined;
   });
+  /**
+   * A connector file is named after where its devices are, a library after the device type it
+   * describes. A file already on the gateway has a name somebody else gave it.
+   */
+  readonly nameExample = computed(() => {
+    const library = this.kind() === 'library';
+    return this.start() === 'gateway' ? (library ? 'opcua-demo-pump' : 'modbus') : library ? 'hydraulic-press' : 'line2-press';
+  });
   readonly starts = computed(() => {
     const kindOf = this.fixed?.kind ?? this.kind();
     const protocol = this.fixed?.protocol ?? this.protocol();
-    const all: { id: Start; label: string }[] = [
+    const all: { id: Start; label: string; text?: string }[] = [
       { id: 'example', label: `${this.protocolLabel(kindOf === 'library' ? protocol : this.protocol())} example` },
       { id: 'entry', label: 'Repository entry' },
       { id: 'upload', label: 'Upload a file' },
       { id: 'copy', label: 'Copy from another gateway' },
-      { id: 'gateway', label: 'On the gateway' },
+      { id: 'gateway', label: 'File already on the gateway', text: 'Nothing is created or sent.' },
     ];
     return this.fixed ? all.filter(s => s.id !== 'gateway') : all;
   });
@@ -372,8 +393,8 @@ export class AddFileComponent {
       if (e instanceof RegistrationCancelled) return;
       throw e;
     }
-    await this.operations.create(this.repository.getUploadConfigurationFileOperation(this.device, file.type));
-    this.onDeclared(file);
+    const { data } = await this.operations.create(this.repository.getUploadConfigurationFileOperation(this.device, file.type));
+    this.onDeclared(file, String(data.id));
     this.ref.hide();
   }
 

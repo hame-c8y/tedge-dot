@@ -47,14 +47,6 @@ const KNOWN_DEVICE_KEYS = ['name', 'type', 'protocol_address', 'enabled', 'poll_
         }
       </tdot-drawer-section>
 
-      <tdot-drawer-section [title]="'Data reporting'" [description]="'Empty fields use the connector settings'">
-        <tdot-field [path]="device() + '/poll_interval'" [label]="'Cyclic read rate' | translate" [placeholder]="connectorDuration('/connector/poll_interval', '2s')" />
-        @if (protocol() === 'opcua') {
-          <tdot-field [path]="device() + '/sampling_interval'" [label]="'Sampling interval' | translate" [placeholder]="connectorDuration('/connector/sampling_interval') || ('As the rate' | translate)" />
-        }
-        <tdot-transmit [base]="device()" [device]="index" [grouped]="grouped()" [columns]="columns" />
-      </tdot-drawer-section>
-
       <tdot-drawer-section
         [title]="'Advanced'"
         [fold]="device() + '/advanced'"
@@ -62,6 +54,16 @@ const KNOWN_DEVICE_KEYS = ['name', 'type', 'protocol_address', 'enabled', 'poll_
         [description]="advancedOpen() ? 'Open because a value is set' : ''"
         [summary]="advancedSummary()"
       >
+        <p class="col-xs-12 m-b-8">
+          <span class="text-medium" role="heading" aria-level="4">{{ 'Data reporting' | translate }}</span>
+          <span class="text-muted small m-l-8">{{ 'Empty fields use the connector settings' | translate }}</span>
+        </p>
+        <tdot-field [path]="device() + '/poll_interval'" [label]="'Cyclic read rate' | translate" [placeholder]="connectorDuration('/connector/poll_interval', '2s')" />
+        @if (protocol() === 'opcua') {
+          <tdot-field [path]="device() + '/sampling_interval'" [label]="'Sampling interval' | translate" [placeholder]="connectorDuration('/connector/sampling_interval') || ('As the rate' | translate)" />
+        }
+        <tdot-transmit [base]="device()" [device]="index" [grouped]="grouped()" [columns]="columns" />
+        <div class="col-xs-12"><hr class="m-t-0 m-b-16" /></div>
         @if (protocol() === 'opcua') {
           <tdot-field [path]="address() + '/namespaces'" [label]="'Namespaces' | translate" kind="list" />
           <tdot-field [path]="address() + '/password_file'" [label]="'Password file' | translate" />
@@ -107,12 +109,20 @@ export class DeviceSettingsDrawerComponent extends SettingsDrawer implements OnI
     ...extraKeys(this.state.value(this.device()) ?? {}, KNOWN_DEVICE_KEYS),
   ]);
   private readonly advancedPaths = computed(() => [
-    ...(this.protocol() === 'opcua' ? ['namespaces', 'password_file', 'trust_any_server_certificate', 'allow_deprecated_security', 'allow_plaintext_password'].map(k => `${this.address()}/${k}`) : []),
-    ...['max_inflight', 'default_mode', 'enabled'].map(k => `${this.device()}/${k}`),
+    // Transmit writes `report` and `grouping`, and takes a deprecated `batch` along.
+    ...['poll_interval', 'report', 'grouping', 'batch', 'max_inflight', 'default_mode', 'enabled'].map(k => `${this.device()}/${k}`),
+    ...(this.protocol() === 'opcua'
+      ? [
+          `${this.device()}/sampling_interval`,
+          ...['namespaces', 'password_file', 'trust_any_server_certificate', 'allow_deprecated_security', 'allow_plaintext_password'].map(k => `${this.address()}/${k}`),
+        ]
+      : []),
   ]);
   readonly advancedOpen = computed(() => this.advancedPaths().some(p => this.state.value(p) !== undefined) || this.state.hasErrorAt(this.advancedPaths()));
   readonly advancedSummary = computed(() =>
-    this.protocol() === 'opcua' ? 'Namespaces, certificate checks, requests in flight, password file, disable the device' : 'Requests in flight, default value mode, disable the device'
+    this.protocol() === 'opcua'
+      ? 'Cyclic read rate, sampling interval, transmit, namespaces, certificate checks, requests in flight, password file, disable the device'
+      : 'Cyclic read rate, transmit, requests in flight, default value mode, disable the device'
   );
 
   override ngOnInit(): void {

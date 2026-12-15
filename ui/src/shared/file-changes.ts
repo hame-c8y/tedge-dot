@@ -321,14 +321,14 @@ function compare(before: string, after: string): FileChange[] {
   if (before === after) {
     return [];
   }
-  const text = (title: string, details: string): FileChange[] => [{ id: 'text', place: 'text', state: 'changed', title, details: [details] }];
+  const text = (id: string, details: string): FileChange[] => [{ id, place: 'text', state: 'changed', title: 'File', details: [details] }];
   let now: Config;
   let old: Config;
   try {
     now = parseToml(after);
     old = parseToml(before);
   } catch {
-    return text('File', 'Not readable yet, see Changes');
+    return text('unreadable', 'Not readable yet, see Changes');
   }
   if (!before.trim()) {
     const devices = tablesOf(now['device']);
@@ -336,7 +336,7 @@ function compare(before: string, after: string): FileChange[] {
     return [{ id: 'file', place: 'file', state: 'added', title: 'New file', details: [[...(now['library'] ? [] : [count(devices.length, 'device')]), count(points, 'point')].join(', ')] }];
   }
   const changes = configChanges(old, now);
-  return changes.length ? changes : text('File', 'Only comments or the layout differ');
+  return changes.length ? changes : text('text', 'Only comments or the layout differ');
 }
 
 /** The newest comparisons: the tab asks again for every draft whenever something on it changes. */
@@ -353,6 +353,36 @@ export function fileChanges(before: string, after: string): readonly FileChange[
   recent.unshift({ before, after, changes });
   recent.length = Math.min(recent.length, KEPT);
   return changes;
+}
+
+/** What History says about a version: its changes since the one before it, or a note without any. */
+export interface VersionChanges {
+  changes: readonly FileChange[];
+  note?: string;
+}
+
+/**
+ * What changed in the version `text` since the one before it, `older`; undefined when there is
+ * none. A `text` that is undefined could not be read.
+ */
+export function versionChanges(text: string | undefined, older: { text: string | undefined } | undefined): VersionChanges {
+  const note = (words: string): VersionChanges => ({ changes: [], note: words });
+  if (text === undefined) {
+    return note('Not readable');
+  }
+  if (!older) {
+    // Not "first": Cumulocity deletes old snapshots by its retention rules.
+    return note('Oldest version kept');
+  }
+  if (older.text === undefined) {
+    return note('The version before is not readable');
+  }
+  if (older.text === text) {
+    return note('Same as the version before');
+  }
+  const changes = fileChanges(older.text, text);
+  const only = changes.length === 1 && changes[0].place === 'text' ? changes[0] : undefined;
+  return only ? note(only.id === 'unreadable' ? 'Not compared: a syntax error in this version or the one before' : only.details[0]) : { changes };
 }
 
 // --- the marks in the form --------------------------------------------------------------------

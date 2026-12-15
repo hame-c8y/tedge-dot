@@ -13,7 +13,7 @@ import {
 import { AppStateService, OperationRealtimeService } from '@c8y/ngx-components';
 import { RepositoryService } from '@c8y/ngx-components/repository/shared';
 
-import { parseToml } from '../generated/config-builder';
+import { type Config, parseToml } from '../generated/config-builder';
 import { ConnectorOperationsService, type Progress } from '../shared/connector-operations.service';
 import { type Draft, DraftStore } from '../shared/drafts';
 import type { OtherFile } from '../shared/gateway-checks';
@@ -31,6 +31,7 @@ import {
 import type { InstallResult, InstallSteps, LibraryToSend, Step } from '../shared/install-flow';
 import { type KnownLibrary, LibraryCatalog, referencedLibraryFiles } from '../shared/libraries';
 import { type ManagedFile, REGISTRATION_TYPE, fileOfType, isConnectorType, isLibraryType } from '../shared/naming';
+import { endpointsUsing } from '../shared/namespace-match';
 import { INSTALL_BINARY_TYPE, type SendRecord, binaryIdOf, uploadsToDelete } from '../shared/uploads';
 import { waitFor } from '../shared/wait';
 
@@ -48,6 +49,9 @@ export interface InstallRun {
   running: boolean;
   result?: InstallResult;
 }
+
+/** How many versions History shows. */
+export const HISTORY_SIZE = 50;
 
 const FINISHED = new Set(['SUCCESSFUL', 'FAILED']);
 
@@ -208,9 +212,9 @@ export class GatewayFilesService {
     return this.loadText({ kind: 'snapshot', id, time: '' });
   }
 
-  /** The file's snapshots on this gateway, newest first. */
+  /** The file's newest snapshots on this gateway, newest first: one more than History shows, to compare its last one with. */
   async history(type: string): Promise<HistoryEntry[]> {
-    const { data } = await this.events.list({ source: this.device().id, type, pageSize: 50 });
+    const { data } = await this.events.list({ source: this.device().id, type, pageSize: HISTORY_SIZE + 1 });
     return (data as IEvent[])
       .map(e => ({ id: String(e.id), time: String(e.time ?? e['creationTime'] ?? '') }))
       .sort((a, b) => timeOf(b.time) - timeOf(a.time));
@@ -224,12 +228,13 @@ export class GatewayFilesService {
     return String(data.id);
   }
 
-  /**
-   * Asks the gateway for a snapshot of `file`, resolving once the request exists, and follows it
-   * for a minute, so that its end shows also when a realtime message is missed.
-   */
+  /** Asks the gateway for a snapshot of `file`, resolving once the request exists, and follows it. */
   async read(file: ManagedFile): Promise<void> {
-    const id = await this.requestSnapshot(file);
+    this.followRead(await this.requestSnapshot(file));
+  }
+
+  /** Follows the snapshot request `id` for a minute, so that its end shows also when a realtime message is missed. */
+  followRead(id: string): void {
     void waitFor(
       async () => {
         const op = await this.poll(id);
@@ -258,12 +263,23 @@ export class GatewayFilesService {
 
   /** A connector file's device names, from its newest text, for Add device's unique name. */
   devicesOfFile(f: GatewayFile): string[] {
+    const devices = this.configOf(f)?.['device'];
+    return Array.isArray(devices) ? devices.map((d: { name?: unknown }) => String(d?.name ?? '')) : [];
+  }
+
+  /** The servers of the devices here that use the library `f`, unsent changes included: Browse opens their namespace files. */
+  endpointsOfLibrary(f: GatewayFile): string[] {
+    const configs = this.files().flatMap(o => (o.file.kind === 'connector' ? [this.configOf(o) ?? {}] : []));
+    return f.file.kind === 'library' ? endpointsUsing(configs, f.file.protocol, f.file.name) : [];
+  }
+
+  /** A file's newest text parsed, the unsent change first; undefined when there is none or it can't be read. */
+  private configOf(f: GatewayFile): Config | undefined {
     const text = f.draft?.text ?? this.textOf(f.source);
     try {
-      const config = text === undefined ? undefined : parseToml(text);
-      return Array.isArray(config?.['device']) ? config['device'].map((d: { name?: unknown }) => String(d?.name ?? '')) : [];
+      return text === undefined ? undefined : parseToml(text);
     } catch {
-      return [];
+      return undefined;
     }
   }
 

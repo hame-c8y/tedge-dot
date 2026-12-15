@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { emitToml, getAt, newConfig, parseToml, protocolInfo, setAt, type Config } from '../generated/config-builder';
+import { PROTOCOL_IDS, emitToml, getAt, newConfig, parseToml, protocolInfo, setAt, type Config } from '../generated/config-builder';
 import { emitLibraryToml } from './toml-write';
 import {
   ADDRESS_OPTIONS,
@@ -9,6 +9,7 @@ import {
   addLibraryPoint,
   addressSummary,
   addPoint,
+  connectionKey,
   newLibrary,
   removeLibraryPoint,
   switchLibraryProtocol,
@@ -310,6 +311,17 @@ describe('addressSummary', () => {
     expect(addressSummary('opcua', {})).toBeUndefined();
     expect(addressSummary('modbus', { transport: 'tcp' })).toBeUndefined();
     expect(addressSummary('bacnet', { host: 'x' })).toBeUndefined();
+  });
+
+  it('has nothing to show without the key that says where the device is', () => {
+    for (const protocol of PROTOCOL_IDS) {
+      for (const transport of protocol === 'modbus' ? ['tcp', 'rtu'] : [undefined]) {
+        const key = connectionKey(protocol, transport)!;
+        expect(Object.keys(protocolInfo(protocol).protocol_address.properties)).toContain(key);
+        expect(addressSummary(protocol, { transport })).toBeUndefined();
+        expect(addressSummary(protocol, { transport, [key]: '5' })).toContain('5');
+      }
+    }
   });
 
   it('keeps only keys the protocol shape knows as address options', () => {

@@ -122,11 +122,23 @@ header and wraps too, its number above its actions, or its Cancel would be cut o
 pixels, Codex stacks a row's cells, so the row and not its cells carries the mark of a change.
 
 On the gateway tab the file list and the pane sit side by side from 992 pixels (Codex's md), the
-list a third of the width but at most 360 pixels, so a wide screen goes to the editor. Below 992
-pixels the list sits above the pane and the page scrolls instead of the card, with Discard and
-Install pinned to the bottom of the screen and headers that stick below the shell's header. The
-file's status, path and service scroll with the form at every width: on a laptop they took a third
-of the pane's height.
+list a third of the width but at most 270 pixels, so a wide screen goes to the editor. It stays a
+list and not a dropdown, as it shows the status and the unsent changes of every file; a name cut off
+shows in full in a tooltip. Below 992 pixels the list sits above the pane and the page scrolls
+instead of the card, with Discard and Install pinned to the bottom of the screen, above the table's
+header, and headers that stick below the shell's header. With more than a few files the pane starts
+below the fold, and a click on a file seemed to do nothing, so opening a file scrolls to the pane,
+and on a phone picking a date in History scrolls to the version. The file's status, path and service
+scroll with the form at every width: on a laptop they took a third of the pane's height.
+
+The TOML view had a height of its own, the screen's minus a fixed 520 pixels for what stands around
+it. With the steps of an install above it, that was more than the pane had left, and Monaco kept the
+mouse wheel, so the last lines were out of reach. The pane's content is now a flex column, and the
+TOML view, the diff and a version's text take what is left in it, at least 320 pixels (240 for a
+version), or below 992 pixels 60% of the screen. When the minimum applies, the pane scrolls. Monaco
+gets `alwaysConsumeMouseWheel: false`, so the wheel goes on to the pane, or below 992 pixels to the
+page, at the end of the file. Under Management, where the page scrolls, the editor keeps its own
+height.
 
 ### One form for both hosts
 
@@ -232,17 +244,28 @@ the file's config with its own `FormState`, the path of the point in it, and the
 the user types. Override and Browse change the copy, so Cancel takes them back too. The last values
 come as a signal, so they stay live while the drawer is open.
 
-**Previous and next.** The arrows follow the rows the table showed when the drawer opened. The list
-of keys is taken then, so a change that takes the point out of the filter, such as switching its
-alarm off under the filter Alarms, doesn't move the neighbours. If the shown point has changes,
-going to another one writes them first as one edit, as Apply does, and the drawer takes a new copy
-of the file. When that edit would rewrite the file, the editor asks, as for every edit; if the user
-keeps the file, the drawer stays on the point with its changes. For this the drawer gets a function
-from the form that writes an edit and says whether it went in; today
+**Previous and next.** The arrows sit at the right end of the header: next to the point's id, they
+moved with its length, and the next click missed them. They follow the rows the table showed when
+the drawer opened. The list of keys is taken then, so a change that takes the point out of the
+filter, such as switching its alarm off under the filter Alarms, doesn't move the neighbours. If the
+shown point has changes, going to another one writes them first as one edit, as Apply does, and the
+drawer takes a new copy of the file. When that edit would rewrite the file, the editor asks, as for
+every edit; if the user keeps the file, the drawer stays on the point with its changes. For this the
+drawer gets a function from the form that writes an edit and says whether it went in; today
 `FileEditorComponent.onFormChange` doesn't say so. An overridden point changes its key from `lib:…`
 to `own:…`, and the list follows.
 
-**Browse** would open a drawer over the point's drawer, and no drawer opens over another. The
+**Browse** stands next to the node ID, which it sets, and not below the address fields. It opens the
+newest namespace file of the device's endpoint. A library has no endpoint, so the tab gives the
+editor the endpoints of the gateway's devices that use the library, read from the connector files
+with their unsent changes, and Browse opens the file of the first that has one. Without any, it
+opens the newest of the protocol. It lists every namespace file in the tenant, also the uploaded
+ones, which name no gateway, and those of other gateways, such as of a device of the same model. A
+scan of another gateway is never taken for the device's own, as the same address can be another
+server there. Add device's Browse server follows the same rules. A click on a folder opens it: only
+a node that gives a point can be picked.
+
+Browse would open a drawer over the point's drawer, and no drawer opens over another. The
 content of `BrowseDrawerComponent` becomes a view of the point's drawer instead, in place of the two
 columns and with Back and Use node in the footer, as the Points step of Add device holds the same
 tree. The tree needs the full width, and beside the fields it would leave them too little. Use node
@@ -277,6 +300,13 @@ the Codex describes for drawers with side effects, and asks before it drops chan
 applied. Cancel drops them without asking. Navigating away closes the drawer, the service's default.
 Add device shows the namespace tree inside its Points step and a point shows it in place of its
 sections, so no drawer opens over another.
+
+**Defaults and a point's own reading.** Connector settings call their section *Data reporting
+defaults* and say that each point can set its own, as users took it for the only place to set a read
+interval. In Device settings the section moved into Advanced on 15 December 2026, by the user's
+decision: a device rarely has defaults of its own between the connector's and the point's. Advanced
+names the fields while it is closed, and opens when one of them is set, also by any key that
+Transmit writes.
 
 The drawers check their copy with the host's checks as the user types and show errors at the
 fields. Apply is always enabled, and the errors it carries stay at the fields and at the button
@@ -330,6 +360,19 @@ The grid's own color for the row clicked last would cover the mark, so it is off
 narrower than 360 pixels, the number on the Changes button gives way, as the view's buttons would
 push the pane's menu off the screen; the button beside Install is pinned and shows it there.
 
+### History
+
+History shows what a version changed before its text, as a user looking for a version knows the
+change and not the date. `versionChanges` in `file-changes.ts` compares the picked snapshot with the
+one before it, in the words of the list of changes, and says when they are the same or can't be
+compared. Only these two are read: each is a download. The oldest one says "Oldest version kept" and
+not "First version", as Cumulocity deletes old events by its retention rules. The list asks for one
+snapshot more than the 50 it shows, so that the last one shown has one to be compared with.
+
+The button says Open in editor and not Load, which said neither where to nor that nothing happens on
+the gateway. Changes without a change says Nothing to install and leads to History, where a user
+who looks for the last install finds it.
+
 ### Confirmations stay modals
 
 Delete device, Delete of points, the protocol switch, rewriting a file and dropping changes ask
@@ -340,9 +383,43 @@ feedback is the plugin's choice, and the user can overturn it.
 ### The tab's dialogs stay
 
 The dialogs the OT connectors tab got in thin-edge/tedge-dot#184 (Add file, Replace with
-repository entry, the install confirmation and the others) stay modals; this change doesn't touch
-them. This is also a reading of the review feedback that the user can overturn, in this change or
-a later one.
+repository entry, the install confirmation and the others) stay modals. This is also a reading of
+the review feedback that the user can overturn, in this change or a later one.
+
+Two labels of Add file changed after the review of thin-edge/tedge-dot#185. *On the gateway* became
+*File already on the gateway*, as it was read as "put it on the gateway". It says below that nothing
+is created or sent, as the dialog before the tab's revamp did. For a file that is Not on
+gateway, Start from… became *Create file*, the pane's main button, as Install stays disabled until
+the file has content.
+
+Three short explanations the dialogs had before the tab's revamp come back, the user's decision on
+15 December 2026. The example of a name in Add file fits the kind and the start: a file that is
+already on the gateway has a name somebody else gave it, such as `modbus`, a new connector file is
+named after a line or machine, and a point library after a device type. The confirmation of a
+declaration names the file it changes, `tedge-configuration-plugin.toml`, as the block alone doesn't
+say where it goes. And Not on gateway says what it means, *Declared, but no file at this path*. What
+declaring is for stays in the docs.
+
+### An install the gateway takes later
+
+An install waits 5 minutes for each operation, then shows the step as pending. That was the last the
+pane said about it: when the gateway connected and took the file, the list said Written and the pane
+still Install pending. `followPending` in `install-flow.ts` now takes the state of a pending step
+from the operations the tab loads and follows anyway, so nothing new is requested. While the gateway
+is offline the steps say that they wait for it to connect, as a turning spinner alone looked stuck.
+
+A gateway that just went offline is another case: Cumulocity reports it as unavailable only after
+its response interval, 60 minutes by default. Until then the pane can't name the gateway as offline,
+but after 15 seconds without an answer it says that it waits for the gateway. The time a user takes
+to answer Install's question doesn't count.
+
+### Why Install is disabled
+
+Two reasons stood below the file's content: a service name another file uses, and the problems of
+the file. With some points in the table they are out of sight, and the pane shows a disabled Install
+without a reason. The service name's notice, with the button that fixes it, moved to the pane's
+other notices above the content. The problems stay where they are, in the form and in the TOML view,
+and the footer names their number beside Install and leads to them.
 
 ### Settings choices
 
@@ -364,14 +441,16 @@ No device yet when the external ID is unknown. Without a gateway, the list shows
 
 `last-values.ts` reads the gateway's `c8y_Serial` once (`/identity/globalIds/<id>/externalIds`),
 then each device's child by its external ID, cached while the editor is open. A 404 is No device
-yet. For the shown devices, it reads the child's managed object with `withLatestValues=true`,
+yet. It isn't kept: the gateway registers a new device only some seconds after it took the file, so
+the editor asks again when the device is shown, and six times within a minute after an install that
+adds one. For the shown devices, it reads the child's managed object with `withLatestValues=true`,
 which carries `c8y_Availability`, the latest measurements and the parameter fragments; where the
 tenant doesn't provide latest values, one measurement query for the last 10 minutes, newest first.
 For the selected device it also reads active alarms, the newest 50 events and the newest 20
 `c8y_CallMethod` operations. That is five requests for a device, then realtime subscriptions
 (measurements, alarms, events, operations and the managed object of the child) while it is shown,
-dropped when the user leaves it or the editor closes. Nothing polls. The device list's states read
-at most six devices at a time.
+dropped when the user leaves it or the editor closes. Nothing else polls. The device list's states
+read at most six devices at a time.
 
 A point's measurement is matched by the fragment and series in force; when the gateway renames
 measurements in single output, the match falls back to a series named as the point's id in any
@@ -381,6 +460,9 @@ cards, also where the table is too narrow for Last value.
 
 ### Add device
 
+Connect asks for the protocol in a dropdown with all of them, the preview ones marked, as Connector
+settings, Library settings and Add file do; the buttons of the first build hid some behind More.
+
 The drawer holds Cumulocity's stepper (`C8yStepper`) with the steps Connect, Points and Review, with
 Back, Next and Add in its footer. Its draft lives in the drawer until Add. Connect reuses the fields
 of Device settings' Connection section. The targets are the open file when it has the protocol, on
@@ -389,15 +471,28 @@ file's naming. Add on another file opens that file in the pane with the device a
 a new file creates the draft file first. Under Management, the protocol is the file's and the target
 is the open file.
 
-Points come from one source per device:
+Points are optional. The first build needed at least one, so a device of AVEVA PI, which has no
+packaged library, no list and no server to browse, could not be added at all; the same holds for a
+CAN bus, CANopen or PROFIBUS device of a type without a library. Since 15 December 2026, by the
+user's decision, this holds for every source, not only where there is nothing to choose: a library
+that isn't picked, an empty list or a tree without a tick doesn't stop Next. Only what would give a
+wrong file does: an id used twice, a list without a readable row, a library name that can't be used.
+Where a source has nothing to offer, the step says how to go on, and Review repeats it next to None
+yet. A gateway takes a device without points, connects to it and can scan its server, as a run on a
+test gateway with tedge-dot-c 0.1.0 showed on the same day. A choice the drawer shows as made is
+written also when nobody touched it: Modbus needs its `transport`, which was shown as TCP and left
+out of the file.
+
+Points come from one source per device, and the choice of the source shows only when there are two:
 
 -  **Browse server** opens the newest namespace file whose `server.endpoint` matches the device's
-  endpoint, in the namespace picker's tree, and lets the user pick another namespace file, such as
-  one scanned from a device of the same model. Without a matching file, the step says so. A scan
-  needs a device the gateway's files define, so a device whose server no file covers takes its
-  points from a library or a list, or is scanned from the tab after Install, as today.
+   endpoint, in the namespace picker's tree, and lets the user pick another namespace file, such as
+   one scanned from a device of the same model. Without a matching file, the step says so and names
+   the way on: go on without points, install, scan the server from the tab, and add the points with
+   Add points, Browse server. A scan needs a device the gateway's files define.
 -  **Library** adds a `points_from` entry, as Device settings do.
--  **Paste a list** parses with `point-list.ts` and shows a checked preview.
+-  **Paste a list** parses with `point-list.ts` and shows a checked preview, for the protocols a
+   list has an address for: Modbus, OPC UA and SNMP.
 
 `suggest.ts` proposes the kinds: a method a Method; a writable node or row a Parameter, with
 `meta.measurement = false` so that setpoints don't fill the measurements; a boolean whose name
@@ -410,6 +505,29 @@ Save as library, for users who may add repository entries, creates the library e
 added and the drawer says why. The device then holds `points_from = ["<name>"]` and no points. On
 the tab, Install declares and sends the new library before the file, as "Installing a file" does
 for every referenced repository library the gateway doesn't support.
+
+### Add points
+
+The points table's menu offers Add point and the sources of Add device under the same names, by the
+user's decision on 15 December 2026. *From namespace* became *Browse server*, and Library and Paste
+a list are new. `pointSources` in `add-device.ts` gives the sources of a protocol to both, so they
+can't drift apart, and `NewPointsComponent` and `PointListFieldComponent` show the points and the
+list in both.
+
+Library and Paste a list open one drawer, `AddPointsDrawerComponent`, with the source chosen in the
+menu; Browse server opens the namespace picker, as before. The drawer returns the library or the
+points, and the form writes them as one edit, then shows and focuses the first point that is new in
+the table.
+
+An existing device has points, which a new one doesn't, so the ids can clash:
+
+- A pasted row whose id the device has, of its own or from a library, is left out and says so.
+  Adding it would give an id twice, or override the library's point without a word.
+- A library may hold ids the device has. That is valid in the file, so the drawer adds the library
+  and says at each such point what happens: the device's own point goes on top of the library's, and
+  the new library's on top of that of a library referenced before (contract §3.4).
+
+A library's form has no Library, as a library can't reference another one.
 
 ### Pasted lists
 
@@ -457,8 +575,15 @@ The grid names every row's checkbox "Selected" and its buttons "Edit" and "Delet
 names each after its point once the rows render. Its search has only the placeholder Search…, which
 can't be changed, and gets its name the same way. The live region beside the grid also reads the
 number of points after a search or another filter. Codex's warning and success colors are 2.4:1 and
-3.1:1 as text on white; text uses their dark variants, and the alarm severity on a tag is dark text
-beside a colored mark. Labels stay a few words: Points, In Cumulocity, Data reporting, Read by,
+3.1:1 as text on white; text uses their dark variants.
+
+An alarm's severity on a tag is Cumulocity's own icon, from `AlarmSeverityToIconPipe` with the
+classes of the alarm list, in place of a word beside a colored dot. It stays when the alarm's type
+is cut off, and the word is in the tooltip and in the text for a screen reader. The icon is a
+graphic, so it needs 3:1 (WCAG 1.4.11). On the tag's background, critical has 4.4:1 and warning
+4.3:1 in the light theme, 3.7:1 and 4.0:1 in the dark one. Minor and major pass with their outlines,
+9.1:1 in the light theme; major's fill alone has 2.0:1, so the table sets its outline to the
+palette's darkest orange. Labels stay a few words: Points, In Cumulocity, Data reporting, Read by,
 Transmit, Advanced, Apply, Add device, Browse server, Library, Paste a list, Save as library,
 Export, Download template, Previous point, Next point, Back, Use node, Comments or layout, No device
 yet, Not sent, All points, Measurement points, Alarm points, Event points, Parameter points, Method
@@ -486,8 +611,8 @@ and Export, the styles that hide the grid's own title, search and empty header,
 MODIFIED "Form view" replaces, so it is archived first. `opcua-namespace-browser` stays open, by
 the user's decision on 14 December 2026, as four of its tasks (bench tests and checks) are still
 open. This change modifies none of its requirements, and none of its requirement names collide
-with this change's; its picker is what Browse server and Add points from namespace open, as it
-is. The keys the cards and Transmit write (`meta.measurement.type` and
+with this change's; its picker is what Browse server in Add points opens, as it is, still titled
+Create from namespace. The keys the cards and Transmit write (`meta.measurement.type` and
 `.fragment`, `output = "group"`, `grouping`) came with `measurement-type-fragment`, merged in
 thin-edge/tedge-dot#129 but not archived; this change touches none of its specs.
 
@@ -503,8 +628,9 @@ thin-edge/tedge-dot#129 but not archived; this change touches none of its specs.
 - **Availability.** `c8y_Availability` is there only when the child has a required interval; the
   state then falls back to the time of the newest data.
 - **No scan before install.** A new OPC UA device whose server no namespace file covers can't be
-  browsed in Add device. Its points come from a library or a list, or from a scan after Install;
-  the later change with the gateway's new operations closes this gap.
+  browsed in Add device. The user goes on without points, installs, scans and adds the points, which
+  takes two installs; or the points come from a library or a list. The later change with the
+  gateway's new operations closes this gap.
 - **Inline tables.** `meta` is often inline, and alarms and events can be lists of inline tables.
   If toml-patch cannot write a change in place, the editor asks before it rewrites the file, which
   drops comments; the tests cover the shapes in the packaged files and the flows' README.

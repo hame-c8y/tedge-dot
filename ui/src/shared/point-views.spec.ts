@@ -225,7 +225,11 @@ describe('withoutOtherChoices', () => {
   it('keeps only the keys of the Modbus transport taken', () => {
     const modbus: Config = { transport: 'rtu', serial_port: '/dev/ttyRS485', host: '10.0.0.5', port: 502, unit_id: 1 };
     expect(withoutOtherChoices('modbus', modbus, { transport: 'rtu' })).toEqual({ transport: 'rtu', serial_port: '/dev/ttyRS485', unit_id: 1 });
-    expect(withoutOtherChoices('modbus', modbus, { transport: 'tcp' })).toEqual({ transport: 'rtu', host: '10.0.0.5', port: 502, unit_id: 1 });
+    expect(withoutOtherChoices('modbus', modbus, { transport: 'tcp' })).toEqual({ transport: 'tcp', host: '10.0.0.5', port: 502, unit_id: 1 });
+  });
+
+  it('names the Modbus transport, also when the address does not', () => {
+    expect(withoutOtherChoices('modbus', { host: '10.0.0.5' }, { transport: 'tcp' })).toEqual({ transport: 'tcp', host: '10.0.0.5' });
   });
 
   it('leaves other protocols as they are', () => {

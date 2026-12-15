@@ -1,5 +1,5 @@
 import { parseToml } from '../generated/config-builder';
-import { changedKeys, deviceBefore, fileChanges, installedOf, newKinds } from './file-changes';
+import { changedKeys, deviceBefore, fileChanges, installedOf, newKinds, versionChanges } from './file-changes';
 import { deviceRows } from './points-model';
 
 const FILE = `# The pump skid
@@ -218,5 +218,34 @@ describe('the marks in the form', () => {
   it('is New for every kind of a new point, also at the address of another', () => {
     const text = edit([BEARING, `${BEARING}\n[[device.point]]\nid = "bearing2"\ndatatype = "float64"\n${BEARING}`]);
     expect(kindsAt(text, 2).kinds).toEqual(new Set(['measurement']));
+  });
+});
+
+describe('versionChanges', () => {
+  const earlier = { text: FILE };
+
+  it('lists what changed since the version before, in the words of the changes', () => {
+    const { changes, note } = versionChanges(edit(['unit = "l/min"', 'unit = "m³/h"']), earlier);
+    expect(note).toBeUndefined();
+    expect(changes).toEqual([expect.objectContaining({ title: 'Pump01 · flow', details: ['Unit m³/h, was l/min'] })]);
+  });
+
+  it('says when there is nothing to list', () => {
+    expect(versionChanges(FILE, earlier)).toEqual({ changes: [], note: 'Same as the version before' });
+    expect(versionChanges(FILE, undefined)).toEqual({ changes: [], note: 'Oldest version kept' });
+    expect(versionChanges(edit(['# The pump skid', '# Pump skid 2']), earlier).note).toBe('Only comments or the layout differ');
+  });
+
+  it('says why two versions are not compared', () => {
+    expect(versionChanges(undefined, earlier).note).toBe('Not readable');
+    expect(versionChanges(FILE, { text: undefined }).note).toBe('The version before is not readable');
+    expect(versionChanges(`${FILE}[[`, earlier).note).toBe('Not compared: a syntax error in this version or the one before');
+    expect(versionChanges(FILE, { text: `${FILE}[[` }).note).toBe('Not compared: a syntax error in this version or the one before');
+  });
+
+  it("never shows a changed password's value", () => {
+    const { changes } = versionChanges(edit(['old-secret', 'new-secret']), earlier);
+    expect(JSON.stringify(changes)).not.toMatch(/old-secret|new-secret/);
+    expect(changes).toHaveLength(1);
   });
 });

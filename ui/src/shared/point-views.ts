@@ -215,7 +215,7 @@ export const TRANSPORT_KEYS: Record<'tcp' | 'rtu', readonly string[]> = {
   rtu: ['serial_port', 'baudrate', 'parity', 'stopbits', 'databits'],
 };
 
-/** The address without the keys of the sign-in and transport choices not taken. */
+/** The address without the keys of the sign-in and transport choices not taken, and with the Modbus transport, which a file must name. */
 export function withoutOtherChoices(protocol: string, address: Config, choice: { signIn?: SignIn; transport?: 'tcp' | 'rtu' }): Config {
   let keys: readonly string[] = [];
   if (protocol === 'opcua' && choice.signIn) {
@@ -223,5 +223,9 @@ export function withoutOtherChoices(protocol: string, address: Config, choice: {
   } else if (protocol === 'modbus' && choice.transport) {
     keys = TRANSPORT_KEYS[choice.transport === 'tcp' ? 'rtu' : 'tcp'];
   }
-  return Object.fromEntries(Object.entries(address).filter(([k]) => !keys.includes(k)));
+  const kept: Config = Object.fromEntries(Object.entries(address).filter(([k]) => !keys.includes(k)));
+  if (protocol !== 'modbus' || !choice.transport) {
+    return kept;
+  }
+  return 'transport' in kept ? { ...kept, transport: choice.transport } : { transport: choice.transport, ...kept };
 }

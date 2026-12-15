@@ -5,19 +5,20 @@ import { CollapseDirective } from 'ngx-bootstrap/collapse';
 import { PopoverDirective } from 'ngx-bootstrap/popover';
 import { TooltipDirective } from 'ngx-bootstrap/tooltip';
 
-import { coerce, getAt, setAt, type Config } from '../generated/config-builder';
+import { PROTOCOL_IDS, coerce, getAt, protocolInfo, setAt, type Config } from '../generated/config-builder';
 import { helpForPath } from '../generated/help';
 import LIBRARY_SCHEMA from '../generated/point-library.schema.json';
-import { type LibraryCatalog } from '../shared/libraries';
+import { type LibraryCatalog, type LibrarySource } from '../shared/libraries';
 import { displayValue, extraKeys, labelOf, shapeFields, splitList, type FieldChoice, type FieldKind, type ShapeField } from '../shared/form-model';
 import { isSecretKey } from '../shared/secrets';
 import { type FieldProblem } from '../shared/validation';
 
 // The parts every form of the editor is made of: the file being edited (FormState), a field, a
 // help button, a fold, the fields of a protocol table and a device's point libraries. The drawers
-// (a point's, Connector settings, Device settings, Library settings, Add device) build on them. They follow the docs site's config builder
-// (site/src/components/tools/ConfigBuilder.tsx): the same model, options and help texts, in the
-// Codex patterns of the Web SDK (c8y-form-group, c8y-messages, collapse, c8y-switch).
+// (a point's, Connector settings, Device settings, Library settings, Add device) build on them.
+// They follow the docs site's config builder (site/src/components/tools/ConfigBuilder.tsx): the
+// same model, options and help texts, in the Codex patterns of the Web SDK (c8y-form-group,
+// c8y-messages, collapse, c8y-switch).
 
 const LIBRARY = LIBRARY_SCHEMA.properties.library.properties as Record<string, { description?: string }>;
 /** The grid columns of one field. */
@@ -29,6 +30,8 @@ interface FormSource {
   config: () => Config;
   problems: () => readonly FieldProblem[];
   apply: (next: Config) => void;
+  /** Fields without a value that must get one, when their errors don't show yet, as in Add device. */
+  missing?: () => readonly string[];
   /** Follow-up changes to a field edit at `path`, such as a mode that must follow its policy. */
   adjust?: (next: Config, path: string) => Config;
 }
@@ -54,6 +57,11 @@ export class FormState {
 
   error(path: string): string | undefined {
     return this.errors().get(path);
+  }
+
+  /** Whether the field at `path` must get a value and has none: it says Required, not yet an error. */
+  missing(path: string): boolean {
+    return !!this.source.missing?.().includes(path);
   }
 
   hasErrorUnder(prefix: string): boolean {
@@ -205,22 +213,26 @@ export type FormFieldKind = FieldKind | 'toggle' | 'list';
               </span>
             </div>
           } @else {
-            <input
-              class="form-control"
-              type="text"
-              spellcheck="false"
-              [id]="id()"
-              [attr.aria-describedby]="id() + '-msg'"
-              [attr.inputmode]="kind() === 'integer' || kind() === 'number' ? 'decimal' : null"
-              [value]="shown()"
-              [placeholder]="placeholder() ?? (example() ? ('e.g.' | translate) + ' ' + example() : '')"
-              [readOnly]="readonly()"
-              (input)="setText($event)"
-            />
+            <!-- A control beside the field, such as Browse, is projected next to it. -->
+            <div class="d-flex gap-8">
+              <input
+                class="form-control"
+                type="text"
+                spellcheck="false"
+                [id]="id()"
+                [attr.aria-describedby]="id() + '-msg'"
+                [attr.inputmode]="kind() === 'integer' || kind() === 'number' ? 'decimal' : null"
+                [value]="shown()"
+                [placeholder]="placeholder() ?? (example() ? ('e.g.' | translate) + ' ' + example() : '')"
+                [readOnly]="readonly()"
+                (input)="setText($event)"
+              />
+              <ng-content />
+            </div>
           }
         }
       }
-      <c8y-messages [attr.id]="id() + '-msg'" [helpMessage]="(hint() ?? (secret() && value() !== undefined ? secretHint : '')) | translate">
+      <c8y-messages [attr.id]="id() + '-msg'" [helpMessage]="(state.missing(path()) ? 'Required' : (hint() ?? (secret() && value() !== undefined ? secretHint : ''))) | translate">
         @if (error(); as e) {
           <c8y-message>{{ e }}</c8y-message>
         }
@@ -416,6 +428,12 @@ export class FormShapeComponent {
   readonly extra = computed(() => extraKeys(this.state.value(this.base()), this.allFields().map(f => f.key)));
 }
 
+const LIBRARY_SOURCE: Record<LibrarySource, string> = {
+  packaged: gettext('installed with tedge-dot'),
+  repository: gettext('repository'),
+  gateway: gettext('on this gateway'),
+};
+
 /**
  * A device's point libraries (`points_from`): an ordered list of names, added from the libraries
  * that exist for the file's protocol, so a reference cannot name one that does not.
@@ -438,9 +456,9 @@ export class FormShapeComponent {
                 <span class="text-muted m-r-4">{{ i + 1 }}.</span>
                 <strong>{{ ref }}</strong>
                 @if (sourceOf(ref); as source) {
-                  <span class="text-muted small m-l-8">{{ source | translate }}</span>
+                  <span class="d-block text-muted small">{{ source | translate }}</span>
                 } @else {
-                  <span class="text-danger small m-l-8">{{ 'not found' | translate }}</span>
+                  <span class="d-block text-danger small">{{ 'not found' | translate }}</span>
                 }
               </span>
               <button
@@ -513,9 +531,10 @@ export class FormLibrariesComponent {
   readonly error = computed(() => this.state.error(this.path()));
   readonly available = computed(() => (this.catalog()?.names(this.state.protocol()) ?? []).filter(n => !this.refs().includes(n)));
 
+  /** Where a library comes from, shown after its name. */
   sourceOf(ref: string): string | undefined {
     const known = this.catalog()?.get(this.state.protocol(), ref);
-    return known ? (known.source === 'packaged' ? 'installed with tedge-dot' : 'repository') : undefined;
+    return known && LIBRARY_SOURCE[known.source];
   }
 
   pick(event: Event): void {
@@ -548,6 +567,12 @@ export interface InputOption {
   value: string;
   label: string;
 }
+
+/** Every protocol, for the dropdowns that choose one; the preview ones say so. */
+export const PROTOCOL_OPTIONS: readonly InputOption[] = PROTOCOL_IDS.map(id => {
+  const info = protocolInfo(id);
+  return { value: id, label: `${info.label}${info.preview ? ' (preview)' : ''}` };
+});
 
 let inputIds = 0;
 
@@ -585,6 +610,7 @@ let inputIds = 0;
             [value]="shown()"
             [placeholder]="placeholder() ?? ''"
             [readOnly]="readonly()"
+            (input)="live() && emit($event)"
             (change)="emit($event)"
           />
         }
@@ -606,6 +632,8 @@ export class FormInputComponent {
   readonly hint = input<string>();
   readonly error = input<string>();
   readonly readonly = input(false);
+  /** Reports a text while it is typed, for one a button waits for, and not only when the field is left. */
+  readonly live = input(false);
   readonly columns = input(inject(FORM_COLUMNS, { optional: true }) ?? FIELD_COLUMNS);
   readonly valueChange = output<string | number | undefined>();
 

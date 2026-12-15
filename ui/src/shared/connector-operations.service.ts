@@ -224,7 +224,7 @@ export class ConnectorOperationsService {
     const request = this.repository.getUploadConfigurationFileOperation(device, REGISTRATION_TYPE);
     const { data: created } = await this.operations.create(request);
     const requestId = required(created.id, 'operation');
-    await waitForOperation(async () => (await this.operations.detail(requestId)).data, 'Getting the list of managed files');
+    await waitForOperation(async () => (await this.operations.detail(requestId)).data, 'The read of the list of managed files');
   }
 
   /**
