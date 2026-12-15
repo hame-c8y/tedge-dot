@@ -124,6 +124,42 @@ describe('call_method points', () => {
     });
   });
 
+  // Without access a point is read, unless it patches a library's method point (contract §3.4).
+  describe('on a point without access', () => {
+    const address = method.address;
+    const onlyMethods = (at: string) => ['object_id', 'method_id'].map((key) => ({ path: `${at}/address/${key}`, message: 'applies only to a call_method point' }));
+    const withLibraries = (point: Record<string, unknown>, points_from: string[]) => {
+      const cfg = config(point);
+      return { ...cfg, device: [{ ...cfg.device[0], points_from }] };
+    };
+
+    it('refuses method keys on a device without libraries', () => {
+      expect(validateConfig(config({ id: 'running', datatype: 'bool', address }))).toEqual(onlyMethods('/device/0/point/0'));
+      expect(validateConfig(config({ id: 'reset', address }))).toEqual(onlyMethods('/device/0/point/0'));
+      expect(validateConfig(withLibraries({ id: 'reset', address }, []))).toEqual(onlyMethods('/device/0/point/0'));
+    });
+
+    it('refuses them with a datatype or mode, also in a library or on a device with one', () => {
+      for (const value of [{ datatype: 'bool' }, { mode: 'raw' }]) {
+        const point = { id: 'running', ...value, address };
+        expect(validateConfig(withLibraries(point, ['pump']))).toEqual(onlyMethods('/device/0/point/0'));
+        expect(validateLibrary({ library: { protocol: 'opcua' }, point: [point] })).toEqual(onlyMethods('/point/0'));
+      }
+    });
+
+    it("accepts a patch of a library's method point", () => {
+      const patch = { id: 'reset', address: { ...address, inputs: ['uint32'] } };
+      expect(validateConfig(withLibraries(patch, ['pump']))).toEqual([]);
+      expect(validateLibrary({ library: { protocol: 'opcua' }, point: [patch] })).toEqual([]);
+    });
+
+    it('accepts a variable', () => {
+      const point = { id: 'temp', datatype: 'float64', address: { node_id: 'ns=2;s=Temp' } };
+      expect(validateConfig(config(point))).toEqual([]);
+      expect(validateConfig(withLibraries(point, ['pump']))).toEqual([]);
+    });
+  });
+
   it('applies to point libraries too', () => {
     const library = { library: { protocol: 'opcua' }, point: [{ ...method, poll_interval: '5s' }] };
     expect(validateLibrary(library)).toContainEqual({ path: '/point/0/poll_interval', message: 'does not apply to a call_method point' });

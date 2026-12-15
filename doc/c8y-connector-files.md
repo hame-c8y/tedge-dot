@@ -153,7 +153,10 @@ A method point (`access = "call_method"`) takes no value settings: `datatype`, `
 `subscribe` and the other fields that describe a value are refused with "does not apply to a
 call_method point", as the connectors refuse them. For OPC UA, the method address keys
 (`object_id`, `method_id`, `inputs`) apply only to a method point, and the variable keys not to
-one.
+one. A point without `access` is read, so they are refused there, too, unless it patches a library's
+method point. For that, the editor looks at the libraries the device lists, and reports nothing when
+it doesn't know one of them. In a library, it shows a warning, as another library of the device can
+have the method.
 
 The check cannot see what only the gateway knows, such as whether a file named by a setting can
 be read. **A file that tedge-dot refuses still counts as installed in Cumulocity**: the connector
