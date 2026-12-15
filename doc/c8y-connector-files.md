@@ -104,7 +104,8 @@ opens Device settings. **Connector settings**, above the devices, opens the file
 The table lists the device's points: its own points and the points it inherits from its point
 libraries, marked with the library. Its columns are:
 
-- **Point**: the id, with the data type and unit below it.
+- **Point**: the id, with the address, data type and unit below it. The tooltip shows a long address
+  in full.
 - **In Cumulocity**: what the point becomes: a measurement with its fragment and series, an alarm
   with its type and Cumulocity's icon for its severity, an event, a parameter or a method. The
   tooltip shows a long name in full and names the severity.

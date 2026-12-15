@@ -440,12 +440,13 @@ unavailable, or No device yet when the gateway hasn't registered it.
 ### Requirement: Points table
 The form SHALL show the selected device's points, its own and those it inherits, in a data grid with
 the columns Point, In Cumulocity and, when the editor knows the gateway, Last value. Point SHALL
-show the point's id, with its data type and unit below it. In Cumulocity SHALL show what the point
-becomes, as "What a point becomes in Cumulocity" describes, each kind as a tag with the icon of the
-Device Management tab where it shows up. Last value SHALL show what "Last value of a point"
-describes. A disabled point (`enabled = false`) SHALL say so in its row. On a gateway's tab, a point
-with changes that are not installed yet SHALL be marked in its row, with a color and for a screen
-reader.
+show the point's id, with its address, data type and unit below it. A long address SHALL be cut off
+with the whole address in a tooltip, and SHALL not hide the data type. In Cumulocity SHALL show what
+the point becomes, as "What a point becomes in Cumulocity" describes, each kind as a tag with the
+icon of the Device Management tab where it shows up. Last value SHALL show what "Last value of a
+point" describes. A disabled point (`enabled = false`) SHALL say so in its row. On a gateway's tab,
+a point with changes that are not installed yet SHALL be marked in its row, with a color and for a
+screen reader.
 
 An alarm's tag SHALL show the alarm's severity with the icon and the color Cumulocity has for it,
 also when the alarm's type is cut off, and SHALL name the severity in its tooltip and for a screen
@@ -455,11 +456,11 @@ Above the grid, a toolbar SHALL hold the kind filters and Add points, which offe
 sources "Adding points to a device" describes. The filters SHALL narrow the table to what the points
 become in Cumulocity, Measurement, Alarm, Event, Parameter, Method and Not sent, each with the
 number of points it holds. The grid's own header SHALL hold its title and, on the right, the search,
-which SHALL find points by id, name and address, although the table doesn't show the address. The
-title SHALL follow the filter: All points, Measurement points, Alarm points, Event points, Parameter
-points, Method points or Points not sent, with the number of points it shows and the device, or the
-library in a library's form, such as "24 in Pump01". While a search leaves some out, the title SHALL
-say how many of them match, such as "2 of 24 in Pump01".
+which SHALL find points by id, name and address. The title SHALL follow the filter: All points,
+Measurement points, Alarm points, Event points, Parameter points, Method points or Points not sent,
+with the number of points it shows and the device, or the library in a library's form, such as "24
+in Pump01". While a search leaves some out, the title SHALL say how many of them match, such as "2
+of 24 in Pump01".
 
 Each row SHALL end in Edit, which opens the point as "Point drawer" describes, and, for a point of
 the device's own, in Delete. On a wide screen, Delete SHALL show while the pointer is over the row
@@ -532,6 +533,10 @@ when they don't fit on one line.
 #### Scenario: Table on a phone
 - **WHEN** a user opens Pump01 on a phone
 - **THEN** each row shows the point, In Cumulocity and Edit, and the kind filters wrap onto a second line
+
+#### Scenario: Two points on one node
+- **WHEN** the points `count` and `plc_count` of Line1 both read the node `ns=2;s=Count`
+- **THEN** both rows show `ns=2;s=Count` below the point's id, without opening a point
 
 #### Scenario: Search by address
 - **WHEN** a user searches for `ns=2;s=Bearing`

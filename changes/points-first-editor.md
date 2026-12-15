@@ -7,10 +7,10 @@ settings of a device or the whole file, open in bottom drawers.
 - Devices are tabs, or a list with a filter from six devices on. A line under them says where the
   device connects, with its security and type; on the tab it also says when data last came, or
   *No device yet*. A new device's values show some seconds after its install.
-- The points table shows each point and what it becomes in Cumulocity, with filters by kind and a
-  search that also finds addresses. An alarm carries Cumulocity's icon for its severity. Edit and
-  Delete are in each row, and Export and Delete work on a selection. Inherited library points are in
-  the table too, read-only, with *Override*.
+- The points table shows each point with its address and what it becomes in Cumulocity, with filters
+  by kind and a search that also finds addresses. An alarm carries Cumulocity's icon for its
+  severity. Edit and Delete are in each row, and Export and Delete work on a selection. Inherited
+  library points are in the table too, read-only, with *Override*.
 - A point's drawer has cards for Measurement, Alarm, Event, Parameter and Method that write the
   point's `meta` as the flows read it, and *Read by* and *Transmit* choices instead of `report` and
   `grouping` keys. Empty fields show the value in force and where it comes from. Arrows go to the

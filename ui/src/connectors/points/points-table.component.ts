@@ -176,7 +176,19 @@ type TableRow = PointView & { search: string };
                     <i class="text-danger m-l-4" c8yIcon="exclamation-circle" role="img" [attr.aria-label]="'Has problems' | translate"></i>
                   }
                 </span>
-                <small class="d-block text-muted text-truncate">{{ context.item.disabled ? ('Disabled' | translate) : context.item.sub }}</small>
+                <small class="d-block text-muted tdot-sub">
+                  <span class="d-flex flex-wrap">
+                    @if (context.item.address) {
+                      <span class="text-truncate" [title]="context.item.address">{{ context.item.address }}</span>
+                    }
+                    @if (context.item.sub) {
+                      <span>{{ context.item.sub }}</span>
+                    }
+                    @if (context.item.disabled) {
+                      <span>{{ 'Disabled' | translate }}</span>
+                    }
+                  </span>
+                </small>
               </span>
             </span>
           </ng-container>
@@ -241,6 +253,23 @@ type TableRow = PointView & { search: string };
       .tdot-tag > .status.major {
         --c8y-icon-stroke-color: var(--c8y-palette-orange-10);
       }
+      /* The data type goes to a line of its own where a long address leaves it no room. Each part
+         starts with its dot, and the dot of a line's first part is cut off at the left. */
+      .tdot-sub {
+        overflow: hidden;
+      }
+      .tdot-sub > span {
+        margin-left: -12px;
+      }
+      .tdot-sub > span > span {
+        max-width: 100%;
+      }
+      .tdot-sub > span > span::before {
+        content: '·';
+        display: inline-block;
+        width: 12px;
+        text-align: center;
+      }
       /* The kind filters wrap when even their icons don't fit on one line. */
       .tdot-kinds {
         display: flex;
@@ -256,6 +285,10 @@ type TableRow = PointView & { search: string };
       }
       :host ::ng-deep tbody tr {
         cursor: pointer;
+      }
+      /* From 1200px, the grid shows Delete only while the row is hovered, which looks as if it were missing. */
+      :host ::ng-deep tbody .showOnHover:not(.open) {
+        opacity: 1;
       }
       /* A row's cells carry its color, as a row has no box in the grid. Below 992px, Codex stacks
          the cells with gaps, and the row carries it. */
@@ -417,8 +450,8 @@ export class PointsTableComponent {
       resizable: false,
     });
     return [
-      column('point', gettext('Point'), `minmax(${MIN.point}px, 2fr)`),
-      column('cumulocity', gettext('In Cumulocity'), `minmax(${MIN.cumulocity}px, 3fr)`),
+      column('point', gettext('Point'), `minmax(${MIN.point}px, 3fr)`),
+      column('cumulocity', gettext('In Cumulocity'), `minmax(${MIN.cumulocity}px, 2.5fr)`),
       column('lastValue', gettext('Last value'), `minmax(${MIN.lastValue}px, 1.5fr)`, !!this.lastValues() && lastValueFits(this.width(), always, MIN.lastValue)),
     ];
   });

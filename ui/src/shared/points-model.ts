@@ -125,7 +125,7 @@ function genericAddress(a: Config): string {
     .join(' ');
 }
 
-/** The point's address in a few characters, as the Address column shows it and the search matches it. */
+/** The point's address in a few characters, as the table shows it and the search matches it. */
 export function pointAddress(protocol: string, point: Config): string {
   const a = tableOf(point?.['address']);
   if (isMethod(point)) {

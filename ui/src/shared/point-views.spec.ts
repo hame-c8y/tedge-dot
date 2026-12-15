@@ -93,9 +93,9 @@ describe('contextOf', () => {
 });
 
 describe('what the table shows', () => {
-  it('writes the data type and unit under the id, or method', () => {
+  it('writes the data type and unit under the id, and none for a method', () => {
     expect(pointSub({ datatype: 'float64', unit: '°C' })).toBe('float64 · °C');
-    expect(pointSub({ access: 'call_method' })).toBe('method');
+    expect(pointSub({ access: 'call_method' })).toBe('');
     expect(pointSub({})).toBe('');
   });
 
@@ -143,8 +143,13 @@ describe('what the table shows', () => {
 
   it('builds a view of each row', () => {
     const view = pointView(row('flow'), contextOf(FILE, 0, row('flow')), 'opcua', false);
-    expect(view.sub).toBe('float64 · m³/h');
+    expect([view.address, view.sub]).toEqual(['ns=2;s=Flow', 'float64 · m³/h']);
     expect(view.tags.map(t => t.kind)).toEqual(['measurement']);
+  });
+
+  it('names a method once, in its address', () => {
+    const view = pointView(row('start'), contextOf(FILE, 0, row('start')), 'opcua', false);
+    expect([view.address, view.sub]).toEqual(['method ns=2;s=Start', '']);
   });
 });
 

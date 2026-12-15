@@ -56,28 +56,32 @@ full width, whose own header holds its title and the search. A point opens in a 
 all of it (see "The point's drawer"). A toolbar above the devices holds Connector settings, in both
 hosts. A file without devices shows only Add device. Five as the limit for tabs is the UX review's
 decision: a few tabs show every device at once, and a list scales to many devices and has room for
-each one's state.
+each one's state. The tabs are 36 pixels high, and 44 on a phone: Codex's 48 and 64 are made for a
+page's tabs and took too much room between small buttons.
 
 ### Points table
 
 The table shows Point, In Cumulocity and, with a gateway, Last value: which point it is, what it
 becomes, and whether it arrives. Under Management it has the first two. Address and Data reporting
 are set once and read in the point's drawer, so they are no columns; the user decided on 15 December
-2026 not to offer them as added columns in the first version either. The data type and the unit
-stand below the point's id, as in the build; the spec's earlier text had the name there, which the
-drawer's Advanced fold holds and the search finds.
+2026 not to offer them as added columns in the first version either. The address came back the same
+day, on the user's request, in the small line below the point's id and before the data type and the
+unit: without it, comparing points with a device's documentation, or seeing that two points read the
+same node, meant opening them one by one. Data reporting stays in the drawer, as most points use the
+defaults. Where a narrow column has no room for both, the data type goes to a line of its own, and
+an address longer than the column is cut off with a tooltip. The Point column gets the largest share
+of the width for this. The point's name is in the drawer's Advanced fold, and the search finds it.
 
 The header, the rows and the selection use what `c8y-data-grid` of SDK 1025.12 has:
 
 - **The search** is the grid's own, on the right of its header, in place of the toolbar's. It shows
   without `serverSideDataCallback` and matches its text in the values of the columns' paths. The
   table has one path, on the Point column, whose value becomes a text of the point's id, name and
-  address. So the search finds the address and the name, which have no column, and nothing else. The
-  grid searches half a second after the last key, or at once on Enter, and gives the text out
-  through `onBeforeSearch`. The table keeps that text and applies the same match to its rows, as the
-  title's count, the current row's place and the neighbours in a point's drawer need the rows that
-  show. `filterRows` follows the grid's match for this: it ignores case, but no longer spaces at the
-  ends.
+  address. So the search finds these three and nothing else. The grid searches half a second after
+  the last key, or at once on Enter, and gives the text out through `onBeforeSearch`. The table
+  keeps that text and applies the same match to its rows, as the title's count, the current row's
+  place and the neighbours in a point's drawer need the rows that show. `filterRows` follows the
+  grid's match for this: it ignores case, but no longer spaces at the ends.
 - **The title** is the grid's `title`, a plain text: All points · 24 in Pump01. So the count stands
   in the size of the title, where the screen has it smaller and gray. The grid's own count, x of y
   items, comes only with the label No filters and a help button, and a control in the header has its
@@ -85,10 +89,10 @@ The header, the rows and the selection use what `c8y-data-grid` of SDK 1025.12 h
   device in it. With a search it reads 2 of 24, as All points and 2 alone would contradict each
   other. A device without a name is Device 2, as in the select.
 - **Row actions** are `actionControls` of the built-in types Edit and Delete. The grid draws Delete
-  with Codex's `showOnHover`: from 1200 pixels on, it shows while the row is hovered or the button
-  has the focus, and below that always, so it doesn't depend on a pointer that can hover. `showIf`
-  leaves Delete out of inherited rows. The pencil replaces the chevron at the end of a row, and a
-  click anywhere else in the row, except on the checkbox, opens the point as well.
+  with Codex's `showOnHover`, which from 1200 pixels on hides it until the row is hovered. The table
+  overrides that and always shows it: hidden, it looked as if Delete existed only on small screens.
+  `showIf` leaves Delete out of inherited rows. The pencil replaces the chevron at the end of a row,
+  and a click anywhere else in the row, except on the checkbox, opens the point as well.
 - **The selection bar** is the grid's own, with `bulkActionControls` of the built-in types Export
   and Delete, and its Cancel. `showIf` hides Delete while only inherited points are selected, and
   Export while a list can hold none of the selected points: from three methods it would write a file
@@ -644,7 +648,8 @@ thin-edge/tedge-dot#129 but not archived; this change touches none of its specs.
 
 The user answered these on 15 December 2026:
 
-1. **Address and Data reporting** are no columns in the first version, also not added ones.
+1. **Address and Data reporting** are no columns in the first version, also not added ones. The
+   address shows below the point's id since a later request of that day.
 2. **A narrow table** leaves out only Last value, as a consequence of the first answer.
 3. **Inherited points can be selected**, so that Export reaches them; Delete skips them and says so.
    Otherwise a device whose points all come from a library has nothing to export.

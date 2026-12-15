@@ -134,3 +134,8 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 - [x] 16.6 Walk the journeys on a real gateway: every start of Add file, changed points, a library used by two devices, a scan of two servers, Modbus and OPC UA devices that connect, every state of a file, a failed install and one while the gateway is offline
 - [x] 16.7 From the walk: a device that registers after an install gets its values without a reload; an install the gateway doesn't pick up says so after 15 seconds; why Install is disabled stands in sight; why a node has no point; layout of the facts, the drawers' arrows and the wizard's rows
 - [x] 16.8 Spec, design, user doc, release note and `TESTING.md` of the next build; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 17. From the first look at the test build
+
+- [x] 17.1 Device tabs 36 px high, 44 on a phone; Delete shows in every own point's row without hovering
+- [x] 17.2 The address below the point's id, before the data type and unit, with the Point column as the widest; tests

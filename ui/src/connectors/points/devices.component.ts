@@ -49,6 +49,38 @@ export interface DeviceEntry {
       </li>
     </ul>
   `,
+  styles: [
+    `
+      /* Codex's tabs are 48px high, and 64px below 1200px with the icon on top: made for a page, not
+         for a row between small buttons. */
+      .nav-tabs > li > a {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        height: 36px;
+        padding-top: 0;
+        padding-bottom: 0;
+      }
+      .nav-tabs > li > a > i {
+        display: inline-flex;
+        align-items: center;
+        margin: 0;
+      }
+      .nav-tabs > li > a.text-primary > i {
+        margin-right: 8px;
+        color: inherit;
+      }
+      .nav-tabs > li > a > span {
+        margin-left: 4px;
+      }
+      /* Room for a finger. */
+      @media (max-width: 767px) {
+        .nav-tabs > li > a {
+          height: 44px;
+        }
+      }
+    `,
+  ],
 })
 export class DeviceTabsComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;

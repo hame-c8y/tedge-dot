@@ -24,7 +24,7 @@ export interface PointTag {
 
 /** A row of the points table with what its cells show. */
 export interface PointView extends PointRow {
-  /** Under the id: the data type and unit, or "method". */
+  /** Under the id, after the address: the data type and unit. */
   sub: string;
   tags: PointTag[];
   /** Data reporting, first line: how the value is read. */
@@ -52,10 +52,10 @@ export function durationText(value: unknown): string {
   return ms === undefined ? (value === undefined ? '' : String(value)) : formatDuration(ms);
 }
 
-/** The data type and unit, as the line under a point's id shows them. */
+/** The data type and unit, as the line under a point's id shows them. A method has none, and its address says what it is. */
 export function pointSub(point: Config): string {
   if (point['access'] === 'call_method') {
-    return 'method';
+    return '';
   }
   return [point['datatype'], point['unit']].filter(v => typeof v === 'string' && v).join(' · ');
 }
