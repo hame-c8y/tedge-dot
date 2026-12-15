@@ -53,7 +53,7 @@ const transmitOf = (config: Config, libraryPoint?: Config) => {
   const ctx = ctxOf(config, libraryPoint);
   return transmitInForce(reportInForce(ctx), groupingInForce(ctx));
 };
-/** The file with bearingTemperature written for `next`, as the panel writes it. */
+/** The file with bearingTemperature written for `next`, as the drawer writes it. */
 const apply = (config: Config, next: Transmit, libraryPoint?: Config) => {
   const ctx = ctxOf(config, libraryPoint);
   return setAt(config, '/device/0/point/0', withTransmit(ctx.point, next, inheritedPolicies(ctx)));

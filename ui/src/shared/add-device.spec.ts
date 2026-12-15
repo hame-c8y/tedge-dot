@@ -10,7 +10,7 @@ import {
   targetsFor,
   withNewDevice,
 } from './add-device';
-import { changeCount } from './line-diff';
+import { fileChanges } from './file-changes';
 import { emitLibraryToml, writeKeepingLayout } from './toml-write';
 import { validateConnectorFile, validateLibraryFile } from './validation';
 
@@ -117,7 +117,7 @@ describe('deviceTable and withNewDevice', () => {
     expect(next['device'].map((d: Config) => d['name'])).toEqual(['Pump01', 'PumpSpare', 'Pump02']);
     const text = writeKeepingLayout(PUMP_FILE, next);
     expect(text?.startsWith(PUMP_FILE)).toBe(true);
-    expect(changeCount(PUMP_FILE, text!)).toBe(1);
+    expect(fileChanges(PUMP_FILE, text!)).toHaveLength(1);
     expect(parseToml(text!)['device'][2]).toEqual(device);
     expect(validateConnectorFile(text!).fields).toEqual([]);
   });

@@ -1,5 +1,5 @@
 /**
- * What the points table, the point panel and the device's line show: the tags of In Cumulocity,
+ * What the points table, the point's drawer and the device's line show: the tags of In Cumulocity,
  * the data reporting in force in a few words, the line under a point's id, the lookup that
  * last-values.ts matches a point by, and where a device connects.
  *

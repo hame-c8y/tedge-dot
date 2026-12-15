@@ -15,22 +15,27 @@ have no overview, search or filter, and inherited values show as hints such as "
 setting" instead of the value that applies.
 
 A UX review on 12 to 14 December 2026 turned the editor around: points first, settings out of the
-way, a guided flow only for the first minutes with a new device, and TOML one click away. It
-checked the concept against the Codex and other products, and took the decisions this change
-specifies. The first review of this change moved the settings from modals into the Codex's bottom
-drawers and kept the change in the plugin: nothing changes on the gateway.
+way, a guided flow only for the first minutes with a new device, and TOML one click away. It checked
+the concept against the Codex and other products, and took the decisions this change specifies. The
+first review of this change moved the settings from modals into the Codex's bottom drawers and kept
+the change in the plugin: nothing changes on the gateway. The second, on 15 December 2026 with the
+editor built, gave each point such a drawer too, in place of a panel beside the table, and made the
+table slimmer.
 
 ## What Changes
 
 - **A table of points per device.** The form opens on the file's first device with its points in a
-  data grid: Point, Address, In Cumulocity, Data reporting and Last value. It filters by what the
-  points become in Cumulocity, with counts, and searches by point or address. Methods are points,
-  with a filter of their own. Delete is the only action on several points at once.
-- **One panel per point.** Selecting a point opens its panel beside the table: *On the device*
-  (address, Browse for OPC UA, data type, unit), *In Cumulocity* (a card each for measurement,
-  alarm, event, parameter and method), *Data reporting* (Read by, Transmit) and *Advanced*. The
-  cards write the point's `meta`, which today needs TOML. The measurement card names the
-  measurement's type, fragment and series (hame-c8y/tedge-dot#12).
+  data grid: Point, In Cumulocity and Last value, with Edit and Delete at the end of each row. The
+  table filters by what the points become in Cumulocity, with counts, and its title follows the
+  filter, such as Alarm points · 3 in Pump01. The search in its header finds points by id, name or
+  address. Methods are points, with a filter of their own. Export and Delete, in the bar the grid
+  shows for a selection, are the only actions on several points at once.
+- **One drawer per point.** A click on a point, or Edit, opens it in a bottom drawer: on the left
+  *On the device* (address, Browse for OPC UA, data type, unit), *Data reporting* (Read by,
+  Transmit) and *Advanced*, on the right *In Cumulocity* (a card each for measurement, alarm, event,
+  parameter and method). It edits a copy, with Cancel and Apply, and its header leads to the
+  previous and next point. The cards write the point's `meta`, which today needs TOML. The
+  measurement card names the measurement's type, fragment and series (hame-c8y/tedge-dot#12).
 - **Settings in bottom drawers.** *Connector settings* holds what is set once per file; *Device
   settings* holds a device's connection, name, type, point libraries and data reporting, and
   Delete device. Both open in a bottom drawer, as the Codex describes, with section titles on the
@@ -44,6 +49,10 @@ drawers and kept the change in the plugin: nothing changes on the gateway.
   becomes in Cumulocity is suggested by rules and can be changed; Save as library keeps the points
   for the next device of the type. The device then opens in the editor, and nothing changes on the
   gateway until Install.
+- **What is not installed yet.** On the OT connectors tab, the number of changes beside Install is a
+  button. A click lists the changes by device and point, in words; Changes still shows the full
+  diff. Changed points are marked in the table, and a card for something new says New. The number
+  now counts changed points and settings instead of runs of changed lines.
 - **Last value** of each point, from Cumulocity: a few requests when a device opens, then realtime
   updates while it stays open. Nothing is read on the gateway.
 - **The same editor** on the gateway's OT connectors tab and under Management, in one pull request
@@ -70,17 +79,19 @@ None.
 
 ### Modified Capabilities
 
-- `device-management-ui`: the form becomes devices and a points table with a point panel, settings
-  drawers, a device list and Add device; new requirements for what a point becomes in Cumulocity,
-  its data reporting and last value, and pasted point lists.
+- `device-management-ui`: the form becomes devices and a points table whose points open in a drawer,
+  settings drawers, a device list and Add device; the tab lists the changes not installed yet; new
+  requirements for what a point becomes in Cumulocity, its data reporting and last value, and pasted
+  point lists.
 
 ## Impact
 
 - `ui/`: the connector form's sections give way to new components for the devices, the points
-  table, the point panel, the settings drawers, the device list and Add device, with plain,
+  table, the point's drawer, the settings drawers, the device list and Add device, with plain,
   tested modules for the points, what they become in Cumulocity, data reporting, last values,
-  suggestions and pasted lists. The text-preserving writes, the checks, the TOML view, the device
-  tab's pane and the install flow stay.
+  suggestions, pasted lists and the changes not installed yet. The text-preserving writes, the
+  checks, the TOML view and the install flow stay; of the device tab's pane, the number of changes
+  beside Install becomes a list.
 - The gateway: nothing changes. The editor uses the operations gateways support today, and Install
   works as before.
 - Docs: the form sections of `doc/c8y-connector-files.md`, which the docs site publishes, and the

@@ -1,0 +1,476 @@
+import { Component, ElementRef, Injector, OnInit, type WritableSignal, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
+import type { IManagedObject } from '@c8y/client';
+import { CoreModule } from '@c8y/ngx-components';
+import { gettext } from '@c8y/ngx-components/gettext';
+
+import { SCHEMA, getAt, protocolInfo, setAt, type Config } from '../../generated/config-builder';
+import { newKinds } from '../../shared/file-changes';
+import { extraKeys } from '../../shared/form-model';
+import { type PointContext, deviceTypeInForce, hintFor, isGrouped, pollInterval, samplingInterval } from '../../shared/in-force';
+import type { LastValue } from '../../shared/last-values';
+import { withBrowsedNode } from '../../shared/namespace-match';
+import { linkSecurity } from '../../shared/opcua-security';
+import { deprecatedMetaKeys, isMethod, otherMetaKeys } from '../../shared/point-meta';
+import { contextOf, durationText, readInterval, transmitOf } from '../../shared/point-views';
+import { type PointRow, deviceRows, libraryRows, overridePoint } from '../../shared/points-model';
+import { sameConfig } from '../../shared/toml-write';
+import { canSubscribe, readByOf, valuesPerDay, withReadBy } from '../../shared/transmit';
+import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormSectionComponent, FormShapeComponent, FormState, type InputOption } from '../form-parts';
+import { NodeBrowserComponent } from '../points/node-browser.component';
+import { PointCardsComponent } from '../points/point-cards.component';
+import { TransmitComponent } from '../points/transmit.component';
+import { DrawerFrameComponent } from './drawer-parts';
+import { SettingsDrawer } from './editor-drawer';
+
+const POINT = SCHEMA.$defs.point.properties;
+/** The point keys the drawer has fields for; others are listed under Also set. */
+const FIELD_KEYS = [
+  'id', 'datatype', 'unit', 'access', 'address', 'meta', 'subscribe', 'poll_interval', 'sampling_interval', 'report', 'grouping',
+  'name', 'description', 'enabled', 'transform', 'map', 'mode', 'endianness', 'word_order', 'sample',
+];
+const ADVANCED_KEYS = ['name', 'enabled', 'description', 'transform', 'endianness', 'word_order', 'sample', 'map'];
+const READ_BY: InputOption[] = [
+  { value: 'subscription', label: gettext('Subscription') },
+  { value: 'cyclic', label: gettext('Cyclic read') },
+];
+
+/**
+ * A point of a device or a library: On the device, Data reporting and Advanced on the left, In
+ * Cumulocity on the right (design.md "The point's drawer"). It edits a copy of the file, as the
+ * settings drawers do, and Apply writes the copy as one edit. The arrows follow the rows the table
+ * showed when the drawer opened, and write the shown point's changes before they leave it. An
+ * inherited point is shown read-only, with Override, which adds a point with its id to the copy.
+ * Browse shows the namespace tree in place of the sections.
+ */
+@Component({
+  selector: 'tdot-point-drawer',
+  imports: [
+    CoreModule,
+    DrawerFrameComponent,
+    FormFieldComponent,
+    FormInputComponent,
+    FormSectionComponent,
+    FormShapeComponent,
+    NodeBrowserComponent,
+    PointCardsComponent,
+    TransmitComponent,
+  ],
+  // Two fields to a row in each of the two columns.
+  providers: [FormState, { provide: FORM_COLUMNS, useValue: 'col-xs-12 col-sm-6' }],
+  host: { style: 'display: contents' },
+  template: `
+    <tdot-drawer-frame [title]="row()?.id || newPoint" [subtitle]="subtitle()" [stacked]="true" [buttons]="!browsing()" (cancel)="cancel()" (apply)="apply()">
+      <ng-container header>
+        @if (order().length > 1) {
+          <!-- Not disabled at the ends: the focus stays on the arrow there. -->
+          <div class="d-flex flex-no-shrink">
+            <button type="button" class="btn btn-clean" [class.disabled]="!neighbour(-1)" [attr.aria-disabled]="!neighbour(-1)" [attr.aria-label]="'Previous point' | translate" (click)="move(-1)">
+              <i c8yIcon="chevron-up"></i>
+            </button>
+            <button type="button" class="btn btn-clean" [class.disabled]="!neighbour(1)" [attr.aria-disabled]="!neighbour(1)" [attr.aria-label]="'Next point' | translate" (click)="move(1)">
+              <i c8yIcon="chevron-down"></i>
+            </button>
+          </div>
+          <span class="sr-only" aria-live="polite">{{ place() }}</span>
+        }
+      </ng-container>
+
+      @if (browsing()) {
+        <div role="region" tabindex="-1" style="outline: none" [attr.aria-label]="'Browse' | translate" #browseRegion>
+          <p class="legend form-block">{{ 'Browse' | translate }}</p>
+          <tdot-node-browser [protocol]="protocol()" [endpoint]="endpoint()" [gateway]="gateway" />
+        </div>
+      } @else {
+        <!-- Another point gets new fields: none keeps what was typed for the last one. -->
+        @for (shown of [current()]; track shown) {
+          @if (row(); as r) {
+            @if (r.inherited) {
+              <div class="alert alert-info d-flex a-i-center" role="status">
+                <span class="flex-grow"><i class="m-r-4" c8yIcon="book"></i>{{ 'From' | translate }} {{ r.library }}</span>
+                <button type="button" class="btn btn-default btn-sm" (click)="override()">{{ 'Override' | translate }}</button>
+              </div>
+            } @else if (r.overrides) {
+              <p class="text-muted small"><i class="m-r-4" c8yIcon="book"></i>{{ 'Overrides the point of' | translate }} {{ r.library }}</p>
+            }
+            <div class="row">
+              <div class="col-xs-12 col-md-6">
+                <p class="legend form-block" role="heading" aria-level="3">{{ 'On the device' | translate }}</p>
+                <div class="row d-flex flex-wrap">
+                  <tdot-field [path]="base() + '/id'" [label]="'Point' | translate" [readonly]="readonly()" columns="col-xs-12" />
+                </div>
+                <div class="d-flex a-i-end">
+                  <div class="flex-grow min-width-0">
+                    <tdot-shape [base]="base() + '/address'" [schema]="info().address" [readonly]="readonly()" />
+                  </div>
+                  @if (protocol() === 'opcua' && !readonly()) {
+                    <button type="button" class="btn btn-default btn-sm m-b-16 m-l-8 flex-no-shrink" (click)="browse()" #browseButton>
+                      <i c8yIcon="sitemap"></i> {{ 'Browse' | translate }}
+                    </button>
+                  }
+                </div>
+                <div class="row d-flex flex-wrap">
+                  <tdot-field [path]="base() + '/datatype'" [label]="'Data type' | translate" kind="choice" [options]="datatypes" [readonly]="readonly()" [hint]="serverType()" />
+                  <tdot-field [path]="base() + '/unit'" [label]="'Unit' | translate" [readonly]="readonly()" />
+                  <tdot-field [path]="base() + '/access'" [label]="'Access' | translate" kind="choice" [options]="accesses" [readonly]="readonly()" />
+                </div>
+
+                @if (!method()) {
+                  <p class="legend form-block" role="heading" aria-level="3">{{ 'Data reporting' | translate }}</p>
+                  <div class="row d-flex flex-wrap">
+                    @if (readBy() === 'received') {
+                      <div class="col-xs-12 col-sm-6">
+                        <p class="small text-medium m-b-4">{{ 'Read by' | translate }}</p>
+                        <p>{{ 'Received' | translate }}</p>
+                      </div>
+                    } @else {
+                      <tdot-input
+                        [label]="'Read by' | translate"
+                        kind="choice"
+                        [options]="subscribable() ? readByOptions : cyclicOnly"
+                        [value]="readBy()"
+                        [readonly]="readonly() || !subscribable()"
+                        (valueChange)="setReadBy($any($event))"
+                      />
+                      @if (readBy() === 'subscription') {
+                        <tdot-field [path]="base() + '/sampling_interval'" [label]="'Sampling interval' | translate" [placeholder]="inherited().sampling" [hint]="inherited().samplingHint" [readonly]="readonly()" />
+                      } @else {
+                        <tdot-field [path]="base() + '/poll_interval'" [label]="'Cyclic read rate' | translate" [placeholder]="inherited().poll" [hint]="inherited().pollHint" [readonly]="readonly()" />
+                      }
+                    }
+                    <tdot-transmit [base]="base()" [context]="context()" [grouped]="grouped()" [readonly]="readonly()" columns="col-xs-12 col-sm-6" />
+                  </div>
+                  @if (perDay(); as n) {
+                    <p class="small text-muted">{{ 'Up to' | translate }} {{ n | number: '1.0-0' }} {{ 'values a day' | translate }}</p>
+                  }
+                }
+
+                <tdot-section [key]="base() + '/advanced'" title="Advanced" [detail]="advancedOpen() ? '' : 'Name, scaling, value map'" [defaultOpen]="advancedOpen()">
+                  <div class="row d-flex flex-wrap">
+                    <tdot-field [path]="base() + '/name'" [label]="'Name' | translate" [readonly]="readonly()" />
+                    <tdot-field [path]="base() + '/enabled'" [label]="'Enabled' | translate" kind="toggle" [fallback]="true" [readonly]="readonly()" />
+                    <tdot-field [path]="base() + '/description'" [label]="'Description' | translate" [readonly]="readonly()" columns="col-xs-12" />
+                    <tdot-field [path]="base() + '/transform/multiplier'" [label]="'Multiplier' | translate" kind="number" [placeholder]="'1'" [readonly]="readonly()" />
+                    <tdot-field [path]="base() + '/transform/offset'" [label]="'Offset' | translate" kind="number" [placeholder]="'0'" [readonly]="readonly()" />
+                    @if (protocol() === 'modbus') {
+                      <tdot-field [path]="base() + '/endianness'" [label]="'Byte order' | translate" kind="choice" [options]="byteOrders" [readonly]="readonly()" />
+                      <tdot-field [path]="base() + '/word_order'" [label]="'Word order' | translate" kind="choice" [options]="byteOrders" [readonly]="readonly()" />
+                    }
+                    @if (grouped()) {
+                      <tdot-field [path]="base() + '/sample'" [label]="'Publish samples' | translate" kind="toggle" [readonly]="readonly()" />
+                    }
+                  </div>
+                  @if (r.point['map'] !== undefined) {
+                    <p class="small">{{ 'A value map is set. Edit it in the TOML view.' | translate }}</p>
+                  }
+                  @if (alsoSet().length) {
+                    <p class="text-muted small">
+                      {{ 'Also set, kept as is:' | translate }}
+                      @for (k of alsoSet(); track k.key) {
+                        <code class="m-r-4" [title]="k.deprecated ? ('Deprecated' | translate) : ''">{{ k.key }}@if (k.deprecated) { ({{ 'deprecated' | translate }})}</code>
+                      }
+                    </p>
+                  }
+                </tdot-section>
+              </div>
+
+              <div class="col-xs-12 col-md-6">
+                <p class="legend form-block" role="heading" aria-level="3">{{ 'In Cumulocity' | translate }}</p>
+                <tdot-point-cards
+                  [base]="base()"
+                  [point]="r.point"
+                  [context]="context()"
+                  [protocol]="protocol()"
+                  [deviceType]="deviceType()"
+                  [readonly]="readonly()"
+                  [added]="added()"
+                />
+                @if (lastValues().length) {
+                  <p class="small text-muted">
+                    {{ 'Last value' | translate }}:
+                    @for (v of lastValues(); track $index) {
+                      <span class="m-r-8">{{ v.text }} @if (v.time) {<span>({{ v.time | c8yDate: 'mediumTime' }})</span>}</span>
+                    }
+                  </p>
+                }
+              </div>
+            </div>
+          }
+        }
+      }
+
+      <ng-container footer>
+        @if (browsing()) {
+          <button type="button" class="btn btn-default" (click)="closeBrowse()">{{ 'Back' | translate }}</button>
+          <button type="button" class="btn btn-primary" [disabled]="!browser()?.node()" (click)="useNode()">{{ 'Use node' | translate }}</button>
+        }
+      </ng-container>
+    </tdot-drawer-frame>
+  `,
+})
+export class PointDrawerComponent extends SettingsDrawer implements OnInit {
+  private readonly injector = inject(Injector);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly browseRegion = viewChild<ElementRef<HTMLElement>>('browseRegion');
+  private readonly browseButton = viewChild<ElementRef<HTMLElement>>('browseButton');
+  readonly browser = viewChild(NodeBrowserComponent);
+
+  // initialState
+  /** The device's index in the file; undefined in a point library. */
+  device?: number;
+  /** The row to show, as the table keys it. */
+  key = '';
+  /** The point is new: `config` holds it already, the file doesn't. */
+  isNew = false;
+  /** The rows the table shows, in its order, which the arrows follow. */
+  keys: readonly string[] = [];
+  /** Writes the copy into the file as one edit; resolves with whether it went in. */
+  write: (config: Config) => Promise<boolean> = () => Promise.resolve(false);
+  /** Called with the shown row's key, once the row is in the file. */
+  shows?: (key: string) => void;
+  /** The gateway, when the host knows it: Browse lists its scans. */
+  gateway?: IManagedObject;
+  /** A row's last values, read as signals so that they stay live. */
+  valuesOf?: (key: string) => readonly LastValue[];
+  /** The device's rows in the installed file, for New on the cards; undefined: no marks. */
+  installed?: readonly PointRow[];
+  /** The data types the server reports, by row key, for points set with Browse. */
+  serverTypes: WritableSignal<ReadonlyMap<string, string>> = signal(new Map());
+
+  readonly newPoint = gettext('New point');
+  readonly datatypes = POINT.datatype.enum as string[];
+  readonly accesses = POINT.access.enum as string[];
+  readonly byteOrders = POINT.endianness.enum as string[];
+  readonly readByOptions = READ_BY;
+  readonly cyclicOnly = READ_BY.slice(1);
+
+  readonly current = signal('');
+  readonly order = signal<readonly string[]>([]);
+  readonly browsing = signal(false);
+  /** The copy as it was when the point was shown: what Cancel goes back to. */
+  private readonly start = signal<Config>({});
+  /** The key the shown row has in the file: an override has its new key only once it is written. */
+  private readonly fileKey = signal('');
+  /** The server's data type of a node taken with Browse and not applied yet. */
+  private readonly pickedType = signal<string | undefined>(undefined);
+  private busy = false;
+
+  readonly protocol = this.state.protocol;
+  readonly info = computed(() => protocolInfo(this.protocol()));
+  readonly grouped = computed(() => this.device !== undefined && isGrouped(this.copy()));
+  readonly rows = computed(() => (this.device === undefined ? libraryRows(this.copy()) : deviceRows(this.copy(), this.device, this.catalog)));
+  readonly row = computed(() => this.rows().find(r => r.key === this.current()));
+  readonly context = computed<PointContext>(() => {
+    const row = this.row();
+    return row ? contextOf(this.copy(), this.device, row) : { config: this.copy(), device: this.device, point: {} };
+  });
+  readonly readonly = computed(() => !!this.row()?.inherited);
+  readonly deviceType = computed(() => (this.device === undefined ? this.copy()['library']?.type : deviceTypeInForce(this.copy(), this.device, this.catalog).value));
+  readonly endpoint = computed(() => (this.device === undefined ? '' : String(getAt(this.copy(), `/device/${this.device}/protocol_address/endpoint`) ?? '')));
+  readonly subtitle = computed(() => {
+    const device = this.device === undefined ? undefined : getAt(this.copy(), `/device/${this.device}/name`);
+    return [device, this.row()?.address].filter(Boolean).join(' · ');
+  });
+  /** Where the fields read: the own point's path, or where an override of an inherited one would go. */
+  private readonly scope = computed<{ config: Config; base: string }>(() => {
+    const row = this.row();
+    const config = this.copy();
+    if (!row || row.path) {
+      return { config, base: row?.path ?? '' };
+    }
+    const base = `/device/${this.device}/point/${(getAt(config, `/device/${this.device}/point`) ?? []).length}`;
+    return { config: setAt(config, base, row.point), base };
+  });
+  readonly base = computed(() => this.scope().base);
+  readonly method = computed(() => isMethod(this.row()?.point));
+  readonly readBy = computed(() => readByOf(this.protocol(), this.row()?.point ?? {}));
+  readonly subscribable = computed(() => canSubscribe(this.protocol(), this.row()?.point ?? {}));
+  /** The intervals the point gets when its own fields are empty. */
+  readonly inherited = computed(() => {
+    const parent = { ...this.context(), point: {} };
+    const poll = pollInterval(parent);
+    const sampling = samplingInterval(parent);
+    return {
+      poll: durationText(poll.value),
+      pollHint: this.state.value(`${this.base()}/poll_interval`) === undefined ? hintFor(poll, durationText) : undefined,
+      sampling: durationText(sampling.value),
+      samplingHint: this.state.value(`${this.base()}/sampling_interval`) === undefined ? hintFor(sampling, durationText) : undefined,
+    };
+  });
+  readonly perDay = computed(() => valuesPerDay(readInterval(this.protocol(), this.context(), this.row()?.point ?? {})?.value, transmitOf(this.context())));
+  readonly alsoSet = computed(() => {
+    const point = this.row()?.point ?? {};
+    return [
+      ...extraKeys(point, FIELD_KEYS).map(key => ({ key, deprecated: false })),
+      ...deprecatedMetaKeys(point).map(key => ({ key: `meta.${key}`, deprecated: true })),
+      ...otherMetaKeys(point).map(key => ({ key: `meta.${key}`, deprecated: false })),
+    ];
+  });
+  private readonly advancedPaths = computed(() => ADVANCED_KEYS.map(k => `${this.base()}/${k}`));
+  readonly advancedOpen = computed(() => this.advancedPaths().some(p => this.state.value(p) !== undefined) || this.state.hasErrorAt(this.advancedPaths()));
+  readonly lastValues = computed(() => this.valuesOf?.(this.fileKey()) ?? []);
+  readonly serverType = computed(() => this.pickedType() ?? this.serverTypes().get(this.fileKey()));
+  /** The kinds the installed file doesn't have for this point; undefined without marks. */
+  readonly added = computed(() => {
+    const row = this.row();
+    return this.installed && row && !row.inherited ? newKinds(row, this.installed, this.rows()) : undefined;
+  });
+  /** Read out when the arrows show another point. */
+  readonly place = computed(() => `${this.row()?.id ?? ''}, ${this.order().indexOf(this.current()) + 1} / ${this.order().length}`);
+
+  constructor() {
+    super();
+    // An inherited point shows at the place an override would take, and edits nothing.
+    this.state.bind({
+      config: () => this.scope().config,
+      problems: () => (this.readonly() ? [] : this.checks().fields),
+      apply: next => {
+        if (!this.readonly()) {
+          this.copy.set(next);
+        }
+      },
+      adjust: linkSecurity,
+    });
+  }
+
+  override ngOnInit(): void {
+    super.ngOnInit();
+    this.order.set(this.isNew ? [] : this.keys);
+    this.show(this.key);
+  }
+
+  private show(key: string): void {
+    this.current.set(key);
+    this.fileKey.set(key);
+    this.start.set(this.copy());
+    this.pickedType.set(undefined);
+    this.state.resetOpen('');
+    if (!this.isNew) {
+      this.shows?.(key);
+    }
+  }
+
+  protected override unapplied(): boolean {
+    return !sameConfig(this.copy(), this.start());
+  }
+
+  /** Writes the copy; the drawer keeps its changes when the user keeps the file as it is. */
+  private async commit(): Promise<boolean> {
+    const copy = this.copy();
+    if (!(await this.write(copy))) {
+      return false;
+    }
+    const type = this.pickedType();
+    if (type) {
+      this.serverTypes.update(m => new Map(m).set(this.current(), type));
+    }
+    this.start.set(copy);
+    this.fileKey.set(this.current());
+    this.shows?.(this.current());
+    return true;
+  }
+
+  override async apply(): Promise<void> {
+    if (!this.isNew && !this.unapplied()) {
+      this.cancel();
+      return;
+    }
+    await this.exclusively(async () => {
+      if (await this.commit()) {
+        this.finish(this.copy());
+      }
+    });
+  }
+
+  /** The row before or after the shown one that is still there. */
+  neighbour(step: -1 | 1): string | undefined {
+    const order = this.order();
+    const rows = new Set(this.rows().map(r => r.key));
+    for (let at = order.indexOf(this.current()) + step; at >= 0 && at < order.length; at += step) {
+      if (rows.has(order[at])) {
+        return order[at];
+      }
+    }
+    return undefined;
+  }
+
+  async move(step: -1 | 1): Promise<void> {
+    const next = this.neighbour(step);
+    if (!next) {
+      return;
+    }
+    await this.exclusively(async () => {
+      if (!this.unapplied() || (await this.commit())) {
+        this.browsing.set(false);
+        this.show(next);
+      }
+    });
+  }
+
+  /** Runs one write at a time: a confirmation can be open over the drawer. */
+  private async exclusively(run: () => Promise<void>): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+    this.busy = true;
+    try {
+      await run();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Override: the inherited point becomes an own point with the same id, which patches it. */
+  override(): void {
+    const row = this.row();
+    if (!row || this.device === undefined) {
+      return;
+    }
+    const { config, index } = overridePoint(this.copy(), this.device, row.id);
+    const key = `own:${index}`;
+    this.copy.set(config);
+    this.order.update(order => order.map(k => (k === row.key ? key : k)));
+    this.current.set(key);
+    // The button went away with the focus.
+    afterNextRender(() => this.element.querySelector<HTMLElement>('.inner-scroll input:enabled')?.focus({ preventScroll: true }), { injector: this.injector });
+  }
+
+  setReadBy(value: 'subscription' | 'cyclic' | undefined): void {
+    if (value) {
+      this.state.set(this.base(), withReadBy(this.state.value(this.base()) ?? {}, value));
+    }
+  }
+
+  browse(): void {
+    this.browsing.set(true);
+    afterNextRender(() => this.browseRegion()?.nativeElement.focus({ preventScroll: true }), { injector: this.injector });
+  }
+
+  closeBrowse(): void {
+    this.browsing.set(false);
+    afterNextRender(() => this.browseButton()?.nativeElement.focus({ preventScroll: true }), { injector: this.injector });
+  }
+
+  /** The node's address and data type, in the device's or library's namespace numbering. */
+  useNode(): void {
+    const node = this.browser()?.node();
+    const path = this.row()?.path;
+    if (node && path) {
+      const namespaces = this.device === undefined ? '/library/namespaces' : `/device/${this.device}/protocol_address/namespaces`;
+      this.copy.update(copy => withBrowsedNode(copy, path, namespaces, node.point, node.namespaces));
+      if (node.serverType) {
+        this.pickedType.set(`Server: ${node.serverType}`);
+      }
+    }
+    this.closeBrowse();
+  }
+
+  /** Escape goes back from the tree to the point first. */
+  override async onEscape(event: Event): Promise<void> {
+    if (this.browsing() && !document.body.classList.contains('modal-open') && this.ref.isTop()) {
+      event.preventDefault();
+      this.closeBrowse();
+      return;
+    }
+    await super.onEscape(event);
+  }
+}

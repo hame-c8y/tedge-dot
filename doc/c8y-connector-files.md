@@ -82,10 +82,9 @@ files first, point libraries in a second list (see [Point libraries](#point-libr
 ### Form and TOML
 
 The editor shows a file as a **form** or as **TOML**, switched above the editing area. Both edit
-the same file. The form shows a connector file points first: its devices, the points of the
-selected device in a table, and the open point in a panel beside the table. The settings that
-apply to a whole device or file are in bottom drawers. On a narrow screen, such as a phone, the
-panel takes the table's place until you close it, and a device list becomes a select.
+the same file. The form shows a connector file points first: its devices, and the points of the
+selected device in a table. A point, and the settings of a device or the whole file, open in bottom
+drawers. On a narrow screen, such as a phone, a device list becomes a select.
 
 #### Devices
 
@@ -105,40 +104,40 @@ The table lists the device's points: its own points and the points it inherits f
 libraries, marked with the library. Its columns are:
 
 - **Point**: the id, with the data type and unit below it.
-- **Address**: where the point is read, in short: `holding 7`, `ns=2;s=Flow`, `1.3.6.1.2.1.1.3.0`.
 - **In Cumulocity**: what the point becomes: a measurement with its fragment and series, an alarm
   with its type and severity, an event, a parameter or a method.
-- **Data reporting**: how the value is read (*Subscription*, *Cyclic read* and the interval, or
-  *Received* for a pushed value) and what is sent (*Every reading*, *On change*, *Deadband 0.5 or
-  every 5 min*, *Mean, min, max per 10 s*).
-- **Last value**, on a gateway's tab: see [Last values](#last-values).
+- **Last value**, on a gateway's tab: see [Last values](#last-values). A table too narrow for it
+  leaves it out; the point's drawer shows it, too.
 
 The filters above the table count the points of each kind: Measurements, Alarms, Events,
-Parameters, Methods, and *Not sent* for points that become nothing. Search finds points by id,
-name and address. Select points to delete them: Delete asks first and removes them in one edit.
-Inherited points can't be selected; Override (in the panel) makes them the device's own.
+Parameters, Methods, and *Not sent* for points that become nothing. The table's title says what it
+shows, such as *All points · 24 in Pump01*, or *2 of 24* under a search. Search finds points by
+id, name and address.
+
+Select a row, or its **Edit**, to open the point. **Delete** asks first and removes the point.
+Select points with their checkboxes for the same on several at once: the bar above them has
+**Export**, which saves them as a list (see [Point lists](#point-lists)), **Delete**, and
+**Cancel**. Inherited points can be exported but not deleted: Delete leaves them in place and says
+so.
 
 **Add points** adds an empty point, or, for OPC UA, points from a namespace scan (see
-[Points from a namespace scan](#points-from-a-namespace-scan)). **Export** saves the points as a
-list (see [Point lists](#point-lists)).
+[Points from a namespace scan](#points-from-a-namespace-scan)).
 
-Select a row to open its point in the panel; the table narrows to the id and In Cumulocity while
-the panel is open. With the keyboard, tab to the points and press Enter: the up and down arrows
-move to the previous and next point, Enter again moves into the panel, and Escape closes it and
-returns to the points. A table too narrow for all its columns leaves out Last value first,
-then Data reporting, then Address.
+With the keyboard, tab to the points: the up and down arrows move from row to row, Enter opens the
+point, and Tab goes on to the row's checkbox, Edit and Delete.
 
-#### The point panel
+#### A point's drawer
 
-The panel's header shows the point's id, its device and address, arrows to the previous and next
-point, and Close. Its sections:
+The drawer's header shows the point's id, its device and address, and arrows to the previous and
+next point, in the table's order. On a gateway's tab, the point's last value stands below its
+cards. The sections:
 
 - **On the device**: the id, the address fields of the protocol, the data type, the unit and the
-  access. For OPC UA, **Browse** picks a node in a namespace file of the device's server, in a
-  bottom drawer: the newest file of the device's endpoint first, others on request. It sets the
-  point's address and data type, the unit when the point has none, and shows the type the server
-  reports next to the data type. Without a namespace file, Browse offers to upload one and, on the
-  tab of a gateway that can scan, to scan the device.
+  access. For OPC UA, **Browse** picks a node in a namespace file of the device's server, in place
+  of the sections: the newest file of the device's endpoint first, others on request. **Use node**
+  sets the point's address and data type, the unit when the point has none, and shows the type the
+  server reports next to the data type; **Back** changes nothing. Without a namespace file, Browse
+  offers to upload one and, on the tab of a gateway that can scan, to scan the device.
 - **In Cumulocity**: one card for each thing the point can become, with a switch. Each card writes
   the point's `meta` as the flows read it ([flows/README.md](../flows/README.md)), changing only
   the keys it sets:
@@ -156,13 +155,16 @@ point, and Close. Its sections:
 - **Data reporting**, for points with a value: *Read by* (Subscription or Cyclic read for OPC UA,
   the poll interval for the other protocols) with its interval, and *Transmit*: Every reading,
   On change (with a deadband, a minimum interval, a debounce and a heartbeat), or, in grouped
-  output, Every interval with the aggregates mean, min, max and last. The panel estimates how many
-  values a day that sends.
+  output, Every interval with the aggregates mean, min, max and last. The drawer estimates how
+  many values a day that sends.
 - **Advanced**: the name, the description, enabled, scaling (multiplier and offset), the Modbus
   byte and word order, and the keys the form has no field for, listed as "Also set, kept as is".
 
-An inherited point's panel is read-only and says which library it comes from. **Override** adds a
-point with the same id to the device, which patches the library's point: the fields you then set
+The arrows keep what you changed: going to another point writes the shown point's changes into the
+file, as **Apply** does. **Cancel** drops only the changes of the point shown.
+
+An inherited point is read-only, and the drawer says which library it comes from. **Override** adds
+a point with the same id to the device, which patches the library's point: the fields you then set
 are the device's own, the others stay the library's.
 
 #### Values in force
@@ -170,8 +172,7 @@ are the device's own, the others stay the library's.
 An empty field shows the value that applies instead, with where it comes from: *From the point*,
 *From pump-v2* (a library), *From the device*, *From the connector*, or *Default: 2 s*. The values
 resolve as the connectors resolve them (contract §5.3 and §5.5). A folded section opens by itself
-when a value inside it is set or has a problem, and stays open until you close the panel or
-drawer.
+when a value inside it is set or has a problem, and stays open until you close the drawer.
 
 A problem shows under its field, and is marked at the point's row, the device's tab or list entry,
 and the button that opens the drawer where the field is.
@@ -233,7 +234,7 @@ library Save as library creates.
 
 #### Point lists
 
-Paste a list and Export use the same columns: **Point**, **Address**, **Type**, **Unit**,
+Paste a list and **Export**, in the bar of a selection, use the same columns: **Point**, **Address**, **Type**, **Unit**,
 **Scale**, **In Cumulocity** and **Access**. Point and Address are needed; the other columns are
 optional and may come in any order, with headers in any case. Cells are separated by tabs, as a
 spreadsheet copies them, or the file is CSV with `,` or `;`. Lists work for Modbus, OPC UA and
@@ -255,14 +256,14 @@ parameter the connector can write.
 
 The preview checks every row and says why a row is left out, such as a missing type for OPC UA
 and SNMP, writing to an input register, or an id used twice. **Download template** gives the
-header and an example row for the protocol. **Export** writes the device's points with a comma, so
-a list goes to a spreadsheet and back unchanged; points a list can't hold, such as methods,
-Modbus bit fields and SNMP traps, are left out.
+header and an example row for the protocol. **Export** writes the selected points with a comma, so a
+list goes to a spreadsheet and back unchanged; for all of a device's points, select all rows
+first. Points a list can't hold, such as methods, Modbus bit fields and SNMP traps, are left out.
 
 #### Last values
 
 On a gateway's OT connectors tab, the points table shows each point's last value as Cumulocity
-holds it, and the panel shows it under In Cumulocity: a measurement's value and time, an alarm
+holds it, and the point's drawer shows it below its cards: a measurement's value and time, an alarm
 that stands with its severity and since when, the newest event, a parameter's value and a
 method's newest call. The values come from the child device thin-edge.io registers for each
 device, with the external ID `<gateway's c8y_Serial>:device:<device name>`, and follow the
@@ -344,7 +345,7 @@ reference names those entries first, because they cannot be saved again while th
 stays.
 
 In the editor, a library has a library name instead of a file name. Its form shows its points in
-the points table and the point panel, as a connector file shows a device's, without devices, a
+the points table and the point's drawer, as a connector file shows a device's, without devices, a
 connection line or last values. **Library settings**, a bottom drawer, hold the protocol and the
 `[library]` settings: device type, version, description, and for OPC UA the namespaces. The
 protocol and the name are fixed once the library is saved, because its type and its folder on
@@ -352,7 +353,7 @@ gateways name them.
 
 In a connector file, Device settings list each device's **Point libraries** in order: add a
 library from the ones available for the protocol, move it up or down, or remove it. The points
-table shows the points the device inherits, marked with their library; their panel is read-only.
+table shows the points the device inherits, marked with their library; their drawer is read-only.
 *Override* adds a point with the same id to the device, which patches the library's point; the
 device's own points that override one are marked. A device without its own type shows the type it
 inherits from its first library that declares one.
@@ -424,7 +425,7 @@ device's scan (one made from the same connector file first, then the newest; cho
 top) and the file you are editing as the target, unsaved changes included. If the device has no
 scan yet, scan it or upload a file from there. **Open in editor** brings you back with the points
 added; **Back to the editor** brings you back unchanged. To set the address of a single point,
-use **Browse** in its panel; to add a device with points from a scan, use
+use **Browse** in its drawer; to add a device with points from a scan, use
 [Add device](#add-device).
 
 ## The OT connectors tab
@@ -450,8 +451,8 @@ Selecting a file opens it in the pane, in the editor's **Form** and **TOML** vie
 editor's checks. Above them, the pane shows the file's status, path and service, and where its
 content came from, such as a repository entry. **Check data** opens the gateway's child devices,
 and **Sync from gateway** reads the file again; when a read fails, the pane shows the gateway's
-reason. **Changes** compares your changes with the gateway's file. **History** lists the
-file's snapshots: select one to see it, and **Load** it as a change.
+reason. **Changes** compares your changes with the gateway's file, with their number. **History**
+lists the file's snapshots: select one to see it, and **Load** it as a change.
 
 There is no *Get snapshot* step: the tab shows what Cumulocity already has, the file of the last
 successful send or the newest snapshot. It asks the gateway for a snapshot only for a selected
@@ -462,7 +463,15 @@ reads the gateway's file.
 
 Changes stay in your browser until you install or discard them, also over a reload. They are kept
 per tenant, user, gateway and file, and the pane says when the gateway's file changed since your
-change started. **Discard** drops a change. The pane's menu adds:
+change started. **Discard** drops them.
+
+A change is what you did to one point, to a device's settings or to the file's, however many keys
+it touches; a device added or removed is one change, and so is a new file. The number beside
+**Install** opens a list of the changes, by device and point. Until they are installed, the form
+marks them: a changed point has an orange edge in the table, and a card you switched on says
+**New** in the point's drawer.
+
+The pane's menu adds:
 
 - **Replace with repository entry**: pick one of the repository entries of the file's type, for
   the gateway's device type or for no device type. The list shows the newest first and loads more

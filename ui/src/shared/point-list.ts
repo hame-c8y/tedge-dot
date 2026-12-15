@@ -553,6 +553,11 @@ function csvCell(text: string): string {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+/** Whether a list can hold the point: Export leaves the others out. */
+export function canList(protocol: string, point: Config): boolean {
+  return point['enabled'] !== false && listAddress(protocol, point) !== undefined;
+}
+
 /**
  * CSV with a comma and a header, the same columns, so a list pasted back gives the same points.
  * In Cumulocity is the point's first kind; Scale is its transform's factor. Points a list cannot
@@ -562,10 +567,10 @@ function csvCell(text: string): string {
 export function exportPointList(protocol: string, rows: readonly { point: Config; kinds: readonly PointKind[] }[]): string {
   const lines = [LIST_COLUMNS.map(c => c.header)];
   for (const { point, kinds } of rows) {
-    const address = listAddress(protocol, point);
-    if (address === undefined || point['enabled'] === false) {
+    if (!canList(protocol, point)) {
       continue;
     }
+    const address = listAddress(protocol, point)!;
     const text = (value: unknown) => (typeof value === 'string' ? value : '');
     lines.push([
       String(point['id'] ?? ''),

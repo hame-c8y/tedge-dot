@@ -8,7 +8,7 @@
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
 import type { Draft } from './drafts';
-import { changeCount } from './line-diff';
+import { type FileChange, fileChanges } from './file-changes';
 import { missingOnGateway } from './missing-file';
 import { type ManagedFile, fileOfType } from './naming';
 
@@ -42,6 +42,8 @@ export interface GatewayInputs {
    * text, false also when the sent file can't be read. Absent while it is not known.
    */
   sameAsSent?: ReadonlyMap<string, boolean>;
+  /** The loaded text behind a content source. */
+  textOf?: (source: ContentSource) => string | undefined;
 }
 
 export type FileStatus =
@@ -61,8 +63,8 @@ export interface GatewayFile {
   file: ManagedFile;
   status: FileStatus;
   source?: ContentSource;
-  /** The number of places where the draft differs from the gateway's content. */
-  changes: number;
+  /** The places where the draft differs from the gateway's content, or its base while that isn't loaded. */
+  changes: readonly FileChange[];
   draft?: Draft;
 }
 
@@ -198,13 +200,13 @@ export function gatewayFiles(inputs: GatewayInputs): GatewayFile[] {
   }
   return files.sort(compareFiles).map(file => {
     const draft = inputs.drafts.get(file.type);
-    const changes = draft ? changeCount(draft.base, draft.text) : 0;
     if (!supported.has(file.type)) {
-      return { file, status: { kind: 'new' }, changes, draft };
+      return { file, status: { kind: 'new' }, changes: draft ? fileChanges(draft.base, draft.text) : [], draft };
     }
     const send = lastSend(inputs, file.type);
     const source = sourceOf(send, inputs.snapshots.get(file.type), inputs.sameAsSent?.get(file.type));
     const status = statusOf(file.type, inputs.operations, send, source);
+    const changes = draft ? fileChanges((source && inputs.textOf?.(source)) ?? draft.base, draft.text) : [];
     return { file, status, ...(source ? { source } : {}), changes, ...(draft ? { draft } : {}) };
   });
 }

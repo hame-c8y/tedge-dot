@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { IManagedObject, InventoryService } from '@c8y/client';
 import { AlertService, CoreModule, ModalService, Permissions, Status } from '@c8y/ngx-components';
@@ -6,11 +6,13 @@ import { gettext } from '@c8y/ngx-components/gettext';
 import { RepositoryService, RepositoryType } from '@c8y/ngx-components/repository/shared';
 import { BsDropdownModule } from 'ngx-bootstrap/dropdown';
 import { BsModalService } from 'ngx-bootstrap/modal';
+import { PopoverDirective } from 'ngx-bootstrap/popover';
 
 import { FileEditorComponent } from '../connectors/file-editor.component';
 import type { DeviceForFile } from '../connectors/connector-form.component';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import type { Draft } from '../shared/drafts';
+import { installedOf } from '../shared/file-changes';
 import { type FileCheckOptions, checkFile } from '../shared/file-checks';
 import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash, versionWarnings } from '../shared/gateway-checks';
 import type { GatewayFile } from '../shared/gateway-files';
@@ -38,7 +40,7 @@ type View = 'form' | 'toml' | 'changes' | 'history';
  */
 @Component({
   selector: 'tdot-file-pane',
-  imports: [CoreModule, RouterLink, BsDropdownModule, FileEditorComponent, DiffViewComponent],
+  imports: [CoreModule, RouterLink, BsDropdownModule, PopoverDirective, FileEditorComponent, DiffViewComponent],
   template: `
     @let f = file();
     <div class="card-header separator d-flex a-i-center gap-8 flex-wrap">
@@ -50,6 +52,9 @@ type View = 'form' | 'toml' | 'changes' | 'history';
           @for (v of views; track v.id) {
             <button type="button" class="btn btn-default" [class.active]="view() === v.id" [attr.aria-pressed]="view() === v.id" [disabled]="!editable()" (click)="show(v.id)">
               {{ v.label | translate }}
+              @if (v.id === 'changes' && f.changes.length) {
+                <span class="badge m-l-4">{{ f.changes.length }}</span>
+              }
             </button>
           }
         </div>
@@ -218,6 +223,7 @@ type View = 'form' | 'toml' | 'changes' | 'history';
                 [canAddEntries]="canAdd"
                 (pointsFromNamespace)="fromNamespace($event)"
                 [openDevice]="openDevice()"
+                [installed]="installed()"
                 (deviceForFile)="deviceForFile.emit($event)"
                 (libraryCreated)="files.addLibrary($event)"
               />
@@ -243,8 +249,49 @@ type View = 'form' | 'toml' | 'changes' | 'history';
     </div>
 
     <div class="card-footer separator d-flex a-i-center gap-8">
-      @if (f.changes) {
-        <span>{{ f.changes }} {{ (f.changes === 1 ? 'change' : 'changes') | translate }}</span>
+      @if (f.changes.length) {
+        <button
+          type="button"
+          class="btn btn-link btn-sm p-0"
+          aria-haspopup="dialog"
+          [attr.aria-expanded]="changesPopover.isOpen()"
+          [popover]="changeList"
+          [popoverTitle]="changesText()"
+          placement="top"
+          container="body"
+          [outsideClick]="true"
+          (onShown)="focusChanges()"
+          (keydown.escape)="changesPopover.hide()"
+          #changesPopover="bs-popover"
+          #changesButton
+        >
+          <i c8yIcon="pencil"></i> {{ changesText() }}
+        </button>
+        <!-- At the end of the page: it takes the focus, and Escape and Tab give it back. -->
+        <ng-template #changeList>
+          <div
+            class="tdot-changes"
+            role="dialog"
+            tabindex="-1"
+            [attr.aria-label]="changesText()"
+            (keydown.escape)="changesButton.focus(); changesPopover.hide()"
+            (keydown.tab)="changesButton.focus(); changesPopover.hide()"
+            (keydown.shift.tab)="changesButton.focus(); changesPopover.hide(); $event.preventDefault()"
+            #changesRegion
+          >
+            <ul class="list-unstyled m-b-8">
+              @for (c of f.changes; track c.id) {
+                <li class="m-b-8">
+                  <strong class="text-break-word">{{ c.title }}</strong>
+                  @for (d of c.details; track $index) {
+                    <div class="text-break-word">{{ d }}</div>
+                  }
+                </li>
+              }
+            </ul>
+            <p class="text-muted small m-b-0">{{ 'Not installed yet. The full diff is under Changes.' | translate }}</p>
+          </div>
+        </ng-template>
       }
       <div class="m-l-auto">
         @if (otherInstall(); as other) {
@@ -301,6 +348,12 @@ type View = 'form' | 'toml' | 'changes' | 'history';
           padding-right: 8px;
         }
       }
+      /* On the narrowest screens, the number is only beside Install, which stays in view there. */
+      @media (max-width: 359px) {
+        .btn-group-sm > .btn > .badge {
+          display: none !important; /* Codex's badge is !important, too. */
+        }
+      }
       .tdot-facts {
         display: flex;
         flex-wrap: wrap;
@@ -312,6 +365,11 @@ type View = 'form' | 'toml' | 'changes' | 'history';
         flex-wrap: wrap;
         column-gap: 32px;
         row-gap: 8px;
+      }
+      .tdot-changes {
+        max-height: 40vh;
+        overflow: auto;
+        outline: none;
       }
       .tdot-pre {
         max-height: var(--tdot-editor-height);
@@ -349,6 +407,12 @@ export class FilePaneComponent {
   readonly canAdd = canAddEntries(roles => this.permissions.hasAnyRole(roles));
   readonly stepLabel = stepLabel;
   readonly time = fullTime;
+
+  private readonly changesRegion = viewChild<ElementRef<HTMLElement>>('changesRegion');
+  readonly changesText = computed(() => {
+    const n = this.file().changes.length;
+    return `${n} ${n === 1 ? 'change' : 'changes'}`;
+  });
 
   readonly view = signal<View>('form');
   readonly text = signal('');
@@ -394,6 +458,8 @@ export class FilePaneComponent {
   readonly base = computed(() => this.file().draft?.base ?? this.gatewayText() ?? '');
   /** What Changes and Install compare the change with: the gateway's content now, else the base. */
   readonly before = computed(() => this.gatewayText() ?? this.base());
+  /** What the form marks as not installed yet: the differences from the gateway's content. A new file has no marks. */
+  readonly installed = computed(() => (this.file().draft?.isNew ? undefined : installedOf(this.before(), this.file().changes)));
   /** Whether there is something to edit: a draft, or the gateway's content. */
   readonly editable = computed(() => !!this.file().draft || this.gatewayText() !== undefined);
   readonly movedOn = computed(() => {
@@ -516,6 +582,10 @@ export class FilePaneComponent {
         }
       });
     });
+  }
+
+  focusChanges(): void {
+    setTimeout(() => this.changesRegion()?.nativeElement.focus({ preventScroll: true }));
   }
 
   show(view: View): void {

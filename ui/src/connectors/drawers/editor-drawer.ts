@@ -11,7 +11,7 @@ import { emitLibraryToml, sameConfig } from '../../shared/toml-write';
 import { FormState } from '../form-parts';
 
 // The editor's bottom drawers (design.md "Drawers"): Connector settings, Device settings, Library
-// settings, Add device and Browse. Each opens with BottomDrawerService, as the Codex describes, with
+// settings, Add device and a point's. Each opens with BottomDrawerService, as the Codex describes, with
 // what it needs in `initialState`, and gives its result back through `result`, which it resolves on
 // Apply; the editor then writes it as one edit. A click outside doesn't close a drawer. Escape does,
 // after asking when changes are not applied, unless a confirmation is open over it: then Escape
@@ -27,13 +27,20 @@ export abstract class EditorDrawer<R> {
   private settle!: (value: R | undefined) => void;
   /** Resolves on Apply with the drawer's result, on Cancel, Escape or navigation with undefined. */
   readonly result = new Promise<R | undefined>(resolve => (this.settle = resolve));
+  /** initialState: puts the focus back when the drawer closes, in place of the control that opened it. */
+  returnFocus?: () => void;
 
   constructor() {
     this.ref.onClosed$.subscribe(() => this.settle(undefined));
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     inject(DestroyRef).onDestroy(() => {
-      if (opener?.isConnected && (host.contains(document.activeElement) || document.activeElement === document.body)) {
+      if (!host.contains(document.activeElement) && document.activeElement !== document.body) {
+        return;
+      }
+      if (this.returnFocus) {
+        this.returnFocus();
+      } else if (opener?.isConnected) {
         opener.focus({ preventScroll: true });
       }
     });

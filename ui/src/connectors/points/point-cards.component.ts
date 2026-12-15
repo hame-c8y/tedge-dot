@@ -3,6 +3,7 @@ import { CoreModule } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
 import type { Config } from '../../generated/config-builder';
+import type { NewKinds } from '../../shared/file-changes';
 import { type PointContext, hintFor, measurementNamesInForce } from '../../shared/in-force';
 import {
   ALARM_SEVERITIES,
@@ -68,20 +69,28 @@ export function parseValues(text: string): (string | number | boolean)[] {
   imports: [CoreModule, FormInputComponent],
   template: `
     @if (isMethod()) {
-      <div class="card m-b-8"><div class="card-block p-8">
+      <div class="card m-b-8" [class.tdot-new]="added()?.kinds?.has('method')"><div class="card-block p-8">
         <i class="m-r-4" [c8yIcon]="kinds.method.icon"></i><strong>{{ 'Method' | translate }}</strong>
+        @if (added()?.kinds?.has('method')) {
+          <span class="tag tag--warning m-l-8">{{ 'New' | translate }}</span>
+        }
         <span class="text-muted m-l-8">{{ 'Called from Cumulocity' | translate }}</span>
       </div></div>
     } @else {
       <div class="row d-flex flex-wrap">
         <!-- Measurement -->
         <div [class]="measurement().on ? 'col-xs-12' : cardColumns">
-          <div class="card m-b-8"><div class="card-block p-8">
-            <label class="c8y-switch" [title]="measurement().available ? '' : ('Not a number or a boolean' | translate)">
-              <input type="checkbox" [checked]="measurement().on" [disabled]="readonly() || !measurement().available" (change)="setMeasurement({ on: $any($event.target).checked })" />
-              <span></span>
-              <span><i class="m-r-4" [c8yIcon]="kinds.measurement.icon"></i>{{ 'Measurement' | translate }}</span>
-            </label>
+          <div class="card m-b-8" [class.tdot-new]="added()?.kinds?.has('measurement')"><div class="card-block p-8">
+            <div class="d-flex a-i-center gap-8">
+              <label class="c8y-switch" [title]="measurement().available ? '' : ('Not a number or a boolean' | translate)">
+                <input type="checkbox" [checked]="measurement().on" [disabled]="readonly() || !measurement().available" (change)="setMeasurement({ on: $any($event.target).checked })" />
+                <span></span>
+                <span><i class="m-r-4" [c8yIcon]="kinds.measurement.icon"></i>{{ 'Measurement' | translate }}</span>
+              </label>
+              @if (added()?.kinds?.has('measurement')) {
+                <span class="tag tag--warning">{{ 'New' | translate }}</span>
+              }
+            </div>
             @if (measurement().on) {
               <div class="row d-flex flex-wrap m-t-8">
                 <tdot-input [label]="'Type' | translate" [value]="measurement().type" [placeholder]="names().type.value" [hint]="nameHint('type')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ type: $any($event) })" />
@@ -97,12 +106,17 @@ export function parseValues(text: string): (string | number | boolean)[] {
 
         <!-- Alarm -->
         <div [class]="alarms().length ? 'col-xs-12' : cardColumns">
-          <div class="card m-b-8"><div class="card-block p-8">
-            <label class="c8y-switch">
-              <input type="checkbox" [checked]="alarms().length > 0" [disabled]="readonly()" (change)="toggleAlarms($any($event.target).checked)" />
-              <span></span>
-              <span><i class="m-r-4" [c8yIcon]="kinds.alarm.icon"></i>{{ 'Alarm' | translate }}</span>
-            </label>
+          <div class="card m-b-8" [class.tdot-new]="isNew('alarm', alarms())"><div class="card-block p-8">
+            <div class="d-flex a-i-center gap-8">
+              <label class="c8y-switch">
+                <input type="checkbox" [checked]="alarms().length > 0" [disabled]="readonly()" (change)="toggleAlarms($any($event.target).checked)" />
+                <span></span>
+                <span><i class="m-r-4" [c8yIcon]="kinds.alarm.icon"></i>{{ 'Alarm' | translate }}</span>
+              </label>
+              @if (isNew('alarm', alarms())) {
+                <span class="tag tag--warning">{{ 'New' | translate }}</span>
+              }
+            </div>
             @for (a of alarms(); track $index; let i = $index) {
               <div class="row d-flex flex-wrap m-t-8" [class.separator-top]="i > 0">
                 <tdot-input [label]="'When' | translate" kind="choice" [options]="alarmWhen" [value]="a.when.op" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: withOp(a.when, $any($event)) })" />
@@ -121,9 +135,14 @@ export function parseValues(text: string): (string | number | boolean)[] {
                 <tdot-input [label]="'Severity' | translate" kind="choice" [options]="severities" [value]="a.severity" [placeholder]="alarmDefault().severity" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { severity: $any($event) })" />
                 <tdot-input [label]="'Text' | translate" [value]="a.text" [placeholder]="alarmDefault().text" [readonly]="readonly()" columns="col-xs-12 col-sm-8" (valueChange)="setAlarm(i, { text: $any($event) })" />
                 <tdot-input [label]="'Type' | translate" [value]="a.type" [placeholder]="alarmDefault().type" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { type: $any($event) })" />
-                @if (alarms().length > 1 && !readonly()) {
+                @if (alarms().length > 1) {
                   <div class="col-xs-12">
-                    <button type="button" class="btn btn-link btn-xs text-danger p-l-0" (click)="removeAlarm(i)">{{ 'Remove alarm' | translate }}</button>
+                    @if (isNew('alarm', alarms(), a)) {
+                      <span class="tag tag--warning m-r-8">{{ 'New' | translate }}</span>
+                    }
+                    @if (!readonly()) {
+                      <button type="button" class="btn btn-link btn-xs text-danger p-l-0" (click)="removeAlarm(i)">{{ 'Remove alarm' | translate }}</button>
+                    }
                   </div>
                 }
               </div>
@@ -140,12 +159,17 @@ export function parseValues(text: string): (string | number | boolean)[] {
 
         <!-- Event -->
         <div [class]="events().length ? 'col-xs-12' : cardColumns">
-          <div class="card m-b-8"><div class="card-block p-8">
-            <label class="c8y-switch">
-              <input type="checkbox" [checked]="events().length > 0" [disabled]="readonly()" (change)="toggleEvents($any($event.target).checked)" />
-              <span></span>
-              <span><i class="m-r-4" [c8yIcon]="kinds.event.icon"></i>{{ 'Event' | translate }}</span>
-            </label>
+          <div class="card m-b-8" [class.tdot-new]="isNew('event', events())"><div class="card-block p-8">
+            <div class="d-flex a-i-center gap-8">
+              <label class="c8y-switch">
+                <input type="checkbox" [checked]="events().length > 0" [disabled]="readonly()" (change)="toggleEvents($any($event.target).checked)" />
+                <span></span>
+                <span><i class="m-r-4" [c8yIcon]="kinds.event.icon"></i>{{ 'Event' | translate }}</span>
+              </label>
+              @if (isNew('event', events())) {
+                <span class="tag tag--warning">{{ 'New' | translate }}</span>
+              }
+            </div>
             @for (e of events(); track $index; let i = $index) {
               <div class="row d-flex flex-wrap m-t-8" [class.separator-top]="i > 0">
                 <tdot-input [label]="'When' | translate" kind="choice" [options]="eventWhen" [value]="e.when?.op ?? 'change'" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEventWhen(i, $any($event))" />
@@ -165,6 +189,11 @@ export function parseValues(text: string): (string | number | boolean)[] {
                     <span>{{ 'Every sample' | translate }}</span>
                   </label>
                 </div>
+                @if (events().length > 1 && isNew('event', events(), e)) {
+                  <div class="col-xs-12">
+                    <span class="tag tag--warning">{{ 'New' | translate }}</span>
+                  </div>
+                }
               </div>
             }
           </div></div>
@@ -172,12 +201,17 @@ export function parseValues(text: string): (string | number | boolean)[] {
 
         <!-- Parameter -->
         <div [class]="parameter().on ? 'col-xs-12' : cardColumns">
-          <div class="card m-b-8"><div class="card-block p-8">
-            <label class="c8y-switch">
-              <input type="checkbox" [checked]="parameter().on" [disabled]="readonly()" (change)="setParameter({ on: $any($event.target).checked })" />
-              <span></span>
-              <span><i class="m-r-4" [c8yIcon]="kinds.parameter.icon"></i>{{ 'Parameter' | translate }}</span>
-            </label>
+          <div class="card m-b-8" [class.tdot-new]="added()?.kinds?.has('parameter')"><div class="card-block p-8">
+            <div class="d-flex a-i-center gap-8">
+              <label class="c8y-switch">
+                <input type="checkbox" [checked]="parameter().on" [disabled]="readonly()" (change)="setParameter({ on: $any($event.target).checked })" />
+                <span></span>
+                <span><i class="m-r-4" [c8yIcon]="kinds.parameter.icon"></i>{{ 'Parameter' | translate }}</span>
+              </label>
+              @if (added()?.kinds?.has('parameter')) {
+                <span class="tag tag--warning">{{ 'New' | translate }}</span>
+              }
+            </div>
             @if (parameter().on) {
               <div class="row d-flex flex-wrap m-t-8">
                 <tdot-input [label]="'Set' | translate" [value]="listText(parameter().set)" [placeholder]="sets()[0]" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ set: $any($event) })" />
@@ -191,10 +225,18 @@ export function parseValues(text: string): (string | number | boolean)[] {
       </div>
     }
   `,
+  // Not installed yet: the warning color of a changed row in the table.
+  styles: [
+    `
+      .tdot-new {
+        box-shadow: inset 3px 0 0 var(--c8y-palette-status-warning), 0 0 0 1px var(--c8y-palette-status-warning);
+      }
+    `,
+  ],
 })
 export class PointCardsComponent {
   readonly state = inject(FormState);
-  /** The point's path, as the panel's state knows it. */
+  /** The point's path, as the drawer's state knows it. */
   readonly base = input.required<string>();
   /** The point as the device gets it, its library point merged in. */
   readonly point = input.required<Config>();
@@ -202,6 +244,8 @@ export class PointCardsComponent {
   readonly protocol = input('');
   readonly deviceType = input<string>();
   readonly readonly = input(false);
+  /** The kinds, alarms and events that are not installed yet: their cards say New. */
+  readonly added = input<NewKinds>();
 
   readonly kinds = KINDS;
   readonly cardColumns = CARD_COLUMNS;
@@ -230,6 +274,20 @@ export class PointCardsComponent {
 
   private write(point: Config): void {
     this.state.set(this.base(), point);
+  }
+
+  /**
+   * Whether the Alarm or Event card says New: its kind is not installed, or its only alarm or
+   * event isn't. With `one`, one of several: that one isn't, while the card doesn't say it for all.
+   */
+  isNew(kind: 'alarm' | 'event', all: readonly (AlarmSpec | EventSpec)[], one?: AlarmSpec | EventSpec): boolean {
+    const added = this.added();
+    if (!added) {
+      return false;
+    }
+    const types = kind === 'alarm' ? added.alarms : added.events;
+    const card = added.kinds.has(kind) || (all.length === 1 && types.size > 0);
+    return one ? !card && types.has(one.type ?? (kind === 'alarm' ? this.alarmDefault() : this.eventDefault()).type) : card;
   }
 
   nameHint(key: 'type' | 'fragment' | 'series'): string | undefined {

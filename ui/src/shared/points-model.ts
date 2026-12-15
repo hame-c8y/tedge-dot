@@ -263,10 +263,14 @@ export function kindCounts(rows: readonly PointRow[]): Record<KindFilter, number
   return counts;
 }
 
-/** Case-insensitive match of id, name and address. */
+/** What the search looks in: id, name and address, on lines of their own so that no text spans two. */
+export function searchText(row: Pick<PointRow, 'id' | 'name' | 'address'>): string {
+  return [row.id, row.name, row.address].filter(Boolean).join('\n');
+}
+
+/** Whether the grid's search shows the row: its text contains `term`, whatever the case. */
 export function matchesSearch(row: PointRow, term: string): boolean {
-  const t = term.trim().toLowerCase();
-  return !t || [row.id, row.name, row.address].some(text => typeof text === 'string' && text.toLowerCase().includes(t));
+  return searchText(row).toLowerCase().includes(term.toLowerCase());
 }
 
 /** The rows of `kind` (all for undefined, Not sent for `none`) that match the search. */
@@ -277,6 +281,24 @@ export function filterRows(rows: readonly PointRow[], kind: KindFilter | undefin
 }
 
 // --- edits ------------------------------------------------------------------------------------
+
+/** The most points a confirmation names; the others it counts. */
+const NAMED = 8;
+
+/** The ids as a list: "a", "a and b", "a, b and 3 more". */
+function listed(rows: readonly PointRow[]): string {
+  const names = rows.slice(0, rows.length > NAMED ? NAMED : undefined).map(r => r.id || 'a point without an id');
+  const last = rows.length > names.length ? `${rows.length - names.length} more` : names.pop()!;
+  return names.length ? `${names.join(', ')} and ${last}` : last;
+}
+
+/** What Delete says before it removes the own points among `rows` from `place`; inherited ones stay. */
+export function removalText(rows: readonly PointRow[], place: string): string {
+  const own = rows.filter(r => !r.inherited);
+  const inherited = rows.filter(r => r.inherited);
+  const leave = `${listed(own)} ${own.length === 1 ? 'leaves' : 'leave'} ${place}.`;
+  return inherited.length ? `${leave} ${listed(inherited)} ${inherited.length === 1 ? 'stays' : 'stay'}, from a library.` : leave;
+}
 
 /** `table` without the points at `indexes`, in one edit; without points it loses its `point` key. */
 function withoutPointsOf(table: Config, indexes: readonly number[]): Config {

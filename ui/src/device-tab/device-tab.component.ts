@@ -74,7 +74,7 @@ import { statusLabel } from './labels';
                   >
                     <c8y-li-icon [icon]="group.icon" [status]="f.status.kind === 'failed' || f.status.kind === 'missing' ? 'status warning' : undefined"></c8y-li-icon>
                     <c8y-li-body>
-                      <div class="text-truncate" [class.text-bold]="f.changes > 0">{{ f.file.name }}.toml</div>
+                      <div class="text-truncate" [class.text-bold]="f.changes.length > 0">{{ f.file.name }}.toml</div>
                       <div class="small text-muted text-truncate">
                         @if (protocolOf(f); as p) {
                           {{ p }} ·
@@ -273,7 +273,7 @@ export class DeviceTabComponent implements OnInit {
   }
 
   listStatus(f: GatewayFile): string {
-    return f.changes > 0 && f.status.kind !== 'installing' ? `${f.changes} ${f.changes === 1 ? 'change' : 'changes'}` : statusLabel(f.status);
+    return f.changes.length && f.status.kind !== 'installing' ? `${f.changes.length} ${f.changes.length === 1 ? 'change' : 'changes'}` : statusLabel(f.status);
   }
 
   /** Points from a namespace scan come back as a change to the file of `type`. */

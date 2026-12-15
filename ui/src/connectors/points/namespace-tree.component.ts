@@ -6,7 +6,7 @@ import { type Selection, checkState, pointKeysTaken, toggleNode } from '../../sh
 
 /**
  * A namespace file's tree, searchable. In `pick` mode a node with points is picked, as Browse in
- * the point panel does; in `check` mode nodes are ticked, as Add device's Browse server does, with
+ * a point's drawer does; in `check` mode nodes are ticked, as Add device's Browse server does, with
  * the namespace picker's selection rules.
  */
 @Component({

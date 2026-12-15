@@ -25,11 +25,18 @@ What a point becomes in Cumulocity is decided by the flows from the point's `met
 connector device has the external ID `<gateway's c8y_Serial>:device:<name>`, which the namespace
 scan already relies on.
 
+Reworked on 15 December 2026: in the first build, a point opened in a panel beside a table of five
+columns. The user's review replaced the panel with a bottom drawer, made the table slimmer, moved
+Export into the grid's selection bar and asked for a list of the changes not installed yet. This
+design describes the rework; tasks 3.2, 3.3, 7.1, 9.2, 9.3, 10.1 and 10.2 describe the panel as
+built, and sections 11 to 14 of the tasks replace it.
+
 ## Goals and non-goals
 
-Goals: points first, with what each becomes in Cumulocity in plain fields; settings in bottom
-drawers; the values in force where a field is empty; a short way to add a device; the last values
-from Cumulocity next to each point; one editor for both hosts; text-preserving writes as today.
+Goals: points first, with what each becomes in Cumulocity in plain fields; points and settings in
+bottom drawers; the values in force where a field is empty; a short way to add a device; the last
+values from Cumulocity next to each point; one editor for both hosts; text-preserving writes as
+today.
 
 Non-goals: Data Preparation and anything that uses AI (hame-c8y/tedge-dot#14); points from a
 document; pasting points into a device that exists; changing several points at once other than
@@ -44,24 +51,75 @@ user decided this on 14 December 2026.
 
 The form of a connector file has, from top to bottom: the device tabs, or from six devices on a
 device list on the left; the selected device's line (where it connects, its type, the time of its
-newest data, Edit); and the points table, with the panel of the selected point on its right. A
-toolbar above the devices holds Connector settings, in both hosts. A file without devices shows
-only Add device. Five as the limit for tabs is the UX review's decision: a few tabs show every
-device at once, and a list scales to many devices and has room for each one's state.
+newest data, Edit); a toolbar with the kind filters and Add points; and the points table over the
+full width, whose own header holds its title and the search. A point opens in a bottom drawer over
+all of it (see "The point's drawer"). A toolbar above the devices holds Connector settings, in both
+hosts. A file without devices shows only Add device. Five as the limit for tabs is the UX review's
+decision: a few tabs show every device at once, and a list scales to many devices and has room for
+each one's state.
+
+### Points table
+
+The table shows Point, In Cumulocity and, with a gateway, Last value: which point it is, what it
+becomes, and whether it arrives. Under Management it has the first two. Address and Data reporting
+are set once and read in the point's drawer, so they are no columns; the user decided on 15 December
+2026 not to offer them as added columns in the first version either. The data type and the unit
+stand below the point's id, as in the build; the spec's earlier text had the name there, which the
+drawer's Advanced fold holds and the search finds.
+
+The header, the rows and the selection use what `c8y-data-grid` of SDK 1025.12 has:
+
+- **The search** is the grid's own, on the right of its header, in place of the toolbar's. It shows
+  without `serverSideDataCallback` and matches its text in the values of the columns' paths. The
+  table has one path, on the Point column, whose value becomes a text of the point's id, name and
+  address. So the search finds the address and the name, which have no column, and nothing else. The
+  grid searches half a second after the last key, or at once on Enter, and gives the text out
+  through `onBeforeSearch`. The table keeps that text and applies the same match to its rows, as the
+  title's count, the current row's place and the neighbours in a point's drawer need the rows that
+  show. `filterRows` follows the grid's match for this: it ignores case, but no longer spaces at the
+  ends.
+- **The title** is the grid's `title`, a plain text: All points · 24 in Pump01. So the count stands
+  in the size of the title, where the screen has it smaller and gray. The grid's own count, x of y
+  items, comes only with the label No filters and a help button, and a control in the header has its
+  place on the right, away from the title. The text is translated as a whole with the number and the
+  device in it. With a search it reads 2 of 24, as All points and 2 alone would contradict each
+  other. A device without a name is Device 2, as in the select.
+- **Row actions** are `actionControls` of the built-in types Edit and Delete. The grid draws Delete
+  with Codex's `showOnHover`: from 1200 pixels on, it shows while the row is hovered or the button
+  has the focus, and below that always, so it doesn't depend on a pointer that can hover. `showIf`
+  leaves Delete out of inherited rows. The pencil replaces the chevron at the end of a row, and a
+  click anywhere else in the row, except on the checkbox, opens the point as well.
+- **The selection bar** is the grid's own, with `bulkActionControls` of the built-in types Export
+  and Delete, and its Cancel. `showIf` hides Delete while only inherited points are selected, and
+  Export while a list can hold none of the selected points: from three methods it would write a file
+  with only a header. To export a whole device, the user selects all rows first. The bar lies over
+  the header and leaves the title and the search in the page below it, so they come back unchanged
+  when the selection ends.
+- **Confirmations** name the points. The build says only how many leave the device.
+- **Pages** hold 100 points. The grid's pager shows only above that, as the title has the number.
+
+The grid keeps its selection as row keys, and the keys of own points are their positions
+(`own:<index>`), as ids can be missing or double while a file is edited. The same keys exist in the
+next device, and after a Delete they stand for other points. So the table clears the selection
+when another device is shown and after every Delete, also one from a row. The build clears it only
+after the bar's Delete, so points selected in one device are still selected, by position, in the
+next.
 
 ### Small screens
 
-The form measures its own width, so it behaves the same on the tab and under Management. Under
-600 pixels, a panel beside the table or the 260-pixel device list leaves neither enough room: the
-table's two narrow columns need about 300 pixels and the panel's fields as much again. There the
-panel takes the table's place, hiding the table rather than removing it so its filters, search and
-selection stay, and the device list becomes a select with Add device beside it. Opening a point
-scrolls to the panel; closing it scrolls back to the point's row.
+The form measures its own width, so it behaves the same on the tab and under Management. Under 640
+pixels, the 260-pixel device list leaves the table too little room, and becomes a select with Add
+device beside it. Point, In Cumulocity and the rows' actions take 352 pixels. A point needs no rule
+of its own: its drawer spans the content area at any width. From 992 pixels it has two columns;
+below, one, in the order the columns have in the page, so that the order of the fields, of the Tab
+key and of a screen reader is the same at any width.
 
-A table narrower than its columns' minimums leaves out Last value first, then Data reporting, then
-Address: the address identifies the point on the device and stays longest, and the last value is
-also on the device's own tabs. Point and In Cumulocity always show. The kind filters wrap rather
-than overflow; they turn to icons before they wrap, as before.
+A table narrower than its columns' minimums leaves out Last value, which is also on the device's own
+tabs and in the point's drawer. Point, In Cumulocity and the row's actions always show. The kind
+filters wrap rather than overflow; they turn to icons before they wrap, as before. On a phone, Codex
+wraps the grid's header, with the search below the title. The bar of a selection lies over that
+header and wraps too, its number above its actions, or its Cancel would be cut off. Below 992
+pixels, Codex stacks a row's cells, so the row and not its cells carries the mark of a change.
 
 On the gateway tab the file list and the pane sit side by side from 992 pixels (Codex's md), the
 list a third of the width but at most 360 pixels, so a wide screen goes to the editor. Below 992
@@ -78,10 +136,10 @@ gateway; the editor page passes none. Everything that needs a gateway (last valu
 and scans) is shown only with one. The namespace picker's handback (`PickerContextService`,
 `PendingFileService`) and the pane's drafts (`DraftStore`) stay as they are.
 
-The new components are the device tabs and device list, the device line, the points table, the point
-panel with its cards, and the drawers: Connector settings, Device settings, Library settings, Add
-device and the namespace tree of Browse. The logic they need goes into plain modules, each with Jest
-tests:
+The new components are the device tabs and device list, the device line, the points table, and the
+drawers: the point with its cards, Connector settings, Device settings, Library settings and Add
+device. The namespace tree is a part that the point's drawer and Add device share. The logic they
+need goes into plain modules, each with Jest tests:
 
 | Module | Holds |
 | --- | --- |
@@ -93,20 +151,21 @@ tests:
 | `suggest.ts` | The rules that suggest what a point from a scan or a list becomes |
 | `last-values.ts` | The requests for a device's last values, matching them to points, realtime updates |
 | `add-device.ts` | The device table built from the three steps, target choices, Save as library |
+| `layout.ts` | Whether Last value fits the table's width, and the width from which the device list shows |
+| `file-changes.ts` | The changes between two versions of a file by device and point, in a few words each, and their number |
 
 ### Writes keep the file's layout
 
-Every change goes through `FormState.set` and `writeKeepingLayout`, as today. A panel field writes
-when it changes. A drawer works on a copy of the config, and Apply writes the copy as one edit, so
-one Apply is one change in the Changes view and one step of undo in the TOML view. Delete of
-several points, Delete device and Add are one edit each. A new device is a new table, which
-`writeKeepingLayout` appends at the end of the file; a new point is appended at the end of its
-device, as today. When the edit cannot keep the layout, the editor asks before it rewrites the
-file, as today.
+Every change goes through `FormState.set` and `writeKeepingLayout`, as today. Every drawer works on
+a copy of the config, and Apply writes the copy as one edit, so one Apply is one step of undo in the
+TOML view. Delete of several points, Delete device and Add are one edit each. A new device is a new
+table, which `writeKeepingLayout` appends at the end of the file; a new point is appended at the end
+of its device, as today. When the edit cannot keep the layout, the editor asks before it rewrites
+the file, as today.
 
 ### What a point becomes in Cumulocity
 
-The panel reads the kinds from the point and writes only the keys a card sets:
+The point's drawer reads the kinds from the point and writes only the keys a card sets:
 
 | Card | On when | Writes |
 | --- | --- | --- |
@@ -138,7 +197,7 @@ is no `report` policy in force; On change is `report.on_change = true` with `dea
 `min_interval` and `debounce`; the heartbeat is `max_interval` in both. Every interval, in grouped
 output only, is `grouping = { every = …, aggregate = … }` with `by = "sample"` implied. As the
 connectors refuse a point whose effective policy has both an aggregate and a report policy, the
-panel writes an off value (`"0"`, `false`, `0`) for each `report` key the point inherits when the
+drawer writes an off value (`"0"`, `false`, `0`) for each `report` key the point inherits when the
 user chooses aggregates, and removes those off values when the user leaves aggregates. Values a day
 are 86,400 s divided by the shortest interval that bounds the choice (the sampling or poll
 interval, `min_interval`, or `every`), times the number of aggregates; a heartbeat adds nothing to
@@ -156,36 +215,120 @@ under the field names: From the device, From the connector, From `<library>`, or
 single output, the measurement names come from the gateway's `ot-measurement` settings, which the
 editor cannot see: the placeholders show the flow's defaults and the hint says so.
 
-An Advanced fold opens when the panel or drawer opens if a key inside it is set or has a problem.
-Its open state then belongs to the user until the panel or drawer closes, so fixing a problem
+An Advanced fold opens when its drawer opens if a key inside it is set or has a problem. Its open
+state then belongs to the user until the drawer closes or shows another point, so fixing a problem
 doesn't close it under the cursor.
+
+### The point's drawer
+
+The drawer gives a point the room the panel lacked: *On the device*, *Data reporting* and
+*Advanced* on the left, the cards of *In Cumulocity* on the right, with the last value below them.
+It opens the same way for a click on the row, for Edit and for Enter, and at every width, so there
+is one way to edit a point. The id and the access stay in On the device; the screens show the
+address, the data type and the unit.
+
+It builds on the frame and the working copy of the settings drawers (`SettingsDrawer`): a copy of
+the file's config with its own `FormState`, the path of the point in it, and the host's checks as
+the user types. Override and Browse change the copy, so Cancel takes them back too. The last values
+come as a signal, so they stay live while the drawer is open.
+
+**Previous and next.** The arrows follow the rows the table showed when the drawer opened. The list
+of keys is taken then, so a change that takes the point out of the filter, such as switching its
+alarm off under the filter Alarms, doesn't move the neighbours. If the shown point has changes,
+going to another one writes them first as one edit, as Apply does, and the drawer takes a new copy
+of the file. When that edit would rewrite the file, the editor asks, as for every edit; if the user
+keeps the file, the drawer stays on the point with its changes. For this the drawer gets a function
+from the form that writes an edit and says whether it went in; today
+`FileEditorComponent.onFormChange` doesn't say so. An overridden point changes its key from `lib:…`
+to `own:…`, and the list follows.
+
+**Browse** would open a drawer over the point's drawer, and no drawer opens over another. The
+content of `BrowseDrawerComponent` becomes a view of the point's drawer instead, in place of the two
+columns and with Back and Use node in the footer, as the Points step of Add device holds the same
+tree. The tree needs the full width, and beside the fields it would leave them too little. Use node
+puts the address, and the data type and unit as today, into the copy. Escape goes back to the point.
+Scan and the upload of a namespace file stay dialogs over the drawer, as the tab's other dialogs do.
+
+**Add point** opens the drawer on a copy that has the new point at its end, with the template and
+the free id of `addPoint`. Nothing is in the file before Apply, so Cancel leaves nothing behind. The
+point isn't in the table yet, so the drawer shows no arrows. Escape asks only when the user changed
+something after the point was added to the copy.
 
 ### Drawers
 
-Connector settings, Device settings, Library settings, Add device and the namespace tree of
-Browse open with `BottomDrawerService.openDrawer` from `@c8y/ngx-components`, which the plugin's
-SDK 1025.12 has. The Codex offers the bottom drawer as the alternative to a modal when the content
-needs more room; it slides up over the view and spans the content area, so these editors need no
-width of their own. Each drawer component uses the Codex's markup: a `card-header` with the title,
-which carries `id="drawerTitle"`, an `inner-scroll` body, and a `card-footer` with the buttons,
-centered as in the Codex example. In the settings drawers, each section's title and description
-sit on the left of its fields, as the research page draws them. Delete device sits at the end of
-Device settings, as the centered footer holds only Cancel and Apply. The research page draws the
-drawers of Connector settings, Device settings and Add device; Library settings and the Browse
-tree follow the same pattern, as the user confirmed on 14 December 2026.
+The point, Connector settings, Device settings, Library settings and Add device open with
+`BottomDrawerService.openDrawer` from `@c8y/ngx-components`, which the plugin's SDK 1025.12 has. The
+Codex offers the bottom drawer as the alternative to a modal when the content needs more room; it
+slides up over the view and spans the content area, so these editors need no width of their own.
+Each drawer component uses the Codex's markup: a `card-header` with the title, which carries
+`id="drawerTitle"`, an `inner-scroll` body, and a `card-footer` with the buttons, centered as in the
+Codex example. In the settings drawers, each section's title and description sit on the left of its
+fields, as the research page draws them. Delete device sits at the end of Device settings, as the
+centered footer holds only Cancel and Apply. The research page draws the drawers of a point,
+Connector settings, Device settings and Add device; Library settings follow the same pattern, as the
+user confirmed on 14 December 2026.
 
 The editor opens a drawer with the working copy in `initialState` and gets the result back as the
 Codex example does, through a promise the drawer resolves on Apply; it then writes the copy as one
-edit. The drawers open with `disableClickOutside: true`, so a click outside neither closes a
-drawer nor reaches the editor behind it, and with `closeOnEscape: false`: the drawer handles
-Escape itself, as the Codex describes for drawers with side effects, and asks before it drops
-changes that are not applied. Cancel drops them without asking. Navigating away closes the drawer,
-the service's default. Add device shows the namespace tree inside its Points step, so no drawer
-opens over another.
+edit. The point's drawer can write more than once, when the user goes from point to point. The
+drawers open with `disableClickOutside: true`, so a click outside neither closes a drawer nor
+reaches the editor behind it, and with `closeOnEscape: false`: the drawer handles Escape itself, as
+the Codex describes for drawers with side effects, and asks before it drops changes that are not
+applied. Cancel drops them without asking. Navigating away closes the drawer, the service's default.
+Add device shows the namespace tree inside its Points step and a point shows it in place of its
+sections, so no drawer opens over another.
 
 The drawers check their copy with the host's checks as the user types and show errors at the
 fields. Apply is always enabled, and the errors it carries stay at the fields and at the button
 that opens the drawer, as they block Save and Install anyway.
+
+### Changes not installed yet
+
+The pane's footer counts the changes today with `changeCount` of `line-diff.ts`: runs of changed
+lines. A list by point can't match that number. One point changed in two places of the file counts
+as two, and two neighbouring points can count as one. The number and the list get one source,
+`file-changes.ts`, which compares the two versions as parsed configs and returns one entry for each
+place that differs: a point, a device's settings, the settings of the file (`[connector]`,
+`[mqtt]`, `[connection]`) or library. The number is the count of entries, in the pane, in the tab's
+list of files and in the popover's title. An entry is a place and not a single key, so the number
+doesn't grow while a user works on one alarm, and three points changed are three changes.
+
+- A device added or removed is one entry, with its number of points, and its points have none. The
+  points it gets from a library are named by the library, as their number isn't in the file. A file
+  that isn't on the gateway yet is one entry as well.
+- Devices match by name, then by address. Points match by id, then by address, as
+  `measurement-changes.ts` matches them; a renamed one says what its name was.
+- The words come from what the form shows: Alarm bearingHot added, with its condition and severity;
+  Unit °C, was K; Cyclic read every 2 s. A key the form has no field for shows its name. A password,
+  token or community shows as changed, without a value, as the Changes view masks it.
+- When the configs are equal but the text isn't, the one entry says Comments or layout. When a
+  version can't be parsed, such as during an edit in the TOML view, the one entry says so. A comment
+  changed next to other changes has no entry; the full diff is under Changes.
+
+`changeCount` goes, and with it `line-diff.ts`, which nothing else uses. A change is compared with
+what the gateway has now, as in the Changes view, or with the content it started from while that
+isn't loaded. Comparing parses both versions, so the result is kept per draft until its text
+changes.
+
+The number is a button that opens an ngx-bootstrap popover on click, `container="body"`, above the
+footer. It doesn't open on hover: on the way to Install it would cover the table, and a touch screen
+or a keyboard has no hover. A click outside or Escape closes it. A long list scrolls inside. It ends
+with Not installed yet. The full diff is under Changes. The editor under Management has no such
+number, as it saves instead of installing.
+
+The same entries also give the number on the Changes button, the mark on the rows of changed points
+and New on a card, so the four always agree. The pane passes the installed file's config and the
+entries to the form. A card is New while the installed point doesn't have its kind, also after the
+drawer was closed and opened again; with several alarms or events, the one with a type that isn't
+installed. The drawer compares its copy, so New shows as soon as a card is switched on. All cards of
+a new point are New, but the points of an added device or a new file carry no mark and no New: the
+device or the file is the change, and marks on every row would say nothing. A row's mark is an
+orange edge and tint with words for a screen reader, Not installed yet; a card that is New has the
+tag and an orange frame. Under Management, there are no marks.
+
+The grid's own color for the row clicked last would cover the mark, so it is off. On a screen
+narrower than 360 pixels, the number on the Changes button gives way, as the view's buttons would
+push the pane's menu off the screen; the button beside Install is pinned and shows it there.
 
 ### Confirmations stay modals
 
@@ -233,7 +376,8 @@ at most six devices at a time.
 A point's measurement is matched by the fragment and series in force; when the gateway renames
 measurements in single output, the match falls back to a series named as the point's id in any
 fragment, then shows nothing. Alarms and events match by type in force, parameters by set and key
-in force, and methods by `c8y_CallMethod.point`.
+in force, and methods by `c8y_CallMethod.point`. The point's drawer shows the same values below the
+cards, also where the table is too narrow for Last value.
 
 ### Add device
 
@@ -269,48 +413,72 @@ for every referenced repository library the gateway doesn't support.
 
 ### Pasted lists
 
-The parser takes tab-separated cells or CSV with `,` or `;`, picked from the header row, with
-quotes as RFC 4180 has them. Headers match case-insensitively. Modbus register numbers of five
-digits map 0xxxx to coils, 1xxxx to discrete inputs, 3xxxx to input and 4xxxx to holding
-registers, each minus 1; six digits work the same way with the larger range. A table and a
-0-based address are taken as they are. Scale becomes `transform.multiplier`. Export writes the
-same columns with a comma, so a list goes to a spreadsheet and back unchanged; Download template
-writes the header row and one example row for the protocol.
+The parser takes tab-separated cells or CSV with `,` or `;`, picked from the header row, with quotes
+as RFC 4180 has them. Headers match case-insensitively. Modbus register numbers of five digits map
+0xxxx to coils, 1xxxx to discrete inputs, 3xxxx to input and 4xxxx to holding registers, each minus
+1; six digits work the same way with the larger range. A table and a 0-based address are taken as
+they are. Scale becomes `transform.multiplier`. Export writes the selected points, in the table's
+order and not in the order they were selected, in the same columns with a comma, so a list goes to a
+spreadsheet and back unchanged; Download template writes the header row and one example row for the
+protocol.
 
 ### Libraries in the editor
 
-A library's form is the points table and the point panel without devices, the device line or
+A library's form is the points table and the point's drawer without devices, the device line or
 last values, with Library settings (protocol, device type, version, description, namespaces) in
-the header. In a connector file, inherited points are rows marked with their library, read-only in
-the panel, with Override, which copies the point into the device with the same id. The read-only
-table "From point libraries" goes.
+the header. In a connector file, inherited points are rows marked with their library. Edit opens
+them read-only in the drawer, with Override, which adds a point with the same id to the copy and
+makes the fields editable: what the user then sets is the device's own, the rest stays the
+library's. The read-only table "From point libraries" goes.
 
 ### Keyboard and screen text
 
-Up and down in the table move the selection and the panel; Enter opens the panel; Escape closes the
-panel, and in a drawer works as "Drawers" says. The rows are one tab stop, the grid's container:
-the Codex data grid makes no row focusable, and a tab stop per row would add one more for each
-point next to its checkbox. Enter on an open point goes to the panel, so the keyboard doesn't pass
-every checkbox to get there, and closing the panel from inside puts the focus back on the rows. A
-polite live region reads the open point's id and place, as the focus stays on the rows while the
-arrows move the panel; where the panel takes the table's place, the focus goes to the panel, a
-region named after the point. The bottom drawer neither takes the focus nor gives it back, so
-`EditorDrawer` does both. The grid names every row's checkbox "Selected", so the table names each
-after its point once the rows render. Codex's warning and success colors are 2.4:1 and 3.1:1 as
-text on white; text uses their dark variants, and the alarm severity on a tag is dark text beside
-a colored mark. Labels stay a few words: Points, In Cumulocity, Data
-reporting, Read by, Transmit, Advanced, Apply, Add device, Browse server, Library, Paste a
-list, Save as library, Export, Download template, No device yet, Not sent. Hints name a source or a
-value (From the device, Default: 2 s). Explanations of the flows, the resolution rules and the list
-format go into `doc/c8y-connector-files.md`. Times use Cumulocity's date pipe in the user's locale.
+The rows stay one tab stop: the Codex data grid makes no row focusable, and with a checkbox, Edit
+and Delete in each row, 24 points are 72 more stops. The stop moves from the element around the grid
+to the grid's `table`: the header with the search is inside that element, and would come after the
+points in the Tab order. Without a panel to move, up and down move a current row instead, and Enter
+opens its point. The mark of the current row shows only while the rows have the focus, so a mouse
+user sees no second kind of selection. A polite live region beside the grid reads the current row's
+id and place.
+
+An open drawer is a modal dialog to a screen reader, which then doesn't read the live region behind
+it, so the point's drawer has its own, for Previous point and Next point. These have no keys of
+their own: up and down belong to the fields, where they change a number or a choice. At the first
+and last point, the button is `aria-disabled` and not disabled, as a disabled button loses the
+focus. The bottom drawer neither takes the focus nor gives it back, so `EditorDrawer` does both. It
+remembers the control that opened it; the point's drawer can end on another point than it began
+with, so the form says where the focus goes: the rows, or Edit in the row of the point shown last.
+
+The selection's bar covers the header only to the eye: the search below it would still take the
+focus, unseen. It is `inert` while points are selected. Cancel and Delete remove the bar with the
+button that has the focus, so the table puts the focus on the points then.
+
+The grid names every row's checkbox "Selected" and its buttons "Edit" and "Delete", so the table
+names each after its point once the rows render. Its search has only the placeholder Search…, which
+can't be changed, and gets its name the same way. The live region beside the grid also reads the
+number of points after a search or another filter. Codex's warning and success colors are 2.4:1 and
+3.1:1 as text on white; text uses their dark variants, and the alarm severity on a tag is dark text
+beside a colored mark. Labels stay a few words: Points, In Cumulocity, Data reporting, Read by,
+Transmit, Advanced, Apply, Add device, Browse server, Library, Paste a list, Save as library,
+Export, Download template, Previous point, Next point, Back, Use node, Comments or layout, No device
+yet, Not sent, All points, Measurement points, Alarm points, Event points, Parameter points, Method
+points, Points not sent. Hints name a source or a value (From the device, Default: 2 s).
+Explanations of the flows, the resolution rules and the list format go into
+`doc/c8y-connector-files.md`. Times use Cumulocity's date pipe in the user's locale.
 
 ### What goes away
 
 The stacked sections of `connector-form.component.ts` (connector, reporting, measurement names,
 grouping, MQTT, connection, device fieldsets, Device settings collapse, From point libraries) and
-the Add device button below the last device. Their fields move into the drawers and the panel.
+the Add device button below the last device. Their fields move into the drawers.
 `library-form.component.ts` keeps its `[library]` fields in Library settings and loses its list of
 point expanders.
+
+Of the first build of this change, these go: the panel beside the table (`point-panel.component.ts`,
+whose sections move into the point's drawer), `PanelPlacement`, which put it in the table's place
+under 600 pixels and moved the focus, the table's narrow form beside the panel, the toolbar's search
+and Export, the styles that hide the grid's own title, search and empty header,
+`BrowseDrawerComponent` as a drawer, and `line-diff.ts`.
 
 ### Order with the open changes
 
@@ -340,5 +508,21 @@ thin-edge/tedge-dot#129 but not archived; this change touches none of its specs.
 - **Inline tables.** `meta` is often inline, and alarms and events can be lists of inline tables.
   If toml-patch cannot write a change in place, the editor asks before it rewrites the file, which
   drops comments; the tests cover the shapes in the packaged files and the flows' README.
+- **Built-in grid parts.** The row actions, the selection bar and the search come from the SDK's
+  grid, whose texts and places the plugin doesn't set. Names for a screen reader are set after
+  the rows render, as for the checkboxes today, and a later SDK can change the markup they rely on.
 - **One pull request.** The change is large. The modules land with their tests first in the
   branch's history, and the components on top, so the review can go in that order.
+
+## Answers to the rework's questions
+
+The user answered these on 15 December 2026:
+
+1. **Address and Data reporting** are no columns in the first version, also not added ones.
+2. **A narrow table** leaves out only Last value, as a consequence of the first answer.
+3. **Inherited points can be selected**, so that Export reaches them; Delete skips them and says so.
+   Otherwise a device whose points all come from a library has nothing to export.
+4. **The arrows keep changes.** Going to another point writes the changes of the shown one into the
+   file, as Apply does.
+5. **The number on the Changes button, the mark on changed rows and New on a card** belong to the
+   rework.

@@ -7,20 +7,27 @@ import { FormState } from '../form-parts';
 /**
  * The Codex markup of a bottom drawer's content: the title in `card-header` as `drawerTitle`, the
  * body in `inner-scroll`, and Cancel and Apply centered in `card-footer`. A drawer with other
- * buttons, such as Add device's steps, projects its own into `[footer]`.
+ * buttons, such as Add device's steps, projects its own into `[footer]`, and controls beside the
+ * title, such as a point's arrows, into `[header]`.
  */
 @Component({
   selector: 'tdot-drawer-frame',
   imports: [CoreModule],
   host: { style: 'display: contents' },
   template: `
-    <div class="card-header separator">
-      <span class="h4 card-title" id="drawerTitle">
-        {{ title() | translate }}
-        @if (subtitle()) {
-          <span class="text-muted text-monospace small m-l-8">{{ subtitle() }}</span>
+    <div class="card-header separator d-flex a-i-center gap-16">
+      <div class="min-width-0">
+        <span class="h4 card-title text-truncate" [class.d-block]="stacked()" id="drawerTitle">
+          {{ title() | translate }}
+          @if (subtitle() && !stacked()) {
+            <span class="text-muted text-monospace small m-l-8">{{ subtitle() }}</span>
+          }
+        </span>
+        @if (subtitle() && stacked()) {
+          <small class="d-block text-muted text-truncate">{{ subtitle() }}</small>
         }
-      </span>
+      </div>
+      <ng-content select="[header]" />
     </div>
     <div class="inner-scroll flex-grow">
       <div class="card-block">
@@ -40,6 +47,8 @@ export class DrawerFrameComponent {
   readonly title = input.required<string>();
   /** The file or device the drawer is about. */
   readonly subtitle = input<string>();
+  /** The subtitle below the title, for a drawer with controls beside them in `[header]`. */
+  readonly stacked = input(false);
   /** Cancel and Apply; off for a drawer that projects its own buttons. */
   readonly buttons = input(true);
   readonly applyLabel = input('Apply');

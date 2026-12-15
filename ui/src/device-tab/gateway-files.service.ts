@@ -97,6 +97,7 @@ export class GatewayFilesService {
       snapshots: this.snapshots(),
       drafts: this.drafts(),
       sameAsSent: this.sameAsSent(),
+      textOf: source => this.textOf(source),
     })
   );
 

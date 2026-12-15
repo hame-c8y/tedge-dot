@@ -7,7 +7,7 @@
  * a text, an Event on every change.
  *
  * `withKind` writes a suggestion, or the kind a user picks instead, into the point's `meta` with
- * point-meta's card writers, so it writes the flows' keys (flows/README.md) as the point panel does.
+ * point-meta's card writers, so it writes the flows' keys (flows/README.md) as a point's drawer does.
  *
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */

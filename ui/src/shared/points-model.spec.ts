@@ -2,6 +2,7 @@ import { parseToml, type Config } from '../generated/config-builder';
 import { LibraryCatalog, packagedLibraries } from './libraries';
 import { KIND_ORDER } from './point-meta';
 import {
+  type PointRow,
   FILTER_ORDER,
   deviceRows,
   filterRows,
@@ -10,6 +11,8 @@ import {
   matchesSearch,
   overridePoint,
   pointAddress,
+  removalText,
+  searchText,
   withoutLibraryPoints,
   withoutPoints,
 } from './points-model';
@@ -263,10 +266,39 @@ describe('filters and search', () => {
     const [flow, bearing] = rows;
     expect(matchesSearch(flow, 'FLOW')).toBe(true);
     expect(matchesSearch(rows[5], 'ambient TEMP')).toBe(true);
-    expect(matchesSearch(bearing, '  ')).toBe(true);
+    expect(matchesSearch(bearing, '')).toBe(true);
     expect(matchesSearch(flow, 'vibration')).toBe(false);
     // The spec's "Search by address".
     expect(filterRows(rows, undefined, 'ns=2;s=Bearing').map(r => r.id)).toEqual(['bearingTemperature']);
+  });
+});
+
+describe('the search and the grid', () => {
+  // As the grid's client-side search matches a path's value (SDK 1025.12, createRegexSearch).
+  const gridShows = (row: PointRow, term: string) => new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(searchText(row));
+
+  it.each(['', 'flow', 'FLOW', 'ns=2;s=Bearing', 'ambient temp', ' ', 'flow ', 'ns=2', '(', 'own', 'nothing'])('agree on %j', term => {
+    const rows = deviceRows(FILE, 0, catalog);
+    expect(rows.length).toBeGreaterThan(3);
+    expect(filterRows(rows, undefined, term).map(r => r.key)).toEqual(rows.filter(r => gridShows(r, term)).map(r => r.key));
+  });
+});
+
+describe('removalText', () => {
+  const row = (id: string, inherited = false) => ({ id, inherited }) as PointRow;
+
+  it('names the points', () => {
+    expect(removalText([row('lastCommand')], 'Pump01')).toBe('lastCommand leaves Pump01.');
+    expect(removalText([row('bearingTemperature'), row('flow')], 'Pump01')).toBe('bearingTemperature and flow leave Pump01.');
+  });
+
+  it('counts the points beyond the first eight', () => {
+    expect(removalText([...'abcdefghijk'].map(id => row(id)), 'Pump01')).toBe('a, b, c, d, e, f, g, h and 3 more leave Pump01.');
+    expect(removalText([...'abcdefgh'].map(id => row(id)), 'Pump01')).toBe('a, b, c, d, e, f, g and h leave Pump01.');
+  });
+
+  it('says that inherited points stay', () => {
+    expect(removalText([row('flow'), row('U_L1', true)], 'meter07')).toBe('flow leaves meter07. U_L1 stays, from a library.');
   });
 });
 

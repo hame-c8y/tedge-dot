@@ -3,30 +3,28 @@ import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
 import { protocolInfo, type Config } from '../generated/config-builder';
+import { type Installed, changedKeys } from '../shared/file-changes';
 import type { FileCheckOptions } from '../shared/file-checks';
 import { addLibraryPoint } from '../shared/form-model';
-import { withBrowsedNode } from '../shared/namespace-match';
 import { exportPointList } from '../shared/point-list';
 import { type PointView, contextOf, pointView } from '../shared/point-views';
-import { libraryRows, withoutLibraryPoints } from '../shared/points-model';
+import { libraryRows, removalText, withoutLibraryPoints } from '../shared/points-model';
 import { type FieldProblem } from '../shared/validation';
-import { BrowseDrawerComponent } from './drawers/browse.drawer';
 import { EditorDrawersService } from './drawers/editor-drawer';
 import { LibrarySettingsDrawerComponent } from './drawers/library-settings.drawer';
+import { PointDrawerComponent } from './drawers/point.drawer';
 import { FormState } from './form-parts';
-import { PanelPlacement } from './points/panel-placement';
-import { PointPanelComponent } from './points/point-panel.component';
-import { PointsTableComponent, saveCsv } from './points/points-table.component';
+import { type OpenPoint, PointsTableComponent, saveCsv } from './points/points-table.component';
 
 /**
- * The form view of a point library (contract §3.4): its points in the points table and point
- * panel, as a connector file shows a device's, without devices, a connection line or last values;
- * its `[library]` settings in Library settings, a bottom drawer. It emits each edit as a whole new
- * configuration, and the editor writes that into the file's text.
+ * The form view of a point library (contract §3.4): its points in the points table and the
+ * point's drawer, as a connector file shows a device's, without devices, a connection line or last
+ * values; its `[library]` settings in Library settings, a bottom drawer. It gives each edit to
+ * `write` as a whole new configuration, which the editor writes into the file's text.
  */
 @Component({
   selector: 'tdot-library-form',
-  imports: [CoreModule, PointsTableComponent, PointPanelComponent],
+  imports: [CoreModule, PointsTableComponent],
   providers: [FormState],
   host: { class: 'd-block' },
   template: `
@@ -40,42 +38,18 @@ import { PointsTableComponent, saveCsv } from './points/points-table.component';
         }
       </button>
     </div>
-    <div class="d-flex gap-16 a-i-start">
-      <!-- Beside the panel, or hidden while the panel takes its place, keeping its filters. -->
-      <tdot-points-table
-        class="min-width-0"
-        [class.hidden]="!!open() && compact()"
-        [style.flex]="open() && !compact() ? '0 0 40%' : '1 1 auto'"
-        [rows]="views()"
-        [narrow]="!!open() && !compact()"
-        [openKey]="openKey()"
-        [errorKeys]="errorKeys()"
-        [canBrowse]="protocol() === 'opcua'"
-        [confirmRemove]="confirmRemove"
-        (open)="openPoint($event)"
-        (enterPanel)="placement.focusPanel()"
-        (add)="addPointHere()"
-        (addFromNamespace)="pointsFromNamespace.emit()"
-        (exportList)="exportList()"
-      />
-      @if (open(); as view) {
-        <tdot-point-panel
-          class="flex-grow min-width-0"
-          [class.tdot-panel-beside]="!compact()"
-          [view]="view"
-          [context]="openContext()!"
-          [deviceType]="libraryType()"
-          [protocol]="protocol()"
-          [grouped]="false"
-          [hasPrevious]="!!neighbour(-1)"
-          [hasNext]="!!neighbour(1)"
-          [serverType]="serverTypes().get(view.key)"
-          (closed)="closePanel()"
-          (move)="move($event)"
-          (browse)="browse(view)"
-        />
-      }
-    </div>
+    <tdot-points-table
+      [rows]="views()"
+      [of]="fileName() ? fileName() + '.toml' : ('this library' | translate)"
+      [protocol]="protocol()"
+      [errorKeys]="errorKeys()"
+      [changedKeys]="changedKeys()"
+      [confirmRemove]="confirmRemove"
+      (open)="openPoint($event)"
+      (add)="addPointHere()"
+      (addFromNamespace)="pointsFromNamespace.emit()"
+      (exportPoints)="exportList($event)"
+    />
     @if (!views().length) {
       <p class="text-muted p-8">{{ 'A library needs at least one point.' | translate }}</p>
     }
@@ -95,19 +69,18 @@ export class LibraryFormComponent {
   readonly fileName = input('');
   /** How the host checks the file, so that Library settings check their copy the same way. */
   readonly checkOptions = input<FileCheckOptions>();
-  readonly configChange = output<Config>();
+  /** On a gateway's tab: what the gateway has, for the marks of what is not installed yet. */
+  readonly installed = input<Installed>();
+  /** Writes an edit into the file; resolves with whether it went in. */
+  readonly write = input.required<(config: Config) => Promise<boolean>>();
   /** "From namespace" (OPC UA libraries). */
   readonly pointsFromNamespace = output<void>();
 
-  protected readonly placement = new PanelPlacement();
-  /** Too narrow for the panel beside the table. */
-  readonly compact = this.placement.compact;
-  readonly openKey = signal<string | undefined>(undefined);
+  /** The data type the server reports, for points set with Browse. */
   readonly serverTypes = signal<ReadonlyMap<string, string>>(new Map());
 
   readonly protocol = this.state.protocol;
   readonly library = computed<Config>(() => this.config()['library'] ?? {});
-  readonly libraryType = computed(() => (typeof this.library()['type'] === 'string' ? this.library()['type'] : undefined));
   /** "OPC UA · Type pump-v2 · Version 1.2". */
   readonly line = computed(() => {
     const lib = this.library();
@@ -121,11 +94,8 @@ export class LibraryFormComponent {
   });
   readonly rows = computed(() => libraryRows(this.config()));
   readonly views = computed<PointView[]>(() => this.rows().map(row => pointView(row, contextOf(this.config(), undefined, row), this.protocol(), false)));
-  readonly open = computed(() => this.views().find(v => v.key === this.openKey()));
-  readonly openContext = computed(() => {
-    const view = this.open();
-    return view ? contextOf(this.config(), undefined, view) : undefined;
-  });
+  /** The rows of the points with changes that are not installed yet. */
+  readonly changedKeys = computed(() => changedKeys(this.installed()?.changes ?? [], undefined));
   readonly errorKeys = computed(() => {
     const paths = [...this.state.errors().keys()];
     return new Set(this.rows().filter(r => r.path && paths.some(p => p === r.path || p.startsWith(`${r.path}/`))).map(r => r.key));
@@ -134,68 +104,59 @@ export class LibraryFormComponent {
   readonly settingsError = computed(() => [...this.state.errors().keys()].some(p => !p.startsWith('/point/')));
 
   readonly confirmRemove = async (keys: string[]): Promise<boolean> => {
-    const indexes = this.rows().filter(r => keys.includes(r.key) && r.index !== undefined).map(r => r.index!);
-    if (!indexes.length) {
-      return false;
+    const rows = this.rows().filter(r => keys.includes(r.key));
+    const removed =
+      rows.length > 0 &&
+      (await this.modal
+        .confirm(rows.length === 1 ? gettext('Delete point?') : gettext('Delete points?'), removalText(rows, 'the library'), Status.DANGER, {
+          ok: gettext('Delete'),
+          cancel: gettext('Cancel'),
+        })
+        .then(ok => ok !== false)
+        .catch(() => false)) &&
+      (await this.write()(withoutLibraryPoints(this.config(), rows.map(r => r.index!))));
+    if (removed) {
+      this.serverTypes.set(new Map());
     }
-    const n = indexes.length;
-    const ok = await this.modal
-      .confirm(n === 1 ? gettext('Delete point?') : gettext('Delete points?'), `${n} ${n === 1 ? 'point leaves' : 'points leave'} the library.`, Status.DANGER, {
-        ok: gettext('Delete'),
-        cancel: gettext('Cancel'),
-      })
-      .then(r => r !== false)
-      .catch(() => false);
-    if (ok) {
-      this.openKey.set(undefined);
-      this.state.edit(config => withoutLibraryPoints(config, indexes));
-    }
-    return ok;
+    return removed;
   };
 
   constructor() {
     this.state.bind({
       config: () => this.config(),
       problems: () => this.problems(),
-      apply: next => this.configChange.emit(next),
+      apply: next => void this.write()(next),
     });
   }
 
-  neighbour(step: -1 | 1): string | undefined {
-    return this.table()?.neighbour(this.openKey(), step);
-  }
-
-  move(step: -1 | 1): void {
-    const key = this.neighbour(step);
-    if (key) {
-      this.openPoint(key);
-    }
-  }
-
-  /** Opens point `key`'s panel, or closes it without a key. */
-  openPoint(key: string | undefined): void {
-    if (!key) {
-      this.closePanel();
-      return;
-    }
-    this.openKey.set(key);
-    this.placement.opened();
-  }
-
-  closePanel(): void {
-    const key = this.openKey();
-    this.openKey.set(undefined);
-    this.placement.closed(key);
+  openPoint({ key, from }: OpenPoint): void {
+    this.showPoint({ config: this.config(), key, keys: this.table()?.keys() ?? [] }, from);
   }
 
   addPointHere(): void {
-    const before = Array.isArray(this.config()['point']) ? this.config()['point'].length : 0;
-    this.state.edit(config => addLibraryPoint(config));
-    this.openPoint(`own:${before}`);
+    const key = `own:${Array.isArray(this.config()['point']) ? this.config()['point'].length : 0}`;
+    this.showPoint({ config: addLibraryPoint(this.config()), key, isNew: true });
   }
 
-  exportList(): void {
-    const text = exportPointList(this.protocol(), this.rows().map(r => ({ point: r.point, kinds: r.kinds })));
+  /** The point's drawer; closed, the focus goes to the row it showed last, or back to Add points. */
+  private showPoint(point: Pick<PointDrawerComponent, 'config' | 'key'> & Partial<PointDrawerComponent>, from: OpenPoint['from'] = 'points'): void {
+    const installed = this.installed();
+    let shown: string | undefined;
+    void this.drawers.open(PointDrawerComponent, {
+      ...point,
+      kind: 'library',
+      checkOptions: this.checkOptions(),
+      installed: installed && libraryRows(installed.config),
+      serverTypes: this.serverTypes,
+      write: config => this.write()(config),
+      shows: key => (shown = key),
+      returnFocus: () => (shown ? this.table()?.focusPoints(shown, from) : this.table()?.focusAdd()),
+    });
+  }
+
+  exportList(keys: readonly string[]): void {
+    const rows = this.rows().filter(r => keys.includes(r.key));
+    const text = exportPointList(this.protocol(), rows.map(r => ({ point: r.point, kinds: r.kinds })));
     saveCsv(`${this.fileName() || 'points'}.csv`, text);
   }
 
@@ -209,19 +170,6 @@ export class LibraryFormComponent {
     });
     if (result) {
       this.state.edit(() => result);
-    }
-  }
-
-  /** Browse: the node's address and data type, in the library's namespace numbering, as one edit. */
-  async browse(view: PointView): Promise<void> {
-    const result = await this.drawers.open(BrowseDrawerComponent, { protocol: this.protocol(), endpoint: '' });
-    const path = view.path;
-    if (!result || !path) {
-      return;
-    }
-    this.state.edit(config => withBrowsedNode(config, path, '/library/namespaces', result.point, result.namespaces));
-    if (result.serverType) {
-      this.serverTypes.update(m => new Map(m).set(view.key, `Server: ${result.serverType}`));
     }
   }
 }

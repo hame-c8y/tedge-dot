@@ -1,6 +1,6 @@
 import { emitToml, newConfig, parseToml, type Config } from '../generated/config-builder';
 import { alarmsOf, eventsOf, kindsOf } from './point-meta';
-import { LIST_COLUMNS, type ListRow, exportPointList, listAddress, listTemplate, modbusRegister, parsePointList } from './point-list';
+import { LIST_COLUMNS, type ListRow, canList, exportPointList, listAddress, listTemplate, modbusRegister, parsePointList } from './point-list';
 import { validateConnectorFile } from './validation';
 
 /** Cells as a spreadsheet copies them: tab-separated lines. */
@@ -460,6 +460,15 @@ describe('parsePointList: OPC UA and SNMP', () => {
       expect(config['device'][0]['point'].length).toBeGreaterThan(2);
       expect(validateConnectorFile(emitToml(config)).fields).toEqual([]);
     }
+  });
+});
+
+describe('canList', () => {
+  it('leaves out methods and disabled points', () => {
+    const point = { id: 'flow', datatype: 'float64', address: { node_id: 'ns=2;s=Flow' } };
+    expect(canList('opcua', point)).toBe(true);
+    expect(canList('opcua', { ...point, enabled: false })).toBe(false);
+    expect(canList('opcua', { id: 'start', access: 'call_method', address: { object_id: 'ns=2;i=1', method_id: 'ns=2;i=2' } })).toBe(false);
   });
 });
 

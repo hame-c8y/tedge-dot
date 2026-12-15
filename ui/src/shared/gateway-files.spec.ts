@@ -60,7 +60,7 @@ describe('gatewayFiles', () => {
   });
 
   it('shows a file without send or snapshot as unknown', () => {
-    expect(pump()).toEqual({ file: expect.objectContaining({ type: PUMP }), status: { kind: 'unknown' }, changes: 0 });
+    expect(pump()).toEqual({ file: expect.objectContaining({ type: PUMP }), status: { kind: 'unknown' }, changes: [] });
   });
 
   it('shows the last successful send as written', () => {
@@ -165,8 +165,19 @@ describe('gatewayFiles', () => {
     it('counts the changes of a draft', () => {
       const drafts = new Map([[PUMP, draft('a\nflowRate\nc', 'a\nflow\nc')]]);
       const file = pump({ drafts });
-      expect(file.changes).toBe(1);
+      expect(file.changes).toHaveLength(1);
       expect(file.draft).toBe(drafts.get(PUMP));
+    });
+
+    it('compares a draft with the gateway file once its text is loaded', () => {
+      const toml = (interval: string) => `[connector]\nprotocol = "opcua"\npoll_interval = "${interval}"\n`;
+      const drafts = new Map([[PUMP, draft(toml('5s'), toml('2s'))]]);
+      const snapshots = new Map([[PUMP, { id: 's1', time: '2026-12-12T11:00:00Z' }]]);
+      const details = (textOf?: () => string | undefined) => pump({ drafts, snapshots, textOf }).changes.flatMap(c => c.details);
+      expect(details()).toEqual(['Cyclic read rate 5 s, was 2 s']);
+      expect(details(() => undefined)).toEqual(['Cyclic read rate 5 s, was 2 s']);
+      expect(details(() => toml('3s'))).toEqual(['Cyclic read rate 5 s, was 3 s']);
+      expect(details(() => toml('5s'))).toEqual([]);
     });
 
     it('lists a new file in its group', () => {
@@ -182,7 +193,7 @@ describe('gatewayFiles', () => {
         'tedge-dot-points.modbus.energy-meter',
         'tedge-dot-points.opcua.valves',
       ]);
-      expect(files[0]).toMatchObject({ status: { kind: 'new' }, changes: 1 });
+      expect(files[0]).toMatchObject({ status: { kind: 'new' }, changes: [{ title: 'New file' }] });
       expect(files[0].source).toBeUndefined();
     });
 
@@ -190,7 +201,7 @@ describe('gatewayFiles', () => {
       const drafts = new Map([[PUMP, draft('text', '', { isNew: true })]]);
       const files = gatewayFiles(inputs({ drafts, operations: [requestOp('1', '2026-12-12T10:00:00Z', 'FAILED', NOT_FOUND)] }));
       expect(files.filter(f => f.file.type === PUMP)).toHaveLength(1);
-      expect(files.find(f => f.file.type === PUMP)).toMatchObject({ status: { kind: 'missing' }, changes: 1 });
+      expect(files.find(f => f.file.type === PUMP)).toMatchObject({ status: { kind: 'missing' }, changes: [expect.anything()] });
     });
 
     it('ignores a draft of a file the gateway no longer supports', () => {

@@ -6,6 +6,7 @@ import type * as Monaco from 'monaco-editor';
 import type { IManagedObject } from '@c8y/client';
 
 import { emitToml, type Config } from '../generated/config-builder';
+import type { Installed } from '../shared/file-changes';
 import type { FileCheckOptions, FileChecks } from '../shared/file-checks';
 import { commentLines } from '../shared/form-model';
 import type { KnownLibrary, LibraryCatalog } from '../shared/libraries';
@@ -57,7 +58,8 @@ export interface FormEdit {
               [protocolFixed]="protocolFixed()"
               [fileName]="fileName()"
               [checkOptions]="checkOptions()"
-              (configChange)="onFormChange($event)"
+              [installed]="installed()"
+              [write]="write"
               (pointsFromNamespace)="pointsFromNamespace.emit(undefined)"
             />
           }
@@ -76,7 +78,8 @@ export interface FormEdit {
             [gatewayFiles]="gatewayFiles()"
             [canAddEntries]="canAddEntries()"
             [openDevice]="openDevice()"
-            (configChange)="onFormChange($event)"
+            [installed]="installed()"
+            [write]="write"
             (pointsFromNamespace)="pointsFromNamespace.emit($event)"
             (deviceForFile)="deviceForFile.emit($event)"
             (libraryCreated)="libraryCreated.emit($event)"
@@ -186,6 +189,8 @@ export class FileEditorComponent {
   readonly canAddEntries = input(false);
   /** The device the form opens with, by name. */
   readonly openDevice = input<string>();
+  /** On a gateway's tab: what the gateway has, for the marks of what is not installed yet. */
+  readonly installed = input<Installed>();
   readonly view = model<'form' | 'toml'>('form');
   /** The TOML view's element id, for its label. */
   readonly editorId = input('tdot-toml');
@@ -261,9 +266,9 @@ export class FileEditorComponent {
   /**
    * A form edit, written into the file's text so its comments and layout stay. When the edit
    * cannot be written that way, the whole file is rewritten in the standard layout, after asking
-   * if that drops anything.
+   * if that drops anything. Resolves with whether the edit went in.
    */
-  async onFormChange(config: Config): Promise<void> {
+  readonly write = async (config: Config): Promise<boolean> => {
     const text = this.text();
     const protocolBefore = this.checks().config?.['connector']?.protocol;
     const kept = writeKeepingLayout(text, config);
@@ -273,12 +278,13 @@ export class FileEditorComponent {
       const current = this.checks().config;
       const losesNothing = !!current && this.emit(current) === text;
       if (!losesNothing && !(await this.confirmRewrite(commentLines(text)))) {
-        return;
+        return false;
       }
       this.text.set(this.emit(config));
     }
     this.formEdit.emit({ config, protocolChanged: config['connector']?.protocol !== protocolBefore });
-  }
+    return true;
+  };
 
   /** The file in the standard layout of its kind. */
   private emit(config: Config): string {

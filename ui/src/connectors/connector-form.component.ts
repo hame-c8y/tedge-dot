@@ -3,30 +3,29 @@ import type { IManagedObject } from '@c8y/client';
 import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
-import { getAt, type Config } from '../generated/config-builder';
+import type { Config } from '../generated/config-builder';
 import { withNewDevice } from '../shared/add-device';
+import { type Installed, changedKeys, deviceBefore } from '../shared/file-changes';
 import type { FileCheckOptions } from '../shared/file-checks';
 import { addPoint, addressSummary } from '../shared/form-model';
 import { deviceTypeInForce, isGrouped } from '../shared/in-force';
 import { type DeviceState, type LastValue, deviceState, emptyData, lastValuesOf } from '../shared/last-values';
+import { isCompactForm } from '../shared/layout';
 import type { KnownLibrary, LibraryCatalog } from '../shared/libraries';
-import { withBrowsedNode } from '../shared/namespace-match';
-import { linkSecurity } from '../shared/opcua-security';
 import { exportPointList } from '../shared/point-list';
 import { type PointView, contextOf, deviceLine, lookupOf, pointView } from '../shared/point-views';
-import { deviceRows, overridePoint, withoutPoints } from '../shared/points-model';
+import { deviceRows, removalText, withoutPoints } from '../shared/points-model';
 import { type FieldProblem } from '../shared/validation';
 import { type AddDeviceResult, AddDeviceDrawerComponent, type GatewayFileChoice } from './drawers/add-device.drawer';
-import { BrowseDrawerComponent } from './drawers/browse.drawer';
 import { ConnectorSettingsDrawerComponent } from './drawers/connector-settings.drawer';
 import { DeviceSettingsDrawerComponent } from './drawers/device-settings.drawer';
 import { EditorDrawersService } from './drawers/editor-drawer';
+import { PointDrawerComponent } from './drawers/point.drawer';
 import { FormState } from './form-parts';
 import { type DeviceEntry, DeviceLineComponent, DeviceListComponent, DeviceTabsComponent } from './points/devices.component';
+import { hostWidth } from './points/host-width';
 import { LAST_VALUES_PROVIDERS, LastValuesService } from './points/last-values.service';
-import { PanelPlacement } from './points/panel-placement';
-import { PointPanelComponent } from './points/point-panel.component';
-import { PointsTableComponent, saveCsv } from './points/points-table.component';
+import { type OpenPoint, PointsTableComponent, saveCsv } from './points/points-table.component';
 
 /** From this many devices on, a list on the left replaces the tabs (design.md "Layout"). */
 const LIST_FROM = 6;
@@ -37,15 +36,14 @@ export type DeviceForFile = AddDeviceResult;
 
 /**
  * The form view of a connector file, points first (design.md "Layout"): the devices as tabs or,
- * from six on, a list; the selected device's line; its points table with the open point's panel;
- * and Connector settings, Device settings and Add device in bottom drawers. A compact form shows
- * the list as a select and the panel in the table's place (design.md "Small screens"). It shows
- * `config` and emits each edit as a whole new configuration; the editor writes that into the
- * file's text.
+ * from six on, a list; the selected device's line; its points table; and a point, Connector
+ * settings, Device settings and Add device in bottom drawers. A compact form shows the list as a
+ * select (design.md "Small screens"). It shows `config` and gives each edit to `write` as a whole
+ * new configuration, which the editor writes into the file's text.
  */
 @Component({
   selector: 'tdot-connector-form',
-  imports: [CoreModule, DeviceTabsComponent, DeviceListComponent, DeviceLineComponent, PointsTableComponent, PointPanelComponent],
+  imports: [CoreModule, DeviceTabsComponent, DeviceListComponent, DeviceLineComponent, PointsTableComponent],
   providers: [FormState, LastValuesService, ...LAST_VALUES_PROVIDERS],
   host: { class: 'd-block' },
   template: `
@@ -102,48 +100,20 @@ export type DeviceForFile = AddDeviceResult;
               [error]="deviceError()"
               (edit)="openDeviceSettings()"
             />
-            <div class="d-flex gap-16 a-i-start">
-              <!-- Beside the panel, or hidden while the panel takes its place, keeping its filters. -->
-              <tdot-points-table
-                class="min-width-0"
-                [class.hidden]="!!open() && compact()"
-                [style.flex]="open() && !compact() ? '0 0 40%' : '1 1 auto'"
-                [rows]="views()"
-                [narrow]="!!open() && !compact()"
-                [openKey]="openKey()"
-                [errorKeys]="errorKeys()"
-                [lastValues]="lastValues()"
-                [canBrowse]="protocol() === 'opcua'"
-                [confirmRemove]="confirmRemove"
-                (open)="openPoint($event)"
-                (enterPanel)="placement.focusPanel()"
-                (add)="addPointHere()"
-                (addFromNamespace)="pointsFromNamespace.emit(selected())"
-                (exportList)="exportList()"
-              />
-              @if (open(); as view) {
-                <!-- Beside the table while it scrolls, as high as the pane's editor; its body scrolls. -->
-                <tdot-point-panel
-                  class="flex-grow min-width-0"
-                  [class.tdot-panel-beside]="!compact()"
-                  [view]="view"
-                  [context]="openContext()!"
-                  [device]="selected()"
-                  [deviceName]="deviceName()"
-                  [deviceType]="deviceType()"
-                  [protocol]="protocol()"
-                  [grouped]="grouped()"
-                  [hasPrevious]="!!neighbour(-1)"
-                  [hasNext]="!!neighbour(1)"
-                  [lastValues]="lastValues()?.get(view.key) ?? []"
-                  [serverType]="serverTypes().get(view.key)"
-                  (closed)="closePanel()"
-                  (move)="move($event)"
-                  (override)="override(view)"
-                  (browse)="browse(view)"
-                />
-              }
-            </div>
+            <tdot-points-table
+              [rows]="views()"
+              [of]="deviceName() || ('Device' | translate) + ' ' + (selected() + 1)"
+              [deviceKey]="deviceKey()"
+              [protocol]="protocol()"
+              [errorKeys]="errorKeys()"
+              [changedKeys]="changedKeys()"
+              [lastValues]="lastValues()"
+              [confirmRemove]="confirmRemove"
+              (open)="openPoint($event)"
+              (add)="addPointHere()"
+              (addFromNamespace)="pointsFromNamespace.emit(selected())"
+              (exportPoints)="exportList($event)"
+            />
           </div>
         </div>
       </div>
@@ -173,7 +143,10 @@ export class ConnectorFormComponent {
   readonly canAddEntries = input(false);
   /** The device to open, by name: the one Add device put in this file from another one. */
   readonly openDevice = input<string>();
-  readonly configChange = output<Config>();
+  /** On a gateway's tab: what the gateway has, for the marks of what is not installed yet. */
+  readonly installed = input<Installed>();
+  /** Writes an edit into the file; resolves with whether it went in. */
+  readonly write = input.required<(config: Config) => Promise<boolean>>();
   /** "From namespace" on device `d` (OPC UA). */
   readonly pointsFromNamespace = output<number>();
   /** Add device chose another file of the gateway, or a new file. */
@@ -181,12 +154,13 @@ export class ConnectorFormComponent {
   /** Add device's Save as library created this library in the repository. */
   readonly libraryCreated = output<KnownLibrary>();
 
-  protected readonly placement = new PanelPlacement();
   readonly devicePanelId = `tdot-device-panel-${nextPanelId++}`;
-  /** Too narrow for the device list or the panel beside the table. */
-  readonly compact = this.placement.compact;
+  private readonly width = hostWidth();
+  /** Too narrow for the device list beside the table. */
+  readonly compact = computed(() => isCompactForm(this.width()));
   readonly selected = signal(0);
-  readonly openKey = signal<string | undefined>(undefined);
+  /** Changes with the device shown, also when one before it went away: row keys are positions. */
+  readonly deviceKey = computed(() => `${this.selected()}/${this.devices().length}`);
   /** The data type the server reports, for points set with Browse. */
   readonly serverTypes = signal<ReadonlyMap<string, string>>(new Map());
 
@@ -202,11 +176,8 @@ export class ConnectorFormComponent {
   readonly views = computed<PointView[]>(() =>
     this.rows().map(row => pointView(row, contextOf(this.config(), this.selected(), row), this.protocol(), this.grouped()))
   );
-  readonly open = computed(() => this.views().find(v => v.key === this.openKey()));
-  readonly openContext = computed(() => {
-    const view = this.open();
-    return view ? contextOf(this.config(), this.selected(), view) : undefined;
-  });
+  /** The rows of the points with changes that are not installed yet. */
+  readonly changedKeys = computed(() => changedKeys(this.installed()?.changes ?? [], this.selected()));
   /** Rows whose own point has a problem. */
   readonly errorKeys = computed(() => {
     const paths = [...this.state.errors().keys()];
@@ -264,32 +235,30 @@ export class ConnectorFormComponent {
   });
 
   readonly confirmRemove = async (keys: string[]): Promise<boolean> => {
-    const indexes = this.rows().filter(r => keys.includes(r.key) && r.index !== undefined && !r.inherited).map(r => r.index!);
-    if (!indexes.length) {
-      return false;
+    const rows = this.rows().filter(r => keys.includes(r.key));
+    const own = rows.filter(r => !r.inherited);
+    const d = this.selected();
+    const removed =
+      own.length > 0 &&
+      (await this.modal
+        .confirm(own.length === 1 ? gettext('Delete point?') : gettext('Delete points?'), removalText(rows, this.deviceName() || 'the device'), Status.DANGER, {
+          ok: gettext('Delete'),
+          cancel: gettext('Cancel'),
+        })
+        .then(ok => ok !== false)
+        .catch(() => false)) &&
+      (await this.write()(withoutPoints(this.config(), d, own.map(r => r.index!))));
+    if (removed) {
+      this.serverTypes.set(new Map());
     }
-    const n = indexes.length;
-    const ok = await this.modal
-      .confirm(n === 1 ? gettext('Delete point?') : gettext('Delete points?'), `${n} ${n === 1 ? 'point leaves' : 'points leave'} ${this.deviceName() || 'the device'}.`, Status.DANGER, {
-        ok: gettext('Delete'),
-        cancel: gettext('Cancel'),
-      })
-      .then(r => r !== false)
-      .catch(() => false);
-    if (ok) {
-      const d = this.selected();
-      this.openKey.set(undefined);
-      this.state.edit(config => withoutPoints(config, d, indexes));
-    }
-    return ok;
+    return removed;
   };
 
   constructor() {
     this.state.bind({
       config: () => this.config(),
       problems: () => this.problems(),
-      apply: next => this.configChange.emit(next),
-      adjust: linkSecurity,
+      apply: next => void this.write()(next),
     });
     // A device that went away: the last one shows.
     effect(() => {
@@ -297,9 +266,13 @@ export class ConnectorFormComponent {
       untracked(() => {
         if (this.selected() >= count) {
           this.selected.set(Math.max(0, count - 1));
-          this.openKey.set(undefined);
         }
       });
+    });
+    // Another device's rows have the same keys.
+    effect(() => {
+      this.deviceKey();
+      this.serverTypes.set(new Map());
     });
     // A device to open: shown once it is in the file.
     effect(() => {
@@ -317,55 +290,43 @@ export class ConnectorFormComponent {
   }
 
   selectDevice(index: number): void {
-    if (index !== this.selected()) {
-      this.selected.set(index);
-      this.openKey.set(undefined);
-    }
+    this.selected.set(index);
   }
 
-  neighbour(step: -1 | 1): string | undefined {
-    return this.table()?.neighbour(this.openKey(), step);
-  }
-
-  move(step: -1 | 1): void {
-    const key = this.neighbour(step);
-    if (key) {
-      this.openPoint(key);
-    }
-  }
-
-  /** Opens point `key`'s panel, or closes it without a key. */
-  openPoint(key: string | undefined): void {
-    if (!key) {
-      this.closePanel();
-      return;
-    }
-    this.openKey.set(key);
-    this.placement.opened();
-  }
-
-  closePanel(): void {
-    const key = this.openKey();
-    this.openKey.set(undefined);
-    this.placement.closed(key);
+  openPoint({ key, from }: OpenPoint): void {
+    this.showPoint({ config: this.config(), key, keys: this.table()?.keys() ?? [] }, from);
   }
 
   addPointHere(): void {
+    const key = `own:${Array.isArray(this.device()['point']) ? this.device()['point'].length : 0}`;
+    this.showPoint({ config: addPoint(this.config(), this.selected()), key, isNew: true });
+  }
+
+  /** The point's drawer; closed, the focus goes to the row it showed last, or back to Add points. */
+  private showPoint(point: Pick<PointDrawerComponent, 'config' | 'key'> & Partial<PointDrawerComponent>, from: OpenPoint['from'] = 'points'): void {
     const d = this.selected();
-    const before = Array.isArray(this.device()['point']) ? this.device()['point'].length : 0;
-    this.state.edit(config => addPoint(config, d));
-    this.openPoint(`own:${before}`);
+    const installed = this.installed();
+    const before = installed && deviceBefore(installed.config, this.config(), d);
+    let shown: string | undefined;
+    void this.drawers.open(PointDrawerComponent, {
+      ...point,
+      kind: 'connector',
+      checkOptions: this.checkOptions(),
+      catalog: this.catalog(),
+      device: d,
+      gateway: this.gateway(),
+      installed: installed && before !== undefined ? deviceRows(installed.config, before, this.catalog()) : undefined,
+      serverTypes: this.serverTypes,
+      valuesOf: key => this.lastValues()?.get(key) ?? [],
+      write: config => this.write()(config),
+      shows: key => (shown = key),
+      returnFocus: () => (shown ? this.table()?.focusPoints(shown, from) : this.table()?.focusAdd()),
+    });
   }
 
-  /** Override: the inherited point becomes an own point with the same id, which patches it. */
-  override(view: PointView): void {
-    const { config, index } = overridePoint(this.config(), this.selected(), view.id);
-    this.state.edit(() => config);
-    this.openKey.set(`own:${index}`);
-  }
-
-  exportList(): void {
-    const text = exportPointList(this.protocol(), this.rows().map(r => ({ point: r.point, kinds: r.kinds })));
+  exportList(keys: readonly string[]): void {
+    const rows = this.rows().filter(r => keys.includes(r.key));
+    const text = exportPointList(this.protocol(), rows.map(r => ({ point: r.point, kinds: r.kinds })));
     saveCsv(`${[this.fileName(), this.deviceName()].filter(Boolean).join('-') || 'points'}.csv`, text);
   }
 
@@ -416,27 +377,8 @@ export class ConnectorFormComponent {
       const index = this.devices().length;
       this.state.edit(config => withNewDevice(config, result.device));
       this.selected.set(index);
-      this.openKey.set(undefined);
     } else {
       this.deviceForFile.emit(result);
-    }
-  }
-
-  /** Browse: the node's address and data type, in the device's namespace numbering, as one edit. */
-  async browse(view: PointView): Promise<void> {
-    const d = this.selected();
-    const result = await this.drawers.open(BrowseDrawerComponent, {
-      protocol: this.protocol(),
-      endpoint: String(getAt(this.config(), `/device/${d}/protocol_address/endpoint`) ?? ''),
-      gateway: this.gateway(),
-    });
-    const path = view.path;
-    if (!result || !path) {
-      return;
-    }
-    this.state.edit(config => withBrowsedNode(config, path, `/device/${d}/protocol_address/namespaces`, result.point, result.namespaces));
-    if (result.serverType) {
-      this.serverTypes.update(m => new Map(m).set(view.key, `Server: ${result.serverType}`));
     }
   }
 }

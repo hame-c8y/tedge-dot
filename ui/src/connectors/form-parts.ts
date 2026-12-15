@@ -14,9 +14,8 @@ import { isSecretKey } from '../shared/secrets';
 import { type FieldProblem } from '../shared/validation';
 
 // The parts every form of the editor is made of: the file being edited (FormState), a field, a
-// help button, a fold, the fields of a protocol table and a device's point libraries. The points
-// table, the point panel and the drawers (Connector settings, Device settings, Library settings,
-// Add device) build on them. They follow the docs site's config builder
+// help button, a fold, the fields of a protocol table and a device's point libraries. The drawers
+// (a point's, Connector settings, Device settings, Library settings, Add device) build on them. They follow the docs site's config builder
 // (site/src/components/tools/ConfigBuilder.tsx): the same model, options and help texts, in the
 // Codex patterns of the Web SDK (c8y-form-group, c8y-messages, collapse, c8y-switch).
 
@@ -66,7 +65,7 @@ export class FormState {
     return [...this.errors().keys()].some(path => paths.some(p => path === p || path.startsWith(`${p}/`)));
   }
 
-  /** Forgets what the user opened or closed under `prefix`, when a panel or drawer closes. */
+  /** Forgets what the user opened or closed under `prefix`, when a drawer closes or shows another point. */
   resetOpen(prefix: string): void {
     const next = new Map([...this.toggled()].filter(([key]) => !key.startsWith(prefix)));
     if (next.size !== this.toggled().size) {
@@ -364,7 +363,9 @@ export class FormSectionComponent {
   selector: 'tdot-shape',
   imports: [CoreModule, FormFieldComponent],
   template: `
-    <div class="legend form-block">{{ legend() | translate }}</div>
+    @if (legend()) {
+      <div class="legend form-block">{{ legend() | translate }}</div>
+    }
     @if (primary()) {
       @if (state.error(base()); as e) {
         <div class="alert alert-danger" role="alert">{{ legend() | translate }}: {{ e }}</div>

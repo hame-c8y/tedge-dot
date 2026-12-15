@@ -70,3 +70,41 @@
 - [x] 10.4 Names and contrast: Has problems icons as images, the All filter's name, the panel title as a heading, warning and success text in Codex's dark variants, severity as a mark beside dark text, the device line wraps on a phone
 - [x] 10.5 Check on the dev server with the keyboard alone, read-only on the demo gateway, at 1440, 1024 and 320 px
 
+## 11. Rework: the point's drawer
+
+Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 10.1 and 10.2 describe as built.
+
+- [x] 11.1 The design's open questions answered by the user on 15 December 2026: no added columns, selectable inherited points, arrows that keep changes; the number on the Changes button, the mark on changed rows and New on a card belong to the rework
+- [x] 11.2 A point's drawer on the settings drawers' frame and working copy, checked as the user types: On the device, Data reporting and Advanced on the left, the In Cumulocity cards and the last value on the right, one column below 992 px; Cancel, and Apply as one edit; the header with id, device and address
+- [x] 11.3 Previous and next point in the order the table had on opening, also after a change takes the point out of the filter; changes to the shown point written first as one edit; the drawer stays on the point when the user refuses a rewrite of the file (`FileEditorComponent` says whether an edit went in)
+- [x] 11.4 Browse inside the drawer, in place of the sections, with Back and Use node; Escape goes back to the point; Scan and Upload a namespace file as dialogs over it
+- [x] 11.5 Add point opens the drawer on a new point in the copy, without arrows; Cancel leaves the file as it was
+- [x] 11.6 Inherited points read-only, with Override in the copy; the same drawer for a point library
+- [x] 11.7 Remove `point-panel.component.ts`, `PanelPlacement` and `BrowseDrawerComponent` once nothing uses them
+
+## 12. Rework: the points table
+
+- [x] 12.1 Columns Point, In Cumulocity and Last value, the first two under Management
+- [x] 12.2 Edit and Delete at the end of a row as the grid's built-in actions, Delete on hover or focus, inherited rows with Edit only; a click on the row opens the point
+- [x] 12.3 The grid's selection bar with Export, Delete and Cancel: Export of the selected points in the table's order, hidden when a list can hold none of them; Delete for own points only, hidden without any; Export leaves the toolbar; tests for what each action takes
+- [x] 12.4 Delete names the points in its confirmation, and the inherited ones that stay; today it says only how many leave
+- [x] 12.5 The selection ends when another device is shown and after every Delete; today points selected in one device stay selected, by position, in the next
+- [x] 12.6 `shared/layout.ts` for Last value as the only column to leave out and the width of the row's actions; check that a phone's row and the table beside a 260 px device list at 600 px have room, else raise the width from which the list shows, in the spec too (raised to 640 px); tests
+- [x] 12.7 The search in the grid's header in place of the toolbar's: one path with id, name and address; the table keeps the text from `onBeforeSearch` and matches as the grid does, for the title, the current row and the drawer's arrows; tests that both agree
+- [x] 12.8 The grid's title from the kind filter, with the number of points and the device or library, and 2 of 24 under a search; `displayOptions.filter` stays off; the styles that hide the grid's title, search and empty header go; the header on a phone
+
+## 13. Rework: changes not installed yet
+
+- [x] 13.1 `shared/file-changes.ts`: the differences between two versions by device and point, in the form's words, their number, renamed devices and points, a device added or removed as one entry, no secret values, a comment-only change and unreadable content as one entry each; tests
+- [x] 13.2 The number in the pane and in the tab's list from `file-changes.ts`; remove `line-diff.ts`
+- [x] 13.3 The number beside Install as a button with a popover on click, not on hover, that lists the changes and names Changes; closes on Escape and on a click outside; scrolls when long; fits a phone above the pinned footer
+- [x] 13.4 From the same entries: the number on the Changes button, the mark on the rows of changed points, and New on a card until its kind is installed, also after the drawer was closed; none under Management; tests
+
+## 14. Rework: keyboard, docs and checks
+
+- [x] 14.1 Points as one tab stop with a current row that the arrow keys move and Enter opens, its id and place read out; checkbox, Edit and Delete named after their point
+- [x] 14.2 Tab order kind filters, Add points, search, points, with the stop on the grid's `table`; what the selection's bar covers is `inert`, and the focus goes to the points when the bar goes; the search named Search points, the number of points read out after a search or another filter
+- [x] 14.3 In the drawer, Previous point and Next point keep the focus, also at either end, and a live region there reads the new point; closing returns the focus to the rows or the row's Edit, at the point shown last
+- [x] 14.4 `doc/c8y-connector-files.md`: the points table with its title and search, the point's drawer in place of the panel, Browse, Export of a selection, the list of changes; the release note `changes/points-first-editor.md`
+- [x] 14.5 `TESTING.md` of the next build: VoiceOver or NVDA through the points, the drawer and the list of changes, next to what it lists today
+- [x] 14.6 `tsc --noEmit`, `jest` and `ng build` pass in `ui/`; check on the dev server, read-only on the demo gateway, with mouse and keyboard, at 1920, 1440, 1024, 768, 375 and 320 px, with a draft of two devices, a draft with a point library and a library file

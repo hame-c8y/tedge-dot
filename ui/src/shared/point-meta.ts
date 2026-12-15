@@ -1,6 +1,6 @@
 /**
  * What a point becomes in Cumulocity, read from and written to its `meta` as the flows read it:
- * the kinds the points table shows and the cards of the point panel's In Cumulocity section.
+ * the kinds the points table shows and the cards of the point drawer's In Cumulocity section.
  *
  * The source of truth is flows/README.md and the headers of the flows' main.js (ot-measurement,
  * ot-alarm, ot-event, ot-parameter-state), with contract §3.1 (access), §4 and §4.3 (the value a
