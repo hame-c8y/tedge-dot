@@ -43,3 +43,15 @@ default_mode     = "typed"
   datatype = "bool"
   access   = "read_write"
   address  = { message_name = "ENGINE_STATUS", signal_name = "BRAKE_ACTIVE" }
+
+# A device whose message the simulator never sends: its socket opens, its bus stays silent.
+[[device]]
+name             = "silent"
+protocol_address = { interface = "vcan0", dbc_file = "/test.dbc" }
+default_mode     = "typed"
+
+  [[device.point]]
+  id       = "level"
+  datatype = "uint8"
+  access   = "read"
+  address  = { message_name = "SILENT_STATUS", signal_name = "LEVEL" }

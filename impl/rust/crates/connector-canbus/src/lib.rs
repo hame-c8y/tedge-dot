@@ -26,8 +26,10 @@ pub use config::{
 };
 
 use async_trait::async_trait;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 use tedge_dot_sdk::{
     Access, Capabilities, CommandRequest, CommandResult, ConfigError, Connector, ConnectorConfig,
     ConnectorError, DataType, DeviceId, LinkReport, LinkStatus, Mode, PointRef, Quality, Sample,
@@ -42,6 +44,10 @@ const PROTOCOL: &str = "canbus";
 
 /// Maximum number of bytes in a classic CAN frame payload.
 pub const CLASSIC_PAYLOAD_LEN: usize = 8;
+
+/// How long a device may wait for its first frame after it was first connected, as the C build's
+/// first read does.
+const FIRST_FRAME_GRACE: Duration = Duration::from_millis(1200);
 
 /// Largest integer representable exactly as an f64 (JS Number.MAX_SAFE_INTEGER).
 const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
@@ -68,8 +74,37 @@ struct DeviceState {
     iface_name: String,
     last_frame: Arc<Mutex<HashMap<u32, [u8; CLASSIC_PAYLOAD_LEN]>>>,
     _task: Option<tokio::task::JoinHandle<()>>,
-    /// Why the subscribe task stopped receiving, once it has.
-    stopped: Arc<OnceLock<String>>,
+    reception: Arc<Reception>,
+}
+
+/// What the subscribe task of one socket has seen. An open CAN socket says nothing about the
+/// bus: a cut cable or a dead device leaves it as quiet as a healthy one.
+#[derive(Default)]
+struct Reception {
+    /// Whether a frame of a subscribed message has arrived.
+    received: AtomicBool,
+    /// Why the task stopped receiving, once it has.
+    stopped: OnceLock<String>,
+    /// Until when the bus may be silent without the device being `degraded`: set for the first
+    /// connect only, which publishes `connected` before a frame can have arrived. A reconnect
+    /// waits for one.
+    grace_until: Option<Instant>,
+}
+
+impl Reception {
+    fn new(first_connect: bool) -> Self {
+        Self { grace_until: first_connect.then(|| Instant::now() + FIRST_FRAME_GRACE), ..Self::default() }
+    }
+
+    fn check(&self, now: Instant) -> Result<(), ConnectorError> {
+        if let Some(reason) = self.stopped.get() {
+            return Err(ConnectorError::Transport(reason.clone()));
+        }
+        if self.received.load(Ordering::Relaxed) || self.grace_until.is_some_and(|until| now < until) {
+            return Ok(());
+        }
+        Err(ConnectorError::Transport("no frame received for any configured message".into()))
+    }
 }
 
 impl Drop for DeviceState {
@@ -88,6 +123,8 @@ impl Drop for DeviceState {
 pub struct CanbusConnector {
     devices: HashMap<String, DeviceModel>,
     state: HashMap<String, DeviceState>,
+    /// The devices connected at least once since `begin_connect`.
+    attempted: HashSet<String>,
 }
 
 pub fn factory() -> Box<dyn Connector> {
@@ -184,6 +221,7 @@ impl Connector for CanbusConnector {
 
     async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
         self.state.clear();
+        self.attempted.clear();
         Ok(())
     }
 
@@ -207,10 +245,7 @@ impl Connector for CanbusConnector {
             .state
             .get(device)
             .ok_or_else(|| ConnectorError::NotConnected(device.clone()))?;
-        match state.stopped.get() {
-            None => Ok(()),
-            Some(reason) => Err(ConnectorError::Transport(reason.clone())),
-        }
+        state.reception.check(Instant::now())
     }
 
     async fn read_points(
@@ -262,6 +297,7 @@ mod linux_impl {
         pub(super) fn platform_connect(&mut self, name: &DeviceId) -> LinkReport {
             let iface_name = self.devices[name].interface.interface.clone();
             let info = Some(serde_json::json!({ "interface": iface_name }));
+            let first_connect = self.attempted.insert(name.clone());
             match socketcan::CanSocket::open(&iface_name) {
                 Ok(_probe) => {
                     info!("SocketCAN interface {iface_name} available for device {name}");
@@ -271,7 +307,7 @@ mod linux_impl {
                             iface_name,
                             last_frame: Arc::new(Mutex::new(HashMap::new())),
                             _task: None,
-                            stopped: Arc::default(),
+                            reception: Arc::new(Reception::new(first_connect)),
                         },
                     );
                     LinkReport { info, ..LinkReport::new(name.clone(), LinkStatus::Connected, None) }
@@ -330,11 +366,12 @@ mod linux_impl {
                 warn!("could not set CAN hardware filters on {iface_name}: {e}");
             }
 
-            let stopped = state.stopped.clone();
+            let reception = state.reception.clone();
             let task = tokio::spawn(async move {
                 let reason =
-                    subscribe_loop(async_socket, device_id, iface_name, id_map, last_frame, sink).await;
-                let _ = stopped.set(reason);
+                    subscribe_loop(async_socket, device_id, iface_name, id_map, last_frame, sink, &reception)
+                        .await;
+                let _ = reception.stopped.set(reason);
             });
             state._task = Some(task);
             Ok(())
@@ -425,6 +462,7 @@ mod linux_impl {
         id_map: HashMap<u32, Vec<(String, CanPoint)>>,
         last_frame: Arc<Mutex<HashMap<u32, [u8; CLASSIC_PAYLOAD_LEN]>>>,
         sink: SampleSink,
+        reception: &Reception,
     ) -> String {
         loop {
             match socket.read_frame().await {
@@ -437,6 +475,7 @@ mod linux_impl {
                     { last_frame.lock().await.insert(can_id, payload); }
 
                     if let Some(points) = id_map.get(&can_id) {
+                        reception.received.store(true, Ordering::Relaxed);
                         let ts = OffsetDateTime::now_utc();
                         for (pid, pt) in points {
                             let sample = build_sample(&device, pid, pt, &payload, ts);
@@ -721,6 +760,22 @@ mod tests {
     }
     fn motorola_sig(start_bit: u16, bit_count: u8) -> ResolvedSignal {
         ResolvedSignal { can_id: 0x1A0, start_bit, bit_count, byte_order: CanByteOrder::Motorola, value_type: SignalValueType::Unsigned }
+    }
+
+    #[test]
+    fn a_silent_bus_is_not_a_live_subscription() {
+        let now = Instant::now();
+        let first = Reception::new(true);
+        assert!(first.check(now).is_ok(), "the first frame may take a moment");
+        let after = now + FIRST_FRAME_GRACE + Duration::from_secs(1);
+        assert!(first.check(after).unwrap_err().to_string().contains("no frame received"));
+        first.received.store(true, Ordering::Relaxed);
+        assert!(first.check(after).is_ok());
+        first.stopped.set("recv error".into()).unwrap();
+        assert!(first.check(after).unwrap_err().to_string().contains("recv error"));
+
+        // A reconnect is not proof of a live bus: the device waits for a frame.
+        assert!(Reception::new(false).check(now).is_err());
     }
 
     #[test]

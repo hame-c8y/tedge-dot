@@ -59,6 +59,18 @@ B5 Device Link Is Connected
     ${status}=    Get Json Field    ${payload}    status
     Should Be Equal    ${status}    connected
 
+A Device That Never Sends A Frame Is Degraded
+    [Documentation]    An open CAN socket does not show that the bus works, so a device whose
+    ...                message never arrives is `degraded`, and says why, in both builds. The
+    ...                other device on the same interface stays connected.
+    ${payload}=    Wait For Message Containing    te/device/silent/ot/${PROTOCOL}/status/link
+    ...    "degraded"    timeout=${READY_TIMEOUT}
+    ${reason}=    Get Json Field    ${payload}    reason
+    Should Contain    ${reason}    no frame received
+    ${payload}=    Wait For Retained    ${LINK_TOPIC}    timeout=${READY_TIMEOUT}
+    ${status}=    Get Json Field    ${payload}    status
+    Should Be Equal    ${status}    connected
+
 B2 Reads RPM As Uint16
     [Documentation]    Reads RPM signal (u16 Intel bits 0-15), seeded to 2500.
     ${payload}=    Wait For Sample    ${SAMPLE_PREFIX}/rpm    timeout=${SAMPLE_TIMEOUT}
