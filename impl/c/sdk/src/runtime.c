@@ -479,8 +479,18 @@ static void schedule_reconnect(tdot_device_t *dev) {
     dev->reconnect_at = tdot_mono() + dev->backoff_s;
 }
 
+/* Whether no point of the device is ever read: write-only points and methods
+ * (or no point at all). */
+static bool nothing_to_read(const tdot_device_t *dev) {
+    for (size_t k = 0; k < dev->npoints; k++)
+        if (dev->points[k].access & TDOT_ACCESS_READ)
+            return false;
+    return true;
+}
+
 /* The device's transport works again: a healthy read (or, for a push-only
- * device, a live subscription) publishes `connected` and ends the recovery,
+ * device, a live subscription, and for one with nothing to read the reconnect
+ * itself) publishes `connected` and ends the recovery,
  * resetting the backoff. */
 static void link_healthy(rt_t *rt, tdot_device_t *dev) {
     dev->recovering = false;
@@ -491,7 +501,8 @@ static void link_healthy(rt_t *rt, tdot_device_t *dev) {
 /* Connect a device. `initial` is the connect of a startup or a reload, which
  * publishes `connected` at once; a reconnect (§8.1) does not -- the transport
  * may connect while every read still fails, and only a healthy read publishes
- * `connected`, which is what keeps the link from flapping. A failed attempt
+ * `connected`, which is what keeps the link from flapping. A device with
+ * nothing to read has no read to wait for, so its reconnect does. A failed attempt
  * publishes `disconnected`: that status means a connect failed. */
 static void connect_device(rt_t *rt, tdot_device_t *dev, bool initial) {
     char err[TDOT_REASON_MAX] = "";
@@ -510,7 +521,7 @@ static void connect_device(rt_t *rt, tdot_device_t *dev, bool initial) {
         /* What was published before the link dropped may be long stale. */
         reset_device_reports(dev);
         arm_subscriptions(rt, dev);
-        if (initial || !dev->recovering) {
+        if (initial || !dev->recovering || nothing_to_read(dev)) {
             link_healthy(rt, dev);
         } else {
             /* The next attempt, should the reads still fail. */
@@ -2912,6 +2923,11 @@ static int run_connector(tdot_connector_t *conn, tdot_config_t *cfg,
                         dev->resubscribe_at = tdot_mono() + BACKOFF_INITIAL_S;
                     }
                 }
+            }
+            if (rt.conn->check_device && nothing_to_read(dev)) {
+                char err[TDOT_REASON_MAX] = "";
+                if (rt.conn->check_device(rt.conn, dev, err, sizeof err) != 0)
+                    link_lost(&rt, dev, err[0] ? err : "connection lost");
             }
         }
 

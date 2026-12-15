@@ -410,6 +410,22 @@ pub trait Connector: Send {
         Err(ConnectorError::Unsupported("check_subscription".into()))
     }
 
+    /// OPTIONAL: whether the connection to `device` still stands.
+    ///
+    /// Asked on every tick for a connected device with nothing to read (write-only points and
+    /// methods): no read of it ever fails, so only this can tell. Asked too when the
+    /// subscription of a device that also has polled points died, to tell a lost connection from
+    /// a subscription the server dropped. An error is handled like a failed read: the link
+    /// degrades and the device is reconnected with backoff. Must be cheap: report state the
+    /// module already tracks rather than making a protocol round trip.
+    ///
+    /// The default signals `Unsupported`: a device with nothing to read is then not noticed to
+    /// be lost.
+    async fn check_connection(&mut self, device: &DeviceId) -> Result<(), ConnectorError> {
+        let _ = device;
+        Err(ConnectorError::Unsupported("check_connection".into()))
+    }
+
     /// OPTIONAL: establish the connection to a single device: one whose transport dropped, and
     /// after [`Connector::begin_connect`] each device for the first time.
     ///

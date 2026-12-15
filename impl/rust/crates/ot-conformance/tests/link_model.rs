@@ -15,6 +15,16 @@
 //! 1.5  reconnect, read 3 fails     still degraded, next attempt at 3.5
 //! 3.5  reconnect, read 4 good      connected
 //! ```
+//!
+//! A device with nothing to read (a write-only point) has no read to wait for: the reconnect
+//! itself publishes `connected`.
+//!
+//! ```text
+//! 0.0  the initial connect fails   disconnected, reconnect due at 1.0
+//! 1.0  reconnect                   connected
+//! 1.x  the module's check fails    degraded, reconnect due 1 s later
+//! 2.x  reconnect                   connected
+//! ```
 
 use async_trait::async_trait;
 use ot_conformance::broker::BrokerHandle;
@@ -84,6 +94,22 @@ struct Mock {
     events: Arc<Events>,
     /// Hand out a reader, so the device is read from a task of its own (§5.6).
     workers: bool,
+    /// Refuse the first connect.
+    refuse_first: bool,
+}
+
+impl Mock {
+    fn attach(&self, device: &str) -> LinkReport {
+        let n = self.events.push("connect");
+        if self.refuse_first && n == 1 {
+            return LinkReport::new(
+                device.to_string(),
+                LinkStatus::Disconnected,
+                Some("connection refused".into()),
+            );
+        }
+        LinkReport::new(device.to_string(), LinkStatus::Connected, None)
+    }
 }
 
 struct MockReader(Arc<Events>);
@@ -115,13 +141,11 @@ impl Connector for Mock {
     }
 
     async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
-        self.events.push("connect");
-        Ok(vec![LinkReport::new("d".into(), LinkStatus::Connected, None)])
+        Ok(vec![self.attach("d")])
     }
 
     async fn reconnect(&mut self, device: &DeviceId) -> Result<LinkReport, ConnectorError> {
-        self.events.push("connect");
-        Ok(LinkReport::new(device.clone(), LinkStatus::Connected, None))
+        Ok(self.attach(device))
     }
 
     fn reader(&self, _: &DeviceId) -> Option<Arc<dyn DeviceReader>> {
@@ -132,9 +156,29 @@ impl Connector for Mock {
         read(&self.events, points)
     }
 
+    /// The connection is lost once, at the third check.
+    async fn check_connection(&mut self, _: &DeviceId) -> Result<(), ConnectorError> {
+        if self.events.push("check") == 3 {
+            return Err(ConnectorError::Transport("connection lost".into()));
+        }
+        Ok(())
+    }
+
     async fn disconnect(&mut self) -> Result<(), ConnectorError> {
         Ok(())
     }
+}
+
+/// The link statuses of device `d`, in order, without repeats.
+fn changes(records: &[ot_conformance::broker::Record]) -> Vec<String> {
+    let mut changes: Vec<String> = records
+        .iter()
+        .filter(|r| r.topic == "te/device/d/ot/bench/status/link")
+        .filter_map(|r| r.json().ok())
+        .filter_map(|j| j["status"].as_str().map(str::to_string))
+        .collect();
+    changes.dedup();
+    changes
 }
 
 async fn check(workers: bool) {
@@ -152,7 +196,7 @@ async fn check(workers: bool) {
     let mark = broker.mark();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let run = tokio::spawn(tedge_dot_sdk::runtime::run_until(
-        Box::new(Mock { events: events.clone(), workers }),
+        Box::new(Mock { events: events.clone(), workers, refuse_first: false }),
         config,
         std::env::temp_dir().join(format!("link-model-{workers}.toml")),
         async {
@@ -170,20 +214,8 @@ async fn check(workers: bool) {
     let _ = tokio::time::timeout(Duration::from_secs(15), run).await;
 
     let records = broker.records_from(mark);
-    let links: Vec<String> = records
-        .iter()
-        .filter(|r| r.topic == "te/device/d/ot/bench/status/link")
-        .filter_map(|r| r.json().ok())
-        .filter_map(|j| j["status"].as_str().map(str::to_string))
-        .collect();
-    let mut changes: Vec<String> = Vec::new();
-    for status in links {
-        if changes.last() != Some(&status) {
-            changes.push(status);
-        }
-    }
     assert_eq!(
-        changes,
+        changes(&records),
         ["connected", "degraded", "connected"],
         "{name}: no `disconnected`, and no `connected` before a healthy read"
     );
@@ -223,4 +255,34 @@ async fn a_lost_link_degrades_waits_for_its_reconnect_and_a_healthy_read() {
 #[tokio::test]
 async fn a_lost_link_degrades_waits_for_its_reconnect_and_a_healthy_read_on_a_reader() {
     check(true).await;
+}
+
+#[tokio::test]
+async fn a_device_with_nothing_to_read_is_connected_once_it_reconnects() {
+    let broker = BrokerHandle::start().await.unwrap();
+    let text = format!(
+        "[connector]\nprotocol = \"bench\"\npoll_interval = \"500ms\"\n\
+         [mqtt]\nhost = \"127.0.0.1\"\nport = {}\n\
+         [[device]]\nname = \"d\"\nprotocol_address = {{}}\n\
+         [[device.point]]\nid = \"p\"\ndatatype = \"float64\"\naccess = \"write\"\naddress = {{}}\n",
+        broker.port()
+    );
+    let config = tedge_dot_sdk::resolve_config(&text, std::path::Path::new(".")).unwrap();
+    let events = Arc::new(Events::default());
+    let mark = broker.mark();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let run = tokio::spawn(tedge_dot_sdk::runtime::run_until(
+        Box::new(Mock { events: events.clone(), workers: false, refuse_first: true }),
+        config,
+        std::env::temp_dir().join("link-model-unread.toml"),
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    let _ = stop_tx.send(());
+    let _ = tokio::time::timeout(Duration::from_secs(15), run).await;
+
+    assert_eq!(changes(&broker.records_from(mark)), ["disconnected", "connected", "degraded", "connected"]);
+    assert_eq!(events.count("read"), 0);
 }

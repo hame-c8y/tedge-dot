@@ -16,7 +16,15 @@
  *   3.5  reconnect, read 4 good      connected
  *
  * Run for each read path: one point at a time, read_points, and on the read
- * workers. */
+ * workers.
+ *
+ * A device with nothing to read (a write-only point) has no read to wait for:
+ * the reconnect itself publishes `connected`.
+ *
+ *   0.0  the initial connect fails   disconnected, reconnect due at 1.0
+ *   1.0  reconnect                   connected
+ *   1.x  the module's check fails    degraded, reconnect due 1 s later
+ *   2.x  reconnect                   connected */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,6 +114,24 @@ static void fake_disconnect(tdot_connector_t *self, tdot_device_t *dev) {
 
 static void fake_destroy(tdot_connector_t *self) { free(self); }
 
+/* The link statuses of device d in the runtime's log, in the order they were
+ * published. */
+static void read_links(const char *log_path, char *links, size_t len) {
+    links[0] = '\0';
+    FILE *fp = fopen(log_path, "r");
+    char line[4096];
+    while (fp && fgets(line, sizeof line, fp)) {
+        const char *at = strstr(line, "device d: link ");
+        if (!at)
+            continue;
+        char word[32] = "";
+        sscanf(at + strlen("device d: link "), "%31[a-z]", word);
+        snprintf(links + strlen(links), len - strlen(links), "%s%s", links[0] ? " " : "", word);
+    }
+    if (fp)
+        fclose(fp);
+}
+
 static void run(const char *name, bool batched, bool workers) {
     char dir[] = "/tmp/tdot-link-model-XXXXXX";
     if (!mkdtemp(dir)) {
@@ -160,21 +186,8 @@ static void run(const char *name, bool batched, bool workers) {
           name, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 
     /* The link statuses, in the order they were published. */
-    char links[256] = "";
-    fp = fopen(log_path, "r");
-    char line[4096];
-    while (fp && fgets(line, sizeof line, fp)) {
-        const char *at = strstr(line, "device d: link ");
-        if (!at)
-            continue;
-        char status_word[32] = "";
-        sscanf(at + strlen("device d: link "), "%31[a-z]", status_word);
-        if (links[0])
-            strncat(links, " ", sizeof links - strlen(links) - 1);
-        strncat(links, status_word, sizeof links - strlen(links) - 1);
-    }
-    if (fp)
-        fclose(fp);
+    char links[256], line[4096];
+    read_links(log_path, links, sizeof links);
     CHECK(strcmp(links, "connected degraded connected") == 0,
           "%s: the link goes connected, degraded, connected (no `disconnected`, no "
           "`connected` before a healthy read): got '%s'",
@@ -239,7 +252,89 @@ static void run(const char *name, bool batched, bool workers) {
     }
 }
 
+static int connects;
+
+static int fail_first_connect(tdot_connector_t *self, tdot_device_t *dev, char *err,
+                              size_t errlen) {
+    (void)self, (void)dev;
+    if (++connects > 1)
+        return 0;
+    snprintf(err, errlen, "connection refused");
+    return -1;
+}
+
+/* The connection is lost once, at the third check after the reconnect. */
+static int fail_third_check(tdot_connector_t *self, tdot_device_t *dev, char *err,
+                            size_t errlen) {
+    static int checks;
+    (void)self, (void)dev;
+    if (++checks != 3)
+        return 0;
+    snprintf(err, errlen, "connection lost");
+    return -1;
+}
+
+static int never_read(tdot_connector_t *self, tdot_device_t *dev, tdot_point_t *pt,
+                      tdot_sample_t *out) {
+    (void)self, (void)dev, (void)pt, (void)out;
+    _exit(6);
+}
+
+/* A device with nothing to read. */
+static void run_unread(void) {
+    char cfg_path[] = "/tmp/tdot-link-unread-XXXXXX";
+    char log_path[] = "/tmp/tdot-link-unread-log-XXXXXX";
+    int fd = mkstemp(cfg_path), log = mkstemp(log_path);
+    FILE *fp = fd < 0 || log < 0 ? NULL : fdopen(fd, "w");
+    if (!fp) {
+        perror("mkstemp");
+        failures++;
+        return;
+    }
+    fputs("[connector]\nprotocol = \"fake\"\npoll_interval = \"500ms\"\n"
+          "[[device]]\nname = \"d\"\nprotocol_address = {}\n"
+          "  [[device.point]]\n  id = \"p\"\n  datatype = \"uint16\"\n"
+          "  access = \"write\"\n  address = {}\n",
+          fp);
+    fclose(fp);
+
+    fflush(stdout);
+    pid_t child = fork();
+    if (child == 0) {
+        dup2(log, STDERR_FILENO);
+        char err[256];
+        tdot_config_t *cfg = tdot_config_load(cfg_path, err, sizeof err);
+        if (!cfg)
+            _exit(4);
+        tdot_connector_t *conn = calloc(1, sizeof *conn);
+        conn->protocol = "fake";
+        conn->configure = fake_configure;
+        conn->connect_device = fail_first_connect;
+        conn->check_device = fail_third_check;
+        conn->read_point = never_read;
+        conn->write_point = fake_write;
+        conn->disconnect_device = fake_disconnect;
+        conn->destroy = fake_destroy;
+        tdot_run_opts_t opts = {.output = TDOT_OUTPUT_STDOUT, .duration_s = 3.5};
+        _exit(tdot_runtime_run(conn, cfg, &opts) != 0 ? 5 : 0);
+    }
+    close(log);
+    int status = 0;
+    waitpid(child, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "nothing to read: the runtime run failed (exit %d)",
+          WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    char links[256];
+    read_links(log_path, links, sizeof links);
+    CHECK(strcmp(links, "disconnected connected degraded connected") == 0,
+          "nothing to read: a reconnect publishes `connected`, a failed check `degraded`: "
+          "got '%s'", links);
+    unlink(cfg_path);
+    unlink(log_path);
+}
+
 int main(void) {
+    run_unread();
     run("read_point", false, false);
     run("read_points", true, false);
     run("read_point on workers", false, true);

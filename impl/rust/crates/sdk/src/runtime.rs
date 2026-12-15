@@ -427,6 +427,37 @@ fn pushing(config: &ConnectorConfig, subscribed: &HashSet<(usize, String)>, devi
         .is_some_and(|index| subscribed.iter().any(|(i, _)| *i == index))
 }
 
+/// Whether no point of `device` is ever read: write-only points and methods (or no point at
+/// all). With no read to judge its link, a reconnect that succeeds does.
+fn nothing_to_read(device: &crate::config::DeviceConfig) -> bool {
+    !device.points.iter().any(is_read)
+}
+
+/// Why the connection to `device` is gone, as far as the module can tell.
+async fn connection_lost(
+    connector: &mut Box<dyn Connector>,
+    device: &str,
+    limits: Limits,
+) -> Option<String> {
+    match bounded(limits, "check_connection", connector.check_connection(&device.to_string())).await {
+        Ok(()) | Err(ConnectorError::Unsupported(_)) => None,
+        Err(e) => Some(e.to_string()),
+    }
+}
+
+/// The devices to ask [`connection_lost`] on every tick: connected, and with nothing to read.
+fn unread_devices(
+    config: &ConnectorConfig,
+    reconnects: &HashMap<String, ReconnectEntry>,
+) -> Vec<String> {
+    config
+        .devices
+        .iter()
+        .filter(|d| nothing_to_read(d) && !reconnects.contains_key(&d.name))
+        .map(|d| d.name.clone())
+        .collect()
+}
+
 /// The devices not to read this tick: those waiting for a reconnect (§8.1).
 fn awaiting_reconnect(
     config: &ConnectorConfig,
@@ -482,7 +513,8 @@ async fn connect_device(
 /// A successful transport reconnect is deliberately NOT published as `connected`: an
 /// application-level outage keeps the transport connectable while reads still fail, and
 /// publishing `connected` here would make the retained link status flap. The next healthy
-/// poll batch publishes the `connected` transition (with the stashed device descriptor);
+/// poll batch publishes the `connected` transition (with the stashed device descriptor), and
+/// for a device with nothing to read the caller does;
 /// failed attempts, those `operation_timeout` cut off included, publish `disconnected` once via
 /// `publish_if_changed`.
 /// Returns true when the transport is back, so the caller can re-arm anything that died with
@@ -963,6 +995,13 @@ pub async fn run_until_reloadable(
                             if !push_recovery.contains_key(&device) {
                                 warn!(%device, "push delivery is down: {}", reason.as_deref().unwrap_or_default());
                             }
+                            // The connection went with it: the next poll would only find out
+                            // later, or not before the reconnect.
+                            if let Some(reason) = connection_lost(&mut connector, &device, limits).await {
+                                links.note_poll(&client, &device, false, Some(reason), &config).await;
+                                publisher.set_stale(&device, true);
+                                read_failed(&mut reconnects, &device);
+                            }
                             push_recovery.entry(device).or_insert_with(ReconnectEntry::new);
                         }
                         PushAction::Recover { dead: false } => {
@@ -972,6 +1011,13 @@ pub async fn run_until_reloadable(
                     }
                 }
                 retain_pushed(&mut push_recovery, &config, &pushed);
+                for device in unread_devices(&config, &reconnects) {
+                    if let Some(reason) = connection_lost(&mut connector, &device, limits).await {
+                        links.note_poll(&client, &device, false, Some(reason), &config).await;
+                        publisher.set_stale(&device, true);
+                        read_failed(&mut reconnects, &device);
+                    }
+                }
                 // The reporting policy (§5.3): held and settled readings whose time has come, and
                 // the heartbeat reads of pushed points that have been quiet too long.
                 // Neither a device with a read in flight (§5.6) nor one waiting for its
@@ -1139,6 +1185,11 @@ pub async fn run_until_reloadable(
                                 rebuild_schedule(&schedule, &config, &subscribed, device_index);
                             reporter.invalidate();
                         }
+                    }
+                    if restored && config.devices.iter().any(|d| d.name == device && nothing_to_read(d)) {
+                        links.note_poll(&client, &device, true, None, &config).await;
+                        publisher.set_stale(&device, false);
+                        reconnects.remove(&device);
                     }
                 }
             }
@@ -1481,6 +1532,12 @@ pub async fn run_stdout_until(
                     }
                 }
                 retain_pushed(&mut push_recovery, &config, &pushed);
+                for device in unread_devices(&config, &reconnects) {
+                    if let Some(reason) = connection_lost(&mut connector, &device, limits).await {
+                        warn!(%device, "{reason}");
+                        read_failed(&mut reconnects, &device);
+                    }
+                }
                 // Every read here is made in this loop, so no device has one in flight; one
                 // waiting for its reconnect is not read (§8.1).
                 let paused = awaiting_reconnect(&config, &reconnects);
@@ -1570,6 +1627,9 @@ pub async fn run_stdout_until(
                                 rebuild_schedule(&schedule, &config, &subscribed, device_index);
                             reporter.invalidate();
                         }
+                    }
+                    if restored && config.devices.iter().any(|d| d.name == device && nothing_to_read(d)) {
+                        reconnects.remove(&device);
                     }
                 }
             }

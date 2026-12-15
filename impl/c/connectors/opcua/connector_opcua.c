@@ -4404,6 +4404,33 @@ static int drain_subscriptions(tdot_connector_t *self, tdot_device_t *dev,
     return 0;
 }
 
+/* A device with nothing to read: let the client take in what arrived on its
+ * connection (a close, a channel renewal) and see whether the session stands. */
+static int check_device(tdot_connector_t *self, tdot_device_t *dev, char *err,
+                        size_t errlen) {
+    (void)self;
+    ua_device_t *ua = dev->proto;
+    if (!ua || !ua->client) {
+        snprintf(err, errlen, "not connected");
+        return -1;
+    }
+    UA_StatusCode rc = UA_Client_run_iterate(ua->client, 0);
+    UA_SecureChannelState channel_state;
+    UA_SessionState session_state;
+    UA_StatusCode connect_status;
+    UA_Client_getState(ua->client, &channel_state, &session_state,
+                       &connect_status);
+    if (rc == UA_STATUSCODE_GOOD)
+        rc = connect_status;
+    if (rc == UA_STATUSCODE_GOOD && session_state == UA_SESSIONSTATE_ACTIVATED)
+        return 0;
+    snprintf(err, errlen, "connection lost: %s",
+             UA_StatusCode_name(rc != UA_STATUSCODE_GOOD
+                                    ? rc
+                                    : UA_STATUSCODE_BADCONNECTIONCLOSED));
+    return -1;
+}
+
 static void destroy(tdot_connector_t *self) {
     if (self->state)
         wipe_secrets(self->state);
@@ -4431,6 +4458,7 @@ tdot_connector_t *tdot_connector_opcua_new(void) {
     c->call_method = call_method;
     c->subscribe_device = subscribe_device;
     c->drain_subscriptions = drain_subscriptions;
+    c->check_device = check_device;
     c->disconnect_device = disconnect_device;
     c->device_info = device_info;
     c->destroy = destroy;

@@ -1183,6 +1183,20 @@ impl Connector for OpcuaConnector {
         Ok(())
     }
 
+    async fn check_connection(&mut self, device: &DeviceId) -> Result<(), ConnectorError> {
+        let handle = self
+            .sessions
+            .get(device)
+            .ok_or_else(|| ConnectorError::NotConnected(device.clone()))?;
+        let health = lock_health(&handle.health);
+        if health.connected {
+            return Ok(());
+        }
+        Err(ConnectorError::Transport(
+            health.reason.clone().unwrap_or_else(|| "session is not connected".into()),
+        ))
+    }
+
     async fn check_subscription(&mut self, device: &DeviceId) -> Result<(), ConnectorError> {
         let handle = self
             .sessions
