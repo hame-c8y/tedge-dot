@@ -27,7 +27,7 @@ pub use config::{
 
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tedge_dot_sdk::{
     Access, Capabilities, CommandRequest, CommandResult, ConfigError, Connector, ConnectorConfig,
     ConnectorError, DataType, DeviceId, LinkReport, LinkStatus, Mode, PointRef, Quality, Sample,
@@ -68,6 +68,18 @@ struct DeviceState {
     iface_name: String,
     last_frame: Arc<Mutex<HashMap<u32, [u8; CLASSIC_PAYLOAD_LEN]>>>,
     _task: Option<tokio::task::JoinHandle<()>>,
+    /// Why the subscribe task stopped receiving, once it has.
+    stopped: Arc<OnceLock<String>>,
+}
+
+impl Drop for DeviceState {
+    /// Dropping a JoinHandle detaches its task, which would go on publishing beside the
+    /// subscription that replaces it.
+    fn drop(&mut self) {
+        if let Some(task) = self._task.take() {
+            task.abort();
+        }
+    }
 }
 
 // ─── Public connector ────────────────────────────────────────────────────────
@@ -170,8 +182,35 @@ impl Connector for CanbusConnector {
         }
     }
 
+    async fn begin_connect(&mut self) -> Result<(), ConnectorError> {
+        self.state.clear();
+        Ok(())
+    }
+
     async fn connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
-        self.platform_connect().await
+        self.begin_connect().await?;
+        let names: Vec<DeviceId> = self.devices.keys().cloned().collect();
+        Ok(names.iter().map(|name| self.platform_connect(name)).collect())
+    }
+
+    /// Each device has a socket of its own, so one can be reconnected without the others.
+    async fn reconnect(&mut self, device: &DeviceId) -> Result<LinkReport, ConnectorError> {
+        if !self.devices.contains_key(device) {
+            return Err(ConnectorError::NotConnected(device.clone()));
+        }
+        self.state.remove(device);
+        Ok(self.platform_connect(device))
+    }
+
+    async fn check_subscription(&mut self, device: &DeviceId) -> Result<(), ConnectorError> {
+        let state = self
+            .state
+            .get(device)
+            .ok_or_else(|| ConnectorError::NotConnected(device.clone()))?;
+        match state.stopped.get() {
+            None => Ok(()),
+            Some(reason) => Err(ConnectorError::Transport(reason.clone())),
+        }
     }
 
     async fn read_points(
@@ -206,13 +245,6 @@ impl Connector for CanbusConnector {
     }
 
     async fn disconnect(&mut self) -> Result<(), ConnectorError> {
-        // Abort push loops explicitly: dropping a JoinHandle detaches the task, which would
-        // leave the old subscription publishing after a config reload re-subscribes.
-        for state in self.state.values_mut() {
-            if let Some(task) = state._task.take() {
-                task.abort();
-            }
-        }
         self.state.clear();
         Ok(())
     }
@@ -227,40 +259,31 @@ mod linux_impl {
     use tracing::debug;
 
     impl CanbusConnector {
-        pub(super) async fn platform_connect(
-            &mut self,
-        ) -> Result<Vec<LinkReport>, ConnectorError> {
-            let names: Vec<String> = self.devices.keys().cloned().collect();
-            let mut reports = Vec::new();
-            for name in names {
-                let iface_name = self.devices[&name].interface.interface.clone();
-                match socketcan::CanSocket::open(&iface_name) {
-                    Ok(_probe) => {
-                        info!("SocketCAN interface {iface_name} available for device {name}");
-                        let last_frame = Arc::new(Mutex::new(HashMap::new()));
-                        self.state.insert(
-                            name.clone(),
-                            DeviceState { iface_name: iface_name.clone(), last_frame, _task: None },
-                        );
-                        reports.push(LinkReport {
-                            device: name,
-                            status: LinkStatus::Connected,
-                            reason: None,
-                            info: Some(serde_json::json!({ "interface": iface_name })),
-                        });
-                    }
-                    Err(e) => {
-                        warn!("failed to open {iface_name}: {e}");
-                        reports.push(LinkReport {
-                            device: name,
-                            status: LinkStatus::Disconnected,
-                            reason: Some(e.to_string()),
-                            info: Some(serde_json::json!({ "interface": iface_name })),
-                        });
+        pub(super) fn platform_connect(&mut self, name: &DeviceId) -> LinkReport {
+            let iface_name = self.devices[name].interface.interface.clone();
+            let info = Some(serde_json::json!({ "interface": iface_name }));
+            match socketcan::CanSocket::open(&iface_name) {
+                Ok(_probe) => {
+                    info!("SocketCAN interface {iface_name} available for device {name}");
+                    self.state.insert(
+                        name.clone(),
+                        DeviceState {
+                            iface_name,
+                            last_frame: Arc::new(Mutex::new(HashMap::new())),
+                            _task: None,
+                            stopped: Arc::default(),
+                        },
+                    );
+                    LinkReport { info, ..LinkReport::new(name.clone(), LinkStatus::Connected, None) }
+                }
+                Err(e) => {
+                    warn!("failed to open {iface_name}: {e}");
+                    LinkReport {
+                        info,
+                        ..LinkReport::new(name.clone(), LinkStatus::Disconnected, Some(e.to_string()))
                     }
                 }
             }
-            Ok(reports)
         }
 
         pub(super) async fn platform_subscribe(
@@ -307,8 +330,11 @@ mod linux_impl {
                 warn!("could not set CAN hardware filters on {iface_name}: {e}");
             }
 
+            let stopped = state.stopped.clone();
             let task = tokio::spawn(async move {
-                subscribe_loop(async_socket, device_id, iface_name, id_map, last_frame, sink).await;
+                let reason =
+                    subscribe_loop(async_socket, device_id, iface_name, id_map, last_frame, sink).await;
+                let _ = stopped.set(reason);
             });
             state._task = Some(task);
             Ok(())
@@ -391,6 +417,7 @@ mod linux_impl {
         }
     }
 
+    /// Publish the frames of one device until its socket fails; returns why it stopped.
     async fn subscribe_loop(
         socket: socketcan::tokio::CanSocket,
         device: DeviceId,
@@ -398,7 +425,7 @@ mod linux_impl {
         id_map: HashMap<u32, Vec<(String, CanPoint)>>,
         last_frame: Arc<Mutex<HashMap<u32, [u8; CLASSIC_PAYLOAD_LEN]>>>,
         sink: SampleSink,
-    ) {
+    ) -> String {
         loop {
             match socket.read_frame().await {
                 Ok(frame) => {
@@ -415,7 +442,7 @@ mod linux_impl {
                             let sample = build_sample(&device, pid, pt, &payload, ts);
                             if sink.send(sample).await.is_err() {
                                 debug!("sink closed, stopping subscribe loop for {iface_name}");
-                                return;
+                                return "the sample sink is closed".into();
                             }
                         }
                     }
@@ -428,7 +455,7 @@ mod linux_impl {
                             let _ = sink.send(make_bad_sample(&device, pid, &e.to_string(), ts)).await;
                         }
                     }
-                    return;
+                    return format!("recv error on {iface_name}: {e}");
                 }
             }
         }
@@ -439,18 +466,12 @@ mod linux_impl {
 
 #[cfg(not(target_os = "linux"))]
 impl CanbusConnector {
-    async fn platform_connect(&mut self) -> Result<Vec<LinkReport>, ConnectorError> {
-        let reports = self
-            .devices
-            .keys()
-            .map(|name| LinkReport {
-                device: name.clone(),
-                status: LinkStatus::Disconnected,
-                reason: Some("SocketCAN is only available on Linux".into()),
-                info: None,
-            })
-            .collect();
-        Ok(reports)
+    fn platform_connect(&mut self, name: &DeviceId) -> LinkReport {
+        LinkReport::new(
+            name.clone(),
+            LinkStatus::Disconnected,
+            Some("SocketCAN is only available on Linux".into()),
+        )
     }
 
     async fn platform_subscribe(
