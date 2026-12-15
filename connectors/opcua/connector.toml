@@ -164,6 +164,20 @@ default_mode     = "typed"
   datatype = "uint32"
   address  = { node_id = "ns=2;s=Ticks" }
 
+# The same simulator again, as a device with nothing to read: its one point is only written, so
+# neither a poll nor a subscription can tell that the server is gone or back. See "A Stopped
+# Server Is Reported The Same Way On Every Device" in tests/opcua_e2e.robot.
+[[device]]
+name             = "opcw"
+protocol_address = { endpoint = "opc.tcp://simulator:4840/", security_policy = "None", security_mode = "none" }
+default_mode     = "typed"
+
+  [[device.point]]
+  id       = "setpoint"
+  datatype = "int32"
+  access   = "write"
+  address  = { node_id = "ns=2;s=Setpoint" }
+
 # A pushed point sampled much faster than the device polls (contract §3.1 `sampling_interval`).
 # With only poll_interval the monitored item would be sampled -- and the subscription published --
 # once an hour, so Ticks (+1 every second) would arrive at most hourly; sampling_interval makes
