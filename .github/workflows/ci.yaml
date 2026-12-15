@@ -62,13 +62,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+        # Not `gh pr diff --name-only`: GitHub refuses a diff of more than 20,000 lines. This
+        # endpoint stops at 3,000 files without an error, so a list that long counts as a failure.
+        # The warning goes to stderr, since stdout ends up in $GITHUB_OUTPUT.
         run: |
           if [ "${{ github.event_name }}" != pull_request ]; then
             ci/changed-areas.sh --all
-          elif files=$(gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" --name-only); then
+          elif files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename') &&
+              [ "$(wc -l <<< "$files")" -lt 3000 ]; then
             ci/changed-areas.sh <<< "$files"
           else
-            echo "::warning::could not list the pull request's files; running every job"
+            echo "::warning::could not list the pull request's files; running every job" >&2
             ci/changed-areas.sh --all
           fi | tee -a "$GITHUB_OUTPUT"
 
