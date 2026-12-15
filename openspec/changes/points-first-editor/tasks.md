@@ -54,3 +54,19 @@
 - [x] 8.1 `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
 - [x] 8.2 Open the demo gateway's files in the editor read-only: points table, panel, drawers, last values and realtime updates, the device list with a file of six or more devices in a draft; install nothing on the demo device
 - [x] 8.3 `TESTING.md` lists only what Claude cannot test: installing the plugin build, a gateway other than the demo device, users without repository rights, and other browsers
+
+## 9. Screen sizes
+
+- [x] 9.1 Gateway tab: the file list at most 360 px from 992 px; below, the list above the pane, the page scrolls, Discard and Install pinned to the bottom; status, path and service scroll with the form
+- [x] 9.2 Compact form under 600 px: the panel in the table's place, back to the point's row on close; the device list from six on as a select
+- [x] 9.3 Points table leaves out Last value, then Data reporting, then Address; the kind filters wrap; `shared/layout.ts` with tests
+- [x] 9.4 Check on the dev server at 2560, 1920, 1440, 1280, 1024, 768 and 375 px wide, read-only on the demo gateway
+
+## 10. Keyboard and screen readers
+
+- [x] 10.1 Points as one tab stop: Enter opens the last or first point and goes into an open point's panel; a live region reads the id and place; the open row is current; row checkboxes named after their points
+- [x] 10.2 Focus: the panel takes it where it replaces the table and gives it back to the rows on close; drawers take it on their first field and give it back to their opener
+- [x] 10.3 The tab's file list and the device tabs by keyboard: files as tab stops with Enter and Space, tabs with arrows, Home, End and a tab panel
+- [x] 10.4 Names and contrast: Has problems icons as images, the All filter's name, the panel title as a heading, warning and success text in Codex's dark variants, severity as a mark beside dark text, the device line wraps on a phone
+- [x] 10.5 Check on the dev server with the keyboard alone, read-only on the demo gateway, at 1440, 1024 and 320 px
+

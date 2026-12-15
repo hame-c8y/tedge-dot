@@ -84,7 +84,8 @@ files first, point libraries in a second list (see [Point libraries](#point-libr
 The editor shows a file as a **form** or as **TOML**, switched above the editing area. Both edit
 the same file. The form shows a connector file points first: its devices, the points of the
 selected device in a table, and the open point in a panel beside the table. The settings that
-apply to a whole device or file are in bottom drawers.
+apply to a whole device or file are in bottom drawers. On a narrow screen, such as a phone, the
+panel takes the table's place until you close it, and a device list becomes a select.
 
 #### Devices
 
@@ -121,9 +122,11 @@ Inherited points can't be selected; Override (in the panel) makes them the devic
 [Points from a namespace scan](#points-from-a-namespace-scan)). **Export** saves the points as a
 list (see [Point lists](#point-lists)).
 
-Select a row, or press Enter on it, to open its point in the panel; the table narrows to the id and
-In Cumulocity while the panel is open. The up and down arrows move to the previous and next point,
-and Escape closes the panel.
+Select a row to open its point in the panel; the table narrows to the id and In Cumulocity while
+the panel is open. With the keyboard, tab to the points and press Enter: the up and down arrows
+move to the previous and next point, Enter again moves into the panel, and Escape closes it and
+returns to the points. A table too narrow for all its columns leaves out Last value first,
+then Data reporting, then Address.
 
 #### The point panel
 

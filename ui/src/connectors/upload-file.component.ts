@@ -63,7 +63,7 @@ type State = 'pick' | 'saving' | 'done';
                 <i
                   class="m-r-8 m-t-4"
                   [c8yIcon]="u.check.status === 'ready' ? 'check-circle' : 'exclamation-circle'"
-                  [class.text-success]="u.check.status === 'ready'"
+                  [class.text-success-dark]="u.check.status === 'ready'"
                   [class.text-danger]="u.check.status !== 'ready'"
                 ></i>
                 <div class="flex-grow">

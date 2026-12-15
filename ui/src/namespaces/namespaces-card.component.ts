@@ -21,8 +21,9 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
   imports: [CoreModule],
   template: `
     <div class="card">
-      <div class="card-header separator d-flex a-i-center">
-        <div class="card-title flex-grow">{{ 'Namespaces' | translate }}</div>
+      <div class="card-header separator d-flex a-i-center flex-wrap">
+        <!-- On a phone the actions wrap below the title rather than squeeze it. -->
+        <div class="card-title flex-grow text-nowrap">{{ 'Namespaces' | translate }}</div>
         @if (scanAllowed()) {
           <button class="btn btn-link btn-sm" type="button" (click)="scan()">
             <i c8yIcon="search"></i> {{ 'Scan address space' | translate }}

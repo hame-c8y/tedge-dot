@@ -89,7 +89,7 @@ export function parseValues(text: string): (string | number | boolean)[] {
                 <tdot-input [label]="'Series' | translate" [value]="measurement().series" [placeholder]="names().series.value" [hint]="nameHint('series')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ series: $any($event) })" />
               </div>
               @if (measurement().group !== undefined) {
-                <p class="text-warning small m-b-0">{{ '"group" is deprecated: set the type and fragment.' | translate }}</p>
+                <p class="text-warning-dark small m-b-0">{{ '"group" is deprecated: set the type and fragment.' | translate }}</p>
               }
             }
           </div></div>

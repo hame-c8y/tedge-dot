@@ -14,6 +14,7 @@ import { BrowseDrawerComponent } from './drawers/browse.drawer';
 import { EditorDrawersService } from './drawers/editor-drawer';
 import { LibrarySettingsDrawerComponent } from './drawers/library-settings.drawer';
 import { FormState } from './form-parts';
+import { PanelPlacement } from './points/panel-placement';
 import { PointPanelComponent } from './points/point-panel.component';
 import { PointsTableComponent, saveCsv } from './points/points-table.component';
 
@@ -27,6 +28,7 @@ import { PointsTableComponent, saveCsv } from './points/points-table.component';
   selector: 'tdot-library-form',
   imports: [CoreModule, PointsTableComponent, PointPanelComponent],
   providers: [FormState],
+  host: { class: 'd-block' },
   template: `
     <div class="d-flex a-i-center gap-8 m-b-8">
       <i c8yIcon="book" class="text-muted"></i>
@@ -34,21 +36,24 @@ import { PointsTableComponent, saveCsv } from './points/points-table.component';
       <button type="button" class="btn btn-default btn-sm m-l-auto" (click)="openSettings()">
         <i c8yIcon="cog"></i> {{ 'Library settings' | translate }}
         @if (settingsError()) {
-          <i class="text-danger m-l-4" c8yIcon="exclamation-circle" [attr.aria-label]="'Has problems' | translate"></i>
+          <i class="text-danger m-l-4" c8yIcon="exclamation-circle" role="img" [attr.aria-label]="'Has problems' | translate"></i>
         }
       </button>
     </div>
     <div class="d-flex gap-16 a-i-start">
+      <!-- Beside the panel, or hidden while the panel takes its place, keeping its filters. -->
       <tdot-points-table
         class="min-width-0"
-        [style.flex]="open() ? '0 0 40%' : '1 1 auto'"
+        [class.hidden]="!!open() && compact()"
+        [style.flex]="open() && !compact() ? '0 0 40%' : '1 1 auto'"
         [rows]="views()"
-        [narrow]="!!open()"
+        [narrow]="!!open() && !compact()"
         [openKey]="openKey()"
         [errorKeys]="errorKeys()"
         [canBrowse]="protocol() === 'opcua'"
         [confirmRemove]="confirmRemove"
-        (open)="openKey.set($event)"
+        (open)="openPoint($event)"
+        (enterPanel)="placement.focusPanel()"
         (add)="addPointHere()"
         (addFromNamespace)="pointsFromNamespace.emit()"
         (exportList)="exportList()"
@@ -56,7 +61,7 @@ import { PointsTableComponent, saveCsv } from './points/points-table.component';
       @if (open(); as view) {
         <tdot-point-panel
           class="flex-grow min-width-0"
-          style="position: sticky; top: 0; max-height: var(--tdot-editor-height, 75vh)"
+          [class.tdot-panel-beside]="!compact()"
           [view]="view"
           [context]="openContext()!"
           [deviceType]="libraryType()"
@@ -65,7 +70,7 @@ import { PointsTableComponent, saveCsv } from './points/points-table.component';
           [hasPrevious]="!!neighbour(-1)"
           [hasNext]="!!neighbour(1)"
           [serverType]="serverTypes().get(view.key)"
-          (closed)="openKey.set(undefined)"
+          (closed)="closePanel()"
           (move)="move($event)"
           (browse)="browse(view)"
         />
@@ -94,6 +99,9 @@ export class LibraryFormComponent {
   /** "From namespace" (OPC UA libraries). */
   readonly pointsFromNamespace = output<void>();
 
+  protected readonly placement = new PanelPlacement();
+  /** Too narrow for the panel beside the table. */
+  readonly compact = this.placement.compact;
   readonly openKey = signal<string | undefined>(undefined);
   readonly serverTypes = signal<ReadonlyMap<string, string>>(new Map());
 
@@ -160,14 +168,30 @@ export class LibraryFormComponent {
   move(step: -1 | 1): void {
     const key = this.neighbour(step);
     if (key) {
-      this.openKey.set(key);
+      this.openPoint(key);
     }
+  }
+
+  /** Opens point `key`'s panel, or closes it without a key. */
+  openPoint(key: string | undefined): void {
+    if (!key) {
+      this.closePanel();
+      return;
+    }
+    this.openKey.set(key);
+    this.placement.opened();
+  }
+
+  closePanel(): void {
+    const key = this.openKey();
+    this.openKey.set(undefined);
+    this.placement.closed(key);
   }
 
   addPointHere(): void {
     const before = Array.isArray(this.config()['point']) ? this.config()['point'].length : 0;
     this.state.edit(config => addLibraryPoint(config));
-    this.openKey.set(`own:${before}`);
+    this.openPoint(`own:${before}`);
   }
 
   exportList(): void {

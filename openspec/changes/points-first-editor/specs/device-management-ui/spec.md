@@ -133,9 +133,11 @@ SHALL name those entries before it asks for confirmation.
 The form of a connector file SHALL open on its first device. While the file has five devices or
 fewer, they SHALL be tabs, each with the device's name and number of points. From six devices on,
 they SHALL be a list beside the points, with a filter by name or address, and each entry SHALL
-show the device's name, its address and, when the editor knows the gateway, its state. Add device
-SHALL be the last tab or the last entry of the list, and SHALL be offered nowhere else. A file
-without devices SHALL show only Add device.
+show the device's name, its address and, when the editor knows the gateway, its state. On a form
+narrower than 600 pixels, the list SHALL be a select of the devices, each with its number of
+points, with Add device beside it. Add device SHALL be the last tab, the last entry of the list or
+beside the select, and SHALL be offered nowhere else. A file without devices SHALL show only Add
+device.
 Above the points, one line SHALL show where the selected device connects (for OPC UA the
 endpoint, the security and the sign-in; for Modbus the host and port or the serial port, and the
 unit id; for other protocols their address), the device's type, and when Cumulocity last got data
@@ -155,6 +157,10 @@ unavailable, or No device yet when the gateway hasn't registered it.
 #### Scenario: Many devices
 - **WHEN** a user opens `modbus-meters.toml`, which has 18 devices
 - **THEN** the devices are a list beside the points, with a filter, and Add device is the list's last entry
+
+#### Scenario: Many devices on a phone
+- **WHEN** a user opens `modbus-meters.toml`, which has 18 devices, on a phone
+- **THEN** the devices are a select with Add device beside it, and the points take the form's width
 
 #### Scenario: Device that stopped sending
 - **WHEN** Cumulocity reports the child device of `meter05` as unavailable, with its last message at 9:02 am
@@ -179,7 +185,9 @@ selectable, and Delete SHALL be the only action on the selected points: it SHALL
 for confirmation and remove their tables. Inherited points SHALL carry their library's name and
 SHALL not be selectable; deleting a point that overrides one brings the library's point back. The
 table SHALL offer Add point, for OPC UA Add points from namespace, and Export, which downloads the
-device's points in the format "Point lists" describes.
+device's points in the format "Point lists" describes. A table too narrow for its columns SHALL
+leave out Last value first, then Data reporting, then Address, and the kind filters SHALL wrap
+when they don't fit on one line.
 
 #### Scenario: Filter by kind
 - **WHEN** Pump01 has 24 points and 3 of them declare an alarm
@@ -197,14 +205,24 @@ device's points in the format "Point lists" describes.
 - **WHEN** `meter07` inherits ten points from `em-3p-meter`
 - **THEN** the ten rows carry `em-3p-meter`, and none of them can be selected
 
+#### Scenario: Narrow table
+- **WHEN** the points table of Pump01 is 520 pixels wide on the OT connectors tab
+- **THEN** it shows Point, Address, In Cumulocity and Data reporting, without Last value
+
+#### Scenario: Table on a phone
+- **WHEN** a user opens Pump01 on a phone
+- **THEN** each point shows its id and In Cumulocity, and the kind filters wrap onto a second line
+
 #### Scenario: Search by address
 - **WHEN** a user searches for `ns=2;s=Bearing`
 - **THEN** the table shows only the points whose address contains `ns=2;s=Bearing`
 
 ### Requirement: Point panel
-Selecting a point SHALL open its panel beside the table. The table SHALL keep its place and narrow
-to the columns Point and In Cumulocity, and the up and down arrow keys in the table SHALL move the
-panel to the previous or next point. The panel SHALL have the sections On the device, In
+Selecting a point SHALL open its panel beside the table, where the table SHALL keep its place and
+narrow to the columns Point and In Cumulocity, and the up and down arrow keys in the table SHALL
+move the panel to the previous or next point. On a form narrower than 600 pixels, the panel SHALL
+take the table's place, and closing it SHALL show the table, with its filters and search, at the
+point's row. The panel SHALL have the sections On the device, In
 Cumulocity, Data reporting and Advanced, and every change in it SHALL be a form edit. On the
 device SHALL hold the point's id, its address fields, its data type, its unit and its access. For
 OPC UA, Browse SHALL open the device's namespace file, chosen as for Add points from namespace, as
@@ -217,6 +235,10 @@ read-only, as "Library references" describes.
 #### Scenario: Next point
 - **WHEN** the panel of `bearingTemperature` is open and a user presses the down arrow key in the table
 - **THEN** the panel shows the next point, and the table keeps its scroll position
+
+#### Scenario: Panel on a phone
+- **WHEN** a user selects `bearingTemperature` on a phone and then closes its panel
+- **THEN** the panel takes the table's place, and closing it shows the table at `bearingTemperature`'s row
 
 #### Scenario: Browse for a node
 - **WHEN** a user chooses Browse on a point of Pump01, whose namespace file holds the node `ns=2;s=Pump01.Flow` of type `Double`, and picks that node
@@ -342,7 +364,9 @@ SHALL span the content area, and SHALL have a header with its title, a body that
 footer with its buttons, centered as in the Codex. A click outside a drawer SHALL not close it.
 Cancel SHALL close the drawer and leave the file unchanged. Escape SHALL do the same, but SHALL ask
 first when the drawer holds changes that are not applied. Confirmations, such as Delete device,
-SHALL stay modals and open over the drawer; Escape SHALL then close only the confirmation.
+SHALL stay modals and open over the drawer; Escape SHALL then close only the confirmation. An open
+drawer SHALL take the focus on its first field, and a closed one SHALL give it back to the control
+that opened it.
 
 #### Scenario: Settings in a drawer
 - **WHEN** a user chooses Edit on Pump01's line
@@ -542,3 +566,49 @@ column SHALL show No device yet. Without a gateway the column SHALL not show.
 #### Scenario: Device not registered yet
 - **WHEN** Pump02 was added but not installed
 - **THEN** its points show No device yet
+
+### Requirement: OT connectors tab on any screen
+From 992 pixels wide, the OT connectors tab SHALL show the file list and the editor pane side by
+side in a card as high as the screen, each scrolling inside; the list SHALL take a third of the
+width up to 360 pixels, and the pane the rest. Below 992 pixels, the list SHALL sit above the pane,
+the page SHALL scroll, and Discard and Install SHALL stay at the bottom of the screen. The file's
+status, path and service SHALL scroll with the form.
+
+#### Scenario: Wide screen
+- **WHEN** a user opens the tab on a screen 2560 pixels wide
+- **THEN** the file list is 360 pixels wide and the editor pane takes the rest
+
+#### Scenario: Phone
+- **WHEN** a user opens the tab on a phone and scrolls down Pump01's points
+- **THEN** the page scrolls, and Discard and Install stay at the bottom of the screen
+
+### Requirement: Editor by keyboard and screen reader
+The OT connectors tab and the editor SHALL work with the keyboard alone and SHALL name what they
+show to a screen reader. Each file in the tab's list SHALL be a tab stop that Enter or Space opens.
+The device tabs SHALL be one tab stop, and the arrow keys, Home and End SHALL select another tab.
+The points SHALL be one tab stop named Points: Enter SHALL open the point opened last, or the
+first; the up and down arrow keys SHALL open the previous or next point; on an open point, Enter
+SHALL put the focus on its panel, a region named after the point. A screen reader SHALL hear the
+point's id and place, such as "status, 2 / 24", when a point opens or the arrow keys move to
+another, and SHALL hear the open row as current. Where the panel takes the table's place, opening
+a point SHALL put the focus on the panel. Closing the panel from inside it SHALL put the focus
+back on the points. Each row's checkbox SHALL be named after its point, an icon that marks a
+problem SHALL be read as Has problems, and the All filter SHALL be named All when it shows only its
+count. Text in the editor SHALL have a contrast of at least 4.5:1: warning and success text SHALL
+use the Codex's dark variants, and an alarm's severity SHALL be dark text beside a colored mark.
+
+#### Scenario: Open a point by keyboard
+- **WHEN** a user tabs from Export to the points of Pump01, presses Enter, then the down arrow
+- **THEN** `activeAlarm` opens, then `status`, and a screen reader hears "status, 2 / 24"
+
+#### Scenario: Into the panel and back
+- **WHEN** a user presses Enter on the open point `status`, tabs to a field and presses Escape
+- **THEN** the focus moves to the panel named `status`, and after Escape it is back on the points
+
+#### Scenario: Drawer by keyboard
+- **WHEN** a user presses Enter on Connector settings and then Escape
+- **THEN** the focus is on Protocol while the drawer is open, and on Connector settings after it closes
+
+#### Scenario: Severity on a tag
+- **WHEN** the In Cumulocity column shows the alarm `pumpCommandFailed` with severity major
+- **THEN** Major is dark text beside an orange mark, not orange text

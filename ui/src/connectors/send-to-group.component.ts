@@ -48,12 +48,12 @@ type State = 'pick' | 'checked' | 'running' | 'done' | 'error';
         }
         @case ('checked') {
           @if (deviceCount() === 0) {
-            <p class="text-warning">
+            <p class="text-warning-dark">
               <i c8yIcon="exclamation-triangle"></i>
               {{ 'This group has no devices directly in it. Pick the group that holds the gateways.' | translate }}
             </p>
           } @else if (missing().length) {
-            <p class="text-warning">
+            <p class="text-warning-dark">
               <i c8yIcon="exclamation-triangle"></i>
               {{ missing().length }} {{ 'of' | translate }} {{ deviceCount() }}
               {{ (libraries().length

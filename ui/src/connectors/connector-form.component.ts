@@ -24,11 +24,13 @@ import { EditorDrawersService } from './drawers/editor-drawer';
 import { FormState } from './form-parts';
 import { type DeviceEntry, DeviceLineComponent, DeviceListComponent, DeviceTabsComponent } from './points/devices.component';
 import { LAST_VALUES_PROVIDERS, LastValuesService } from './points/last-values.service';
+import { PanelPlacement } from './points/panel-placement';
 import { PointPanelComponent } from './points/point-panel.component';
 import { PointsTableComponent, saveCsv } from './points/points-table.component';
 
 /** From this many devices on, a list on the left replaces the tabs (design.md "Layout"). */
 const LIST_FROM = 6;
+let nextPanelId = 0;
 
 /** A device added to another file of the gateway, or to a new file: the host opens that file. */
 export type DeviceForFile = AddDeviceResult;
@@ -36,13 +38,16 @@ export type DeviceForFile = AddDeviceResult;
 /**
  * The form view of a connector file, points first (design.md "Layout"): the devices as tabs or,
  * from six on, a list; the selected device's line; its points table with the open point's panel;
- * and Connector settings, Device settings and Add device in bottom drawers. It shows `config` and
- * emits each edit as a whole new configuration; the editor writes that into the file's text.
+ * and Connector settings, Device settings and Add device in bottom drawers. A compact form shows
+ * the list as a select and the panel in the table's place (design.md "Small screens"). It shows
+ * `config` and emits each edit as a whole new configuration; the editor writes that into the
+ * file's text.
  */
 @Component({
   selector: 'tdot-connector-form',
   imports: [CoreModule, DeviceTabsComponent, DeviceListComponent, DeviceLineComponent, PointsTableComponent, PointPanelComponent],
   providers: [FormState, LastValuesService, ...LAST_VALUES_PROVIDERS],
+  host: { class: 'd-block' },
   template: `
     <div class="d-flex a-i-center gap-8 m-b-8">
       @if (many()) {
@@ -51,7 +56,7 @@ export type DeviceForFile = AddDeviceResult;
       <button type="button" class="btn btn-default btn-sm m-l-auto" (click)="openConnectorSettings()">
         <i c8yIcon="cog"></i> {{ 'Connector settings' | translate }}
         @if (connectorError()) {
-          <i class="text-danger m-l-4" c8yIcon="exclamation-circle" [attr.aria-label]="'Has problems' | translate"></i>
+          <i class="text-danger m-l-4" c8yIcon="exclamation-circle" role="img" [attr.aria-label]="'Has problems' | translate"></i>
         }
       </button>
     </div>
@@ -63,59 +68,82 @@ export type DeviceForFile = AddDeviceResult;
       </div>
     } @else {
       <div class="d-flex gap-16 a-i-start">
-        @if (many()) {
+        @if (many() && !compact()) {
           <tdot-device-list class="flex-no-shrink" style="width: 260px; max-height: 75vh" [devices]="entries()" [selected]="selected()" (select)="selectDevice($event)" (add)="openAddDevice()" />
         }
         <div class="flex-grow min-width-0">
           @if (!many()) {
-            <tdot-device-tabs [devices]="entries()" [selected]="selected()" (select)="selectDevice($event)" (add)="openAddDevice()" />
+            <tdot-device-tabs [devices]="entries()" [selected]="selected()" [panelId]="devicePanelId" (select)="selectDevice($event)" (add)="openAddDevice()" />
+          } @else if (compact()) {
+            <div class="d-flex a-i-center gap-8">
+              <div class="c8y-select-wrapper flex-grow min-width-0">
+                <select class="form-control" [attr.aria-label]="'Device' | translate" (change)="selectDevice(+$any($event.target).value)">
+                  @for (d of entries(); track d.index) {
+                    <option [value]="d.index" [selected]="d.index === selected()">
+                      {{ d.name || ('Device' | translate) + ' ' + (d.index + 1) }} ({{ d.points }}){{ d.error ? ' !' : '' }}
+                    </option>
+                  }
+                </select>
+              </div>
+              <button type="button" class="btn btn-default btn-sm" (click)="openAddDevice()"><i c8yIcon="plus-circle"></i> {{ 'Add device' | translate }}</button>
+            </div>
           }
-          <tdot-device-line
-            class="d-block m-t-8"
-            [address]="line().address"
-            [details]="line().details"
-            [state]="deviceStates()?.get(selected())"
-            [error]="deviceError()"
-            (edit)="openDeviceSettings()"
-          />
-          <div class="d-flex gap-16 a-i-start">
-            <tdot-points-table
-              class="min-width-0"
-              [style.flex]="open() ? '0 0 40%' : '1 1 auto'"
-              [rows]="views()"
-              [narrow]="!!open()"
-              [openKey]="openKey()"
-              [errorKeys]="errorKeys()"
-              [lastValues]="lastValues()"
-              [canBrowse]="protocol() === 'opcua'"
-              [confirmRemove]="confirmRemove"
-              (open)="openKey.set($event)"
-              (add)="addPointHere()"
-              (addFromNamespace)="pointsFromNamespace.emit(selected())"
-              (exportList)="exportList()"
+          <!-- With tabs, the selected device's tab panel. -->
+          <div
+            [id]="devicePanelId"
+            [attr.role]="many() ? null : 'tabpanel'"
+            [attr.aria-labelledby]="many() ? null : devicePanelId + '-tab-' + selected()"
+          >
+            <tdot-device-line
+              class="d-block m-t-8"
+              [address]="line().address"
+              [details]="line().details"
+              [state]="deviceStates()?.get(selected())"
+              [error]="deviceError()"
+              (edit)="openDeviceSettings()"
             />
-            @if (open(); as view) {
-              <!-- Beside the table while it scrolls, as high as the pane's editor; its body scrolls. -->
-              <tdot-point-panel
-                class="flex-grow min-width-0"
-                style="position: sticky; top: 0; max-height: var(--tdot-editor-height, 75vh)"
-                [view]="view"
-                [context]="openContext()!"
-                [device]="selected()"
-                [deviceName]="deviceName()"
-                [deviceType]="deviceType()"
-                [protocol]="protocol()"
-                [grouped]="grouped()"
-                [hasPrevious]="!!neighbour(-1)"
-                [hasNext]="!!neighbour(1)"
-                [lastValues]="lastValues()?.get(view.key) ?? []"
-                [serverType]="serverTypes().get(view.key)"
-                (closed)="openKey.set(undefined)"
-                (move)="move($event)"
-                (override)="override(view)"
-                (browse)="browse(view)"
+            <div class="d-flex gap-16 a-i-start">
+              <!-- Beside the panel, or hidden while the panel takes its place, keeping its filters. -->
+              <tdot-points-table
+                class="min-width-0"
+                [class.hidden]="!!open() && compact()"
+                [style.flex]="open() && !compact() ? '0 0 40%' : '1 1 auto'"
+                [rows]="views()"
+                [narrow]="!!open() && !compact()"
+                [openKey]="openKey()"
+                [errorKeys]="errorKeys()"
+                [lastValues]="lastValues()"
+                [canBrowse]="protocol() === 'opcua'"
+                [confirmRemove]="confirmRemove"
+                (open)="openPoint($event)"
+                (enterPanel)="placement.focusPanel()"
+                (add)="addPointHere()"
+                (addFromNamespace)="pointsFromNamespace.emit(selected())"
+                (exportList)="exportList()"
               />
-            }
+              @if (open(); as view) {
+                <!-- Beside the table while it scrolls, as high as the pane's editor; its body scrolls. -->
+                <tdot-point-panel
+                  class="flex-grow min-width-0"
+                  [class.tdot-panel-beside]="!compact()"
+                  [view]="view"
+                  [context]="openContext()!"
+                  [device]="selected()"
+                  [deviceName]="deviceName()"
+                  [deviceType]="deviceType()"
+                  [protocol]="protocol()"
+                  [grouped]="grouped()"
+                  [hasPrevious]="!!neighbour(-1)"
+                  [hasNext]="!!neighbour(1)"
+                  [lastValues]="lastValues()?.get(view.key) ?? []"
+                  [serverType]="serverTypes().get(view.key)"
+                  (closed)="closePanel()"
+                  (move)="move($event)"
+                  (override)="override(view)"
+                  (browse)="browse(view)"
+                />
+              }
+            </div>
           </div>
         </div>
       </div>
@@ -153,6 +181,10 @@ export class ConnectorFormComponent {
   /** Add device's Save as library created this library in the repository. */
   readonly libraryCreated = output<KnownLibrary>();
 
+  protected readonly placement = new PanelPlacement();
+  readonly devicePanelId = `tdot-device-panel-${nextPanelId++}`;
+  /** Too narrow for the device list or the panel beside the table. */
+  readonly compact = this.placement.compact;
   readonly selected = signal(0);
   readonly openKey = signal<string | undefined>(undefined);
   /** The data type the server reports, for points set with Browse. */
@@ -298,15 +330,31 @@ export class ConnectorFormComponent {
   move(step: -1 | 1): void {
     const key = this.neighbour(step);
     if (key) {
-      this.openKey.set(key);
+      this.openPoint(key);
     }
+  }
+
+  /** Opens point `key`'s panel, or closes it without a key. */
+  openPoint(key: string | undefined): void {
+    if (!key) {
+      this.closePanel();
+      return;
+    }
+    this.openKey.set(key);
+    this.placement.opened();
+  }
+
+  closePanel(): void {
+    const key = this.openKey();
+    this.openKey.set(undefined);
+    this.placement.closed(key);
   }
 
   addPointHere(): void {
     const d = this.selected();
     const before = Array.isArray(this.device()['point']) ? this.device()['point'].length : 0;
     this.state.edit(config => addPoint(config, d));
-    this.openKey.set(`own:${before}`);
+    this.openPoint(`own:${before}`);
   }
 
   /** Override: the inherited point becomes an own point with the same id, which patches it. */

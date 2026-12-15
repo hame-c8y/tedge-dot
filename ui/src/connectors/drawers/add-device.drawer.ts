@@ -152,7 +152,7 @@ function scratchOf(protocol: string): Config {
                 <div class="row d-flex flex-wrap a-i-end">
                   <tdot-input [label]="'Namespace file' | translate" kind="choice" [options]="scanOptions()" [value]="scanId()" columns="col-xs-12 col-md-8" (valueChange)="openScan($any($event))" />
                   @if (!scans()[0].matches) {
-                    <p class="col-xs-12 col-md-4 text-warning">{{ 'No namespace file of this endpoint.' | translate }}</p>
+                    <p class="col-xs-12 col-md-4 text-warning-dark">{{ 'No namespace file of this endpoint.' | translate }}</p>
                   }
                 </div>
                 @if (scanError(); as e) {

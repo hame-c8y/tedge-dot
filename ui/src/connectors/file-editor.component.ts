@@ -137,7 +137,7 @@ export interface FormEdit {
             }
           </ul>
         } @else {
-          <p class="text-success m-b-0">
+          <p class="text-success-dark m-b-0">
             <i c8yIcon="check-circle"></i>
             {{ (isLibrary()
               ? 'Matches the point-library schema.'

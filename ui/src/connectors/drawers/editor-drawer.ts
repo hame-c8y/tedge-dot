@@ -1,4 +1,4 @@
-import { Directive, HostListener, Injectable, OnInit, computed, inject, signal, type Type } from '@angular/core';
+import { DestroyRef, Directive, ElementRef, HostListener, Injectable, OnInit, afterNextRender, computed, inject, signal, type Type } from '@angular/core';
 import { BottomDrawerRef, BottomDrawerService, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
@@ -15,8 +15,9 @@ import { FormState } from '../form-parts';
 // what it needs in `initialState`, and gives its result back through `result`, which it resolves on
 // Apply; the editor then writes it as one edit. A click outside doesn't close a drawer. Escape does,
 // after asking when changes are not applied, unless a confirmation is open over it: then Escape
-// belongs to the confirmation. In the settings drawers, each section's title sits on the left of
-// its fields (`tdot-drawer-section`).
+// belongs to the confirmation. An open drawer takes the focus on its first field and, closed, gives
+// it back to the control that opened it: the bottom drawer does neither. In the settings drawers,
+// each section's title sits on the left of its fields (`tdot-drawer-section`).
 
 /** A drawer of the editor: `result` resolves with what Apply gives, or undefined. */
 @Directive()
@@ -29,6 +30,19 @@ export abstract class EditorDrawer<R> {
 
   constructor() {
     this.ref.onClosed$.subscribe(() => this.settle(undefined));
+    const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    inject(DestroyRef).onDestroy(() => {
+      if (opener?.isConnected && (host.contains(document.activeElement) || document.activeElement === document.body)) {
+        opener.focus({ preventScroll: true });
+      }
+    });
+    afterNextRender(() => {
+      if (!host.contains(document.activeElement)) {
+        const shown = (selector: string) => [...host.querySelectorAll<HTMLElement>(selector)].find(e => e.offsetParent);
+        (shown('input:not([type="hidden"]):enabled, select:enabled, textarea:enabled') ?? shown('button:enabled, a[href]'))?.focus({ preventScroll: true });
+      }
+    });
   }
 
   /** Whether the drawer holds changes that Apply would give and Cancel drops. */

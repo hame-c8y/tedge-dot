@@ -302,7 +302,7 @@ interface ConnectorChoice {
                   @if (n.value !== undefined) { · {{ 'value' | translate }} {{ n.value }} }
                 </div>
                 @if (noPoints(n.id); as why) {
-                  <div class="text-warning">{{ 'No point:' | translate }} {{ why }}</div>
+                  <div class="text-warning-dark">{{ 'No point:' | translate }} {{ why }}</div>
                 }
               </div>
             }
@@ -395,7 +395,7 @@ interface ConnectorChoice {
             @if (clashes().size) {
               <span class="text-danger">{{ 'Rename the points whose id is used twice:' | translate }} {{ [...clashes()].join(', ') }}</span>
             } @else if (problem(); as p) {
-              <span class="text-warning">{{ p }}</span>
+              <span class="text-warning-dark">{{ p }}</span>
             } @else {
               {{ summaryLine() }}
             }

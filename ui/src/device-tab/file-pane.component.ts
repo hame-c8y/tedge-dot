@@ -110,134 +110,136 @@ type View = 'form' | 'toml' | 'changes' | 'history';
       </div>
     }
 
-    <div class="tdot-facts p-16 separator-bottom">
-      <div>
-        <p class="text-label-small m-b-4">{{ 'Status' | translate }}</p>
-        <div class="d-flex a-i-center gap-8">
-          <span>{{ paneStatus() }}</span>
-          @if (f.status.kind === 'written') {
-            <a class="small" [routerLink]="['/device', device().id, 'child-devices']">{{ 'Check data' | translate }}</a>
-          }
-          @if (f.status.kind !== 'new') {
-            <button type="button" class="btn btn-link btn-sm p-0" [disabled]="f.status.kind === 'reading' || f.status.kind === 'installing'" (click)="sync()">
-              {{ 'Sync from gateway' | translate }}
-            </button>
-          }
+    <!-- Status, path and service scroll away with the form, leaving it the pane's height. -->
+    <div class="inner-scroll flex-grow">
+      <div class="tdot-facts p-16 separator-bottom">
+        <div>
+          <p class="text-label-small m-b-4">{{ 'Status' | translate }}</p>
+          <div class="d-flex a-i-center gap-8">
+            <span>{{ paneStatus() }}</span>
+            @if (f.status.kind === 'written') {
+              <a class="small" [routerLink]="['/device', device().id, 'child-devices']">{{ 'Check data' | translate }}</a>
+            }
+            @if (f.status.kind !== 'new') {
+              <button type="button" class="btn btn-link btn-sm p-0" [disabled]="f.status.kind === 'reading' || f.status.kind === 'installing'" (click)="sync()">
+                {{ 'Sync from gateway' | translate }}
+              </button>
+            }
+          </div>
         </div>
+        <div class="min-width-0">
+          <p class="text-label-small m-b-4">{{ 'Path' | translate }}</p>
+          <code style="word-break: break-all">{{ f.file.path }}</code>
+        </div>
+        @if (serviceName(); as service) {
+          <div>
+            <p class="text-label-small m-b-4">{{ 'Service' | translate }}</p>
+            <span>{{ service }}</span>
+          </div>
+        }
+        @if (fromUpload(); as name) {
+          <div>
+            <p class="text-label-small m-b-4">{{ 'Source' | translate }}</p>
+            <span>{{ 'From uploaded file' | translate }} {{ name }}</span>
+          </div>
+        } @else if (fromEntry(); as entry) {
+          <div>
+            <p class="text-label-small m-b-4">{{ 'Source' | translate }}</p>
+            <span>{{ 'From entry' | translate }} {{ entry }}</span>
+          </div>
+        }
       </div>
-      <div class="min-width-0">
-        <p class="text-label-small m-b-4">{{ 'Path' | translate }}</p>
-        <code style="word-break: break-all">{{ f.file.path }}</code>
-      </div>
-      @if (serviceName(); as service) {
-        <div>
-          <p class="text-label-small m-b-4">{{ 'Service' | translate }}</p>
-          <span>{{ service }}</span>
-        </div>
-      }
-      @if (fromUpload(); as name) {
-        <div>
-          <p class="text-label-small m-b-4">{{ 'Source' | translate }}</p>
-          <span>{{ 'From uploaded file' | translate }} {{ name }}</span>
-        </div>
-      } @else if (fromEntry(); as entry) {
-        <div>
-          <p class="text-label-small m-b-4">{{ 'Source' | translate }}</p>
-          <span>{{ 'From entry' | translate }} {{ entry }}</span>
-        </div>
-      }
-    </div>
+      <div class="p-16">
+        @if (offline(); as since) {
+          <div class="alert alert-warning" role="status">{{ 'Offline since' | translate }} {{ since }}</div>
+        }
+        @for (w of versionNotes(); track w) {
+          <div class="alert alert-warning" role="status">{{ w }}</div>
+        }
+        @if (f.status.kind === 'new') {
+          <div class="alert alert-info" role="status">{{ f.file.type }} {{ 'is new on this gateway. Install declares it first.' | translate }}</div>
+        }
+        @if (handedNote(); as note) {
+          <div class="alert alert-info" role="status">{{ note }}</div>
+        }
+        @if (movedOn()) {
+          <div class="alert alert-warning" role="status">{{ 'The gateway file changed since this edit started.' | translate }}</div>
+        }
+        @if (readFailed() !== undefined) {
+          <div class="alert alert-warning" role="status">{{ 'Read failed' | translate }}{{ readFailed() ? ': ' + readFailed() : '' }}</div>
+        }
 
-    <div class="inner-scroll flex-grow p-16">
-      @if (offline(); as since) {
-        <div class="alert alert-warning" role="status">{{ 'Offline since' | translate }} {{ since }}</div>
-      }
-      @for (w of versionNotes(); track w) {
-        <div class="alert alert-warning" role="status">{{ w }}</div>
-      }
-      @if (f.status.kind === 'new') {
-        <div class="alert alert-info" role="status">{{ f.file.type }} {{ 'is new on this gateway. Install declares it first.' | translate }}</div>
-      }
-      @if (handedNote(); as note) {
-        <div class="alert alert-info" role="status">{{ note }}</div>
-      }
-      @if (movedOn()) {
-        <div class="alert alert-warning" role="status">{{ 'The gateway file changed since this edit started.' | translate }}</div>
-      }
-      @if (readFailed() !== undefined) {
-        <div class="alert alert-warning" role="status">{{ 'Read failed' | translate }}{{ readFailed() ? ': ' + readFailed() : '' }}</div>
-      }
-
-      @if (editable()) {
-        @switch (view()) {
-          @case ('changes') {
-            @if (before() === text()) {
-              <p class="text-muted">{{ 'No changes' | translate }}</p>
-            } @else {
-              <tdot-diff-view [before]="before()" [after]="text()" />
+        @if (editable()) {
+          @switch (view()) {
+            @case ('changes') {
+              @if (before() === text()) {
+                <p class="text-muted">{{ 'No changes' | translate }}</p>
+              } @else {
+                <tdot-diff-view [before]="before()" [after]="text()" />
+              }
+            }
+            @case ('history') {
+              <div class="d-flex gap-16">
+                <ul class="list-unstyled m-b-0" style="min-width: 160px">
+                  @for (h of history(); track h.id) {
+                    <li>
+                      <button type="button" class="btn btn-link p-0" [class.text-bold]="h.id === historyPick()?.id" (click)="pickHistory(h)">{{ time(h.time) }}</button>
+                    </li>
+                  } @empty {
+                    <li class="text-muted">{{ (history() ? 'No snapshots' : 'Loading') | translate }}</li>
+                  }
+                </ul>
+                @if (historyPick(); as h) {
+                  <div class="flex-grow min-width-0">
+                    <div class="d-flex a-i-center m-b-8">
+                      <span class="text-muted small">{{ time(h.time) }}</span>
+                      <button type="button" class="btn btn-default btn-sm m-l-auto" [disabled]="historyText() === undefined" (click)="loadHistory()">{{ 'Load' | translate }}</button>
+                    </div>
+                    <pre class="tdot-pre">{{ maskedHistory() }}</pre>
+                  </div>
+                }
+              </div>
+            }
+            @default {
+              <tdot-file-editor
+                [kind]="f.file.kind"
+                [text]="text()"
+                (textChange)="onText($event)"
+                [checks]="checks()"
+                [catalog]="files.catalog()"
+                [protocolFixed]="true"
+                [fileName]="f.file.name"
+                [view]="view() === 'toml' ? 'toml' : 'form'"
+                (viewChange)="view.set($event)"
+                [editorId]="'tdot-pane-toml'"
+                [checkOptions]="checkOptions()"
+                [gateway]="device().id ? device() : undefined"
+                [gatewayFiles]="connectorFiles()"
+                [canAddEntries]="canAdd"
+                (pointsFromNamespace)="fromNamespace($event)"
+                [openDevice]="openDevice()"
+                (deviceForFile)="deviceForFile.emit($event)"
+                (libraryCreated)="files.addLibrary($event)"
+              />
             }
           }
-          @case ('history') {
-            <div class="d-flex gap-16">
-              <ul class="list-unstyled m-b-0" style="min-width: 160px">
-                @for (h of history(); track h.id) {
-                  <li>
-                    <button type="button" class="btn btn-link p-0" [class.text-bold]="h.id === historyPick()?.id" (click)="pickHistory(h)">{{ time(h.time) }}</button>
-                  </li>
-                } @empty {
-                  <li class="text-muted">{{ (history() ? 'No snapshots' : 'Loading') | translate }}</li>
-                }
-              </ul>
-              @if (historyPick(); as h) {
-                <div class="flex-grow min-width-0">
-                  <div class="d-flex a-i-center m-b-8">
-                    <span class="text-muted small">{{ time(h.time) }}</span>
-                    <button type="button" class="btn btn-default btn-sm m-l-auto" [disabled]="historyText() === undefined" (click)="loadHistory()">{{ 'Load' | translate }}</button>
-                  </div>
-                  <pre class="tdot-pre">{{ maskedHistory() }}</pre>
-                </div>
-              }
-            </div>
-          }
-          @default {
-            <tdot-file-editor
-              [kind]="f.file.kind"
-              [text]="text()"
-              (textChange)="onText($event)"
-              [checks]="checks()"
-              [catalog]="files.catalog()"
-              [protocolFixed]="true"
-              [fileName]="f.file.name"
-              [view]="view() === 'toml' ? 'toml' : 'form'"
-              (viewChange)="view.set($event)"
-              [editorId]="'tdot-pane-toml'"
-              [checkOptions]="checkOptions()"
-              [gateway]="device().id ? device() : undefined"
-              [gatewayFiles]="connectorFiles()"
-              [canAddEntries]="canAdd"
-              (pointsFromNamespace)="fromNamespace($event)"
-              [openDevice]="openDevice()"
-              (deviceForFile)="deviceForFile.emit($event)"
-              (libraryCreated)="files.addLibrary($event)"
-            />
-          }
+        } @else if (f.status.kind === 'missing') {
+          <div class="alert alert-warning" role="status">
+            <strong>{{ 'Not on gateway' | translate }}</strong>
+            <code class="m-l-8">{{ f.file.path }}</code>
+            <button type="button" class="btn btn-default btn-sm m-l-8" (click)="startFile()">{{ 'Start from' | translate }}…</button>
+          </div>
+        } @else {
+          <c8y-ui-empty-state [icon]="'file-text'" [title]="emptyTitle() | translate" [horizontal]="true"></c8y-ui-empty-state>
         }
-      } @else if (f.status.kind === 'missing') {
-        <div class="alert alert-warning" role="status">
-          <strong>{{ 'Not on gateway' | translate }}</strong>
-          <code class="m-l-8">{{ f.file.path }}</code>
-          <button type="button" class="btn btn-default btn-sm m-l-8" (click)="startFile()">{{ 'Start from' | translate }}…</button>
-        </div>
-      } @else {
-        <c8y-ui-empty-state [icon]="'file-text'" [title]="emptyTitle() | translate" [horizontal]="true"></c8y-ui-empty-state>
-      }
 
-      @if (serviceClash(); as other) {
-        <div class="alert alert-danger m-t-8 m-b-0" role="alert">
-          {{ 'Service name used by' | translate }} {{ other }}.toml
-          <button type="button" class="btn btn-default btn-sm m-l-8" (click)="useOwnServiceName()">{{ 'Use' | translate }} {{ ownServiceName() }}</button>
-        </div>
-      }
+        @if (serviceClash(); as other) {
+          <div class="alert alert-danger m-t-8 m-b-0" role="alert">
+            {{ 'Service name used by' | translate }} {{ other }}.toml
+            <button type="button" class="btn btn-default btn-sm m-l-8" (click)="useOwnServiceName()">{{ 'Use' | translate }} {{ ownServiceName() }}</button>
+          </div>
+        }
+      </div>
     </div>
 
     <div class="card-footer separator d-flex a-i-center gap-8">
@@ -264,7 +266,6 @@ type View = 'form' | 'toml' | 'changes' | 'history';
       }
       :host > .card-header,
       :host > .tdot-steps-panel,
-      :host > .tdot-facts,
       :host > .card-footer {
         flex-shrink: 0;
       }
@@ -272,6 +273,33 @@ type View = 'form' | 'toml' | 'changes' | 'history';
         flex: 1 1 auto;
         min-height: 0;
         overflow: auto;
+      }
+      /* Below md the page scrolls, not the pane, and Discard and Install stay at the bottom of
+         the screen. */
+      @media (max-width: 991px) {
+        :host {
+          height: auto;
+        }
+        :host > .inner-scroll {
+          overflow: visible;
+        }
+        /* Codex sticks card headers in a grid card's scrolling column; the page scrolls here. */
+        :host > .card-header {
+          position: static;
+        }
+        :host > .card-footer {
+          position: sticky;
+          bottom: 0;
+          z-index: 10;
+          background-color: var(--c8y-component-background-default, var(--c8y-root-component-background-default));
+        }
+      }
+      /* On a phone the view buttons and More share one line. */
+      @media (max-width: 767px) {
+        .btn-group-sm > .btn {
+          padding-left: 8px;
+          padding-right: 8px;
+        }
       }
       .tdot-facts {
         display: flex;

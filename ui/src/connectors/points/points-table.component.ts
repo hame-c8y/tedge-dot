@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, afterNextRender, afterRenderEffect, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import {
   BuiltInActionType,
   CellRendererDefDirective,
@@ -16,10 +16,12 @@ import { BsDropdownModule } from 'ngx-bootstrap/dropdown';
 import { TooltipDirective } from 'ngx-bootstrap/tooltip';
 
 import type { LastValue } from '../../shared/last-values';
+import { type OptionalColumn, fittingColumns } from '../../shared/layout';
 import type { PointKind } from '../../shared/point-meta';
 import type { PointView } from '../../shared/point-views';
 import { FILTER_ORDER, type KindFilter, filterRows, kindCounts } from '../../shared/points-model';
 import { EditorDrawersService } from '../drawers/editor-drawer';
+import { hostWidth } from './panel-placement';
 
 /** The kinds of In Cumulocity: the filter's label and the tag's icon. */
 export const KINDS: Record<PointKind, { label: string; icon: string }> = {
@@ -46,6 +48,12 @@ export function saveCsv(name: string, text: string): void {
 const FILTERS: Record<KindFilter, { label: string; icon: string }> = { ...KINDS, none: { label: gettext('Not sent'), icon: 'ban' } };
 
 const PAGE_SIZE = 100;
+
+let nextId = 0;
+
+/** Each column's minimum width in pixels; the checkbox column takes `CHECKBOX`. */
+const MIN = { point: 120, address: 90, cumulocity: 120, reporting: 120, lastValue: 90, open: 32 };
+const CHECKBOX = 32;
 
 const NO_VALUE: Record<PointKind, string> = {
   measurement: gettext('No value'),
@@ -78,8 +86,15 @@ const NO_VALUE: Record<PointKind, string> = {
         />
         <span class="input-group-addon"><i c8yIcon="search"></i></span>
       </div>
-      <div class="btn-group btn-group-sm" role="group" [attr.aria-label]="'Filter by kind' | translate" #filterGroup>
-        <button type="button" class="btn btn-default" [class.active]="!kind()" [attr.aria-pressed]="!kind()" (click)="kind.set(undefined)">
+      <div class="btn-group btn-group-sm tdot-kinds" role="group" [attr.aria-label]="'Filter by kind' | translate" #filterGroup>
+        <button
+          type="button"
+          class="btn btn-default"
+          [class.active]="!kind()"
+          [attr.aria-pressed]="!kind()"
+          [attr.aria-label]="labels() ? null : ('All' | translate)"
+          (click)="kind.set(undefined)"
+        >
           @if (labels()) {
             {{ 'All' | translate }}
           }
@@ -124,7 +139,10 @@ const NO_VALUE: Record<PointKind, string> = {
       }
     </div>
 
-    <div class="flex-grow" tabindex="-1" #grid>
+    <!-- One tab stop for the rows: Enter opens a point, up and down move it (onKey). -->
+    <div class="flex-grow tdot-points-grid" tabindex="0" role="group" [attr.aria-label]="'Points' | translate" [attr.aria-describedby]="hintId" #grid>
+      <span class="sr-only" [id]="hintId">{{ 'Enter opens a point, arrow keys move' | translate }}</span>
+      <span class="sr-only" aria-live="polite">{{ announcement() }}</span>
       <c8y-data-grid
         [title]="''"
         [columns]="columns()"
@@ -142,7 +160,14 @@ const NO_VALUE: Record<PointKind, string> = {
       >
         <c8y-column name="point">
           <ng-container *c8yCellRendererDef="let context">
-            <span class="d-flex a-i-center min-width-0" [class.tdot-row-open]="context.item.key === openKey()" [class.tdot-row-inherited]="context.item.inherited">
+            <span
+              class="d-flex a-i-center min-width-0"
+              [attr.data-point]="context.item.key"
+              [attr.data-point-id]="context.item.id"
+              [attr.aria-current]="context.item.key === openKey() ? 'true' : null"
+              [class.tdot-row-open]="context.item.key === openKey()"
+              [class.tdot-row-inherited]="context.item.inherited"
+            >
               @if (context.item.library) {
                 <i class="m-r-4 text-muted" [c8yIcon]="'book'" [title]="(context.item.inherited ? 'From ' : 'Overrides ') + context.item.library"></i>
               }
@@ -150,7 +175,7 @@ const NO_VALUE: Record<PointKind, string> = {
                 <span class="d-block text-truncate" [class.text-muted]="context.item.disabled" [title]="context.item.id">
                   {{ context.item.id }}
                   @if (errorKeys().has(context.item.key)) {
-                    <i class="text-danger m-l-4" c8yIcon="exclamation-circle" [attr.aria-label]="'Has problems' | translate"></i>
+                    <i class="text-danger m-l-4" c8yIcon="exclamation-circle" role="img" [attr.aria-label]="'Has problems' | translate"></i>
                   }
                 </span>
                 <small class="d-block text-muted text-truncate">{{ context.item.disabled ? ('Disabled' | translate) : context.item.sub }}</small>
@@ -170,7 +195,11 @@ const NO_VALUE: Record<PointKind, string> = {
                 <span class="tag tag--default text-truncate" [title]="t.text">
                   <i class="m-r-4" [c8yIcon]="iconOf(t.kind)"></i>{{ t.text }}
                   @if (t.severity) {
-                    <span class="m-l-4" [class]="severityClass(t.severity)">{{ t.severity | titlecase }}</span>
+                    <!-- A colored mark beside the severity: orange text on the tag would be 2:1. -->
+                    <span class="m-l-4 text-nowrap">
+                      <span [class]="severityClass(t.severity)"><i c8yIcon="circle" aria-hidden="true"></i></span>
+                      {{ t.severity | titlecase }}
+                    </span>
                   }
                 </span>
               } @empty {
@@ -223,6 +252,19 @@ const NO_VALUE: Record<PointKind, string> = {
   // while it shows the bulk actions of a selection.
   styles: [
     `
+      .tdot-points-grid:focus-visible {
+        outline: 2px solid var(--c8y-form-control-border-color-focus);
+        outline-offset: 2px;
+      }
+      /* The kind filters wrap when even their icons don't fit on one line. */
+      .tdot-kinds {
+        display: flex;
+        flex-wrap: wrap;
+        max-width: 100%;
+      }
+      .tdot-kinds > .btn {
+        flex: none;
+      }
       :host ::ng-deep tr:has(.tdot-row-open) > td {
         background-color: var(--c8y-component-background-active);
       }
@@ -257,7 +299,7 @@ export class PointsTableComponent {
   readonly grid = viewChild(DataGridComponent);
   private readonly filterGroup = viewChild<ElementRef<HTMLElement>>('filterGroup');
   /** The table's width, and the width the kind filters took the last time they had labels. */
-  private readonly width = signal(Number.POSITIVE_INFINITY);
+  private readonly width = hostWidth();
   private readonly labelledWidth = signal(0);
 
   readonly rows = input.required<readonly PointView[]>();
@@ -274,6 +316,8 @@ export class PointsTableComponent {
   readonly confirmRemove = input<(keys: string[]) => Promise<boolean>>(() => Promise.resolve(false));
 
   readonly open = output<string | undefined>();
+  /** Enter on the open point: go to its panel. */
+  readonly enterPanel = output<void>();
   readonly add = output<void>();
   readonly addFromNamespace = output<void>();
   readonly exportList = output<void>();
@@ -283,6 +327,15 @@ export class PointsTableComponent {
   readonly kind = signal<KindFilter | undefined>(undefined);
   readonly term = signal('');
   readonly pagination: Pagination = { pageSize: PAGE_SIZE, currentPage: 1 };
+  readonly hintId = `tdot-points-hint-${nextId++}`;
+  /** The point Enter opens: the one opened last while it shows, else the first. */
+  private lastKey: string | undefined;
+  /** Read out when a point opens or the arrows move to another: its id and place. */
+  readonly announcement = computed(() => {
+    const rows = this.shown();
+    const at = rows.findIndex(r => r.key === this.openKey());
+    return at < 0 ? '' : `${rows[at].id}, ${at + 1} / ${rows.length}`;
+  });
   /** The kind filters show their labels while the panel is closed and they fit; else a tooltip. */
   readonly labels = computed(() => !this.narrow() && this.width() >= this.labelledWidth());
 
@@ -299,7 +352,11 @@ export class PointsTableComponent {
     footer: this.shown().length > PAGE_SIZE,
   }));
   readonly columns = computed<Column[]>(() => {
-    const wide = !this.narrow();
+    // Beside the panel only Point and In Cumulocity show; else what fits, giving up Last value,
+    // then Data reporting, then Address (shared/layout.ts).
+    const present = new Set<OptionalColumn>(this.narrow() ? [] : ['address', 'reporting', ...(this.lastValues() ? ['lastValue' as const] : [])]);
+    const base = MIN.point + MIN.cumulocity + MIN.open + (this.readonly() ? 0 : CHECKBOX);
+    const shown = fittingColumns(this.width(), base, MIN, present);
     // The cells render the row, so only the first column has a path: the grid's client-side
     // search keeps a row when a path's value converts with toString(), and parsed TOML tables,
     // such as row.point, have no prototype.
@@ -314,13 +371,13 @@ export class PointsTableComponent {
       resizable: false,
     });
     return [
-      // The minimums fit all columns in a gateway tab's pane at 1440 px; narrower, the grid scrolls.
-      column('point', gettext('Point'), 'minmax(120px, 2fr)'),
-      column('address', gettext('Address'), 'minmax(90px, 1.5fr)', wide),
-      column('cumulocity', gettext('In Cumulocity'), 'minmax(120px, 2.5fr)'),
-      column('reporting', gettext('Data reporting'), 'minmax(120px, 2fr)', wide),
-      column('lastValue', gettext('Last value'), 'minmax(90px, 1.5fr)', wide && !!this.lastValues()),
-      column('open', '', '32px'),
+      // The minimums fit all columns in a gateway tab's pane at 1440 px.
+      column('point', gettext('Point'), `minmax(${MIN.point}px, 2fr)`),
+      column('address', gettext('Address'), `minmax(${MIN.address}px, 1.5fr)`, shown.has('address')),
+      column('cumulocity', gettext('In Cumulocity'), `minmax(${MIN.cumulocity}px, 2.5fr)`),
+      column('reporting', gettext('Data reporting'), `minmax(${MIN.reporting}px, 2fr)`, shown.has('reporting')),
+      column('lastValue', gettext('Last value'), `minmax(${MIN.lastValue}px, 1.5fr)`, shown.has('lastValue')),
+      column('open', '', `${MIN.open}px`),
     ];
   });
 
@@ -332,16 +389,32 @@ export class PointsTableComponent {
   ];
 
   constructor() {
-    const resize = new ResizeObserver(([entry]) => this.width.set(entry.contentRect.width));
-    afterNextRender(() => resize.observe(this.host.nativeElement));
-    inject(DestroyRef).onDestroy(() => resize.disconnect());
     // While the labels show, measure them, so they give way to icons when the table is narrower.
     afterRenderEffect(() => {
       this.shownKinds();
       this.counts();
       const group = this.filterGroup()?.nativeElement;
       if (this.labels() && group) {
-        this.labelledWidth.set(group.scrollWidth);
+        // The filters wrap, so their width on one line is the sum of the buttons'.
+        this.labelledWidth.set([...group.children].reduce((sum, b) => sum + (b as HTMLElement).offsetWidth, 0));
+      }
+    });
+    effect(() => {
+      const key = this.openKey();
+      if (key) {
+        this.lastKey = key;
+      }
+    });
+    // The grid names every row's checkbox "Selected"; name it after the row's point instead.
+    afterRenderEffect(() => {
+      this.shown();
+      this.columns();
+      for (const row of this.host.nativeElement.querySelectorAll('tbody tr')) {
+        const id = row.querySelector<HTMLElement>('[data-point-id]')?.dataset['pointId'];
+        const box = row.querySelector('input[type="checkbox"]');
+        if (id && box && box.getAttribute('aria-label') !== id) {
+          box.setAttribute('aria-label', id);
+        }
       }
     });
     // A filter that hides every row of a kind the device no longer has falls back to All.
@@ -378,7 +451,12 @@ export class PointsTableComponent {
       return;
     }
     this.open.emit(row.key);
-    this.host.nativeElement.querySelector<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
+    this.focus();
+  }
+
+  /** Puts the focus on the rows, where Enter and the arrow keys work. */
+  focus(): void {
+    this.host.nativeElement.querySelector<HTMLElement>('.tdot-points-grid')?.focus({ preventScroll: true });
   }
 
   /** Inherited rows can't be selected: their checkbox is hidden, and Select all leaves them out. */
@@ -403,7 +481,10 @@ export class PointsTableComponent {
     }
   }
 
-  /** Up and down move the open point, Enter opens the first one, Escape closes the panel. */
+  /**
+   * Up and down move the open point; Enter opens the point opened last, or the first one, and on an
+   * open point goes to its panel; Escape closes the panel.
+   */
   onKey(event: KeyboardEvent): void {
     const target = event.target as HTMLElement;
     if (this.drawers.isOpen() || target.closest('input, select, textarea, .dropdown-menu, button')) {
@@ -417,9 +498,12 @@ export class PointsTableComponent {
         event.preventDefault();
         this.open.emit(next.key);
       }
-    } else if (event.key === 'Enter' && at < 0 && rows.length) {
+    } else if (event.key === 'Enter' && at >= 0) {
       event.preventDefault();
-      this.open.emit(rows[0].key);
+      this.enterPanel.emit();
+    } else if (event.key === 'Enter' && rows.length) {
+      event.preventDefault();
+      this.open.emit(rows.find(r => r.key === this.lastKey)?.key ?? rows[0].key);
     } else if (event.key === 'Escape' && this.openKey()) {
       event.preventDefault();
       this.open.emit(undefined);

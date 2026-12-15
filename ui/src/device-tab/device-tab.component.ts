@@ -61,7 +61,17 @@ import { statusLabel } from './labels';
               <p class="text-label-small text-muted p-l-16 p-t-8 m-b-4">{{ group.label | translate }}</p>
               <c8y-list-group>
                 @for (f of group.files; track f.file.type) {
-                  <c8y-li [active]="f.file.type === selected()" (click)="selected.set(f.file.type)" class="pointer">
+                  <!-- A button to the keyboard: Tab reaches it, Enter or Space opens the file. -->
+                  <c8y-li
+                    [active]="f.file.type === selected()"
+                    class="pointer tdot-file"
+                    role="button"
+                    tabindex="0"
+                    [attr.aria-current]="f.file.type === selected() ? 'true' : null"
+                    (click)="selected.set(f.file.type)"
+                    (keydown.enter)="selected.set(f.file.type)"
+                    (keydown.space)="$event.preventDefault(); selected.set(f.file.type)"
+                  >
                     <c8y-li-icon [icon]="group.icon" [status]="f.status.kind === 'failed' || f.status.kind === 'missing' ? 'status warning' : undefined"></c8y-li-icon>
                     <c8y-li-body>
                       <div class="text-truncate" [class.text-bold]="f.changes > 0">{{ f.file.name }}.toml</div>
@@ -99,18 +109,40 @@ import { statusLabel } from './labels';
   `,
   styles: [
     `
-      .tdot-files {
-        height: max(560px, calc(100vh - 200px));
+      .tdot-file:focus-visible {
+        outline: 2px solid var(--c8y-form-control-border-color-focus);
+        outline-offset: -2px;
       }
-      /* Codex's 4/8 split from md up, but the file list stops at 360px (Codex's side list
-         width), so a wide screen goes to the editor. Below md the list sits above the editor. */
+      .tdot-pane-col {
+        overflow: hidden;
+      }
+      /* From md up, the list and the editor are side by side in a card as high as the screen,
+         each scrolling inside. Codex's 4/8 split, but the file list stops at 360px (Codex's side
+         list width), so a wide screen goes to the editor. */
       @media (min-width: 992px) {
+        .tdot-files {
+          height: max(560px, calc(100vh - 200px));
+        }
         .tdot-files-grid {
           grid-template-columns: minmax(0, min(33.333%, 360px)) minmax(0, 1fr);
         }
       }
-      .tdot-pane-col {
-        overflow: hidden;
+      /* Below md the list sits above the editor, and the page scrolls instead of the card. The
+         one column is as wide as the card, not as its widest content, now that nothing clips. */
+      @media (max-width: 991px) {
+        .tdot-files-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .tdot-files .card--grid__inner-scroll,
+        .tdot-pane-col {
+          overflow: visible;
+          height: auto;
+        }
+        /* Codex sticks card headers, such as the open point's, to the top of the scrolling
+           column: with the page scrolling, that is below the shell's header. */
+        .tdot-files .card--grid__inner-scroll ::ng-deep .card-header {
+          top: var(--c8y-navbar-height, 48px);
+        }
       }
     `,
   ],

@@ -41,10 +41,10 @@ const READ_BY: InputOption[] = [
   host: { class: 'd-flex d-col', '(keydown.escape)': 'onEscape($event)' },
   template: `
     <!-- min-height 0 lets the card shrink to the panel's height, so its body scrolls. -->
-    <div class="card m-b-0 d-flex d-col flex-grow" style="min-height: 0" role="region" [attr.aria-label]="view().id">
+    <div class="card m-b-0 d-flex d-col flex-grow" style="min-height: 0" role="region" tabindex="-1" [attr.aria-label]="view().id">
       <div class="card-header separator d-flex a-i-center gap-4">
         <div class="flex-grow min-width-0">
-          <span class="h4 card-title d-block text-truncate" [title]="view().id">{{ view().id }}</span>
+          <h4 class="card-title text-truncate" [title]="view().id">{{ view().id }}</h4>
           <small class="d-block text-muted text-truncate">{{ subtitle() }}</small>
         </div>
         <button type="button" class="btn btn-clean" [disabled]="!hasPrevious()" [attr.aria-label]="'Previous point' | translate" (click)="move.emit(-1)">
@@ -159,6 +159,23 @@ const READ_BY: InputOption[] = [
       </div>
     </div>
   `,
+  styles: [
+    `
+      /* Beside the table it stays in view while the table scrolls, its body scrolling; in the
+         table's place, on a compact form, it is as tall as its content. */
+      :host(.tdot-panel-beside) {
+        position: sticky;
+        top: 0;
+        max-height: var(--tdot-editor-height, 75vh);
+      }
+      /* Below md the page scrolls: opening a point leaves room for the shell's header. */
+      @media (max-width: 991px) {
+        :host(:not(.tdot-panel-beside)) {
+          scroll-margin-top: var(--c8y-navbar-height, 48px);
+        }
+      }
+    `,
+  ],
 })
 export class PointPanelComponent {
   private readonly form = inject(FormState, { skipSelf: true });

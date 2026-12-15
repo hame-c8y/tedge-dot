@@ -49,6 +49,27 @@ toolbar above the devices holds Connector settings, in both hosts. A file withou
 only Add device. Five as the limit for tabs is the UX review's decision: a few tabs show every
 device at once, and a list scales to many devices and has room for each one's state.
 
+### Small screens
+
+The form measures its own width, so it behaves the same on the tab and under Management. Under
+600 pixels, a panel beside the table or the 260-pixel device list leaves neither enough room: the
+table's two narrow columns need about 300 pixels and the panel's fields as much again. There the
+panel takes the table's place, hiding the table rather than removing it so its filters, search and
+selection stay, and the device list becomes a select with Add device beside it. Opening a point
+scrolls to the panel; closing it scrolls back to the point's row.
+
+A table narrower than its columns' minimums leaves out Last value first, then Data reporting, then
+Address: the address identifies the point on the device and stays longest, and the last value is
+also on the device's own tabs. Point and In Cumulocity always show. The kind filters wrap rather
+than overflow; they turn to icons before they wrap, as before.
+
+On the gateway tab the file list and the pane sit side by side from 992 pixels (Codex's md), the
+list a third of the width but at most 360 pixels, so a wide screen goes to the editor. Below 992
+pixels the list sits above the pane and the page scrolls instead of the card, with Discard and
+Install pinned to the bottom of the screen and headers that stick below the shell's header. The
+file's status, path and service scroll with the form at every width: on a laptop they took a third
+of the pane's height.
+
 ### One form for both hosts
 
 The new form replaces `connector-form.component.ts` inside `FileEditorComponent`, which keeps its
@@ -267,7 +288,17 @@ table "From point libraries" goes.
 ### Keyboard and screen text
 
 Up and down in the table move the selection and the panel; Enter opens the panel; Escape closes the
-panel, and in a drawer works as "Drawers" says. Labels stay a few words: Points, In Cumulocity, Data
+panel, and in a drawer works as "Drawers" says. The rows are one tab stop, the grid's container:
+the Codex data grid makes no row focusable, and a tab stop per row would add one more for each
+point next to its checkbox. Enter on an open point goes to the panel, so the keyboard doesn't pass
+every checkbox to get there, and closing the panel from inside puts the focus back on the rows. A
+polite live region reads the open point's id and place, as the focus stays on the rows while the
+arrows move the panel; where the panel takes the table's place, the focus goes to the panel, a
+region named after the point. The bottom drawer neither takes the focus nor gives it back, so
+`EditorDrawer` does both. The grid names every row's checkbox "Selected", so the table names each
+after its point once the rows render. Codex's warning and success colors are 2.4:1 and 3.1:1 as
+text on white; text uses their dark variants, and the alarm severity on a tag is dark text beside
+a colored mark. Labels stay a few words: Points, In Cumulocity, Data
 reporting, Read by, Transmit, Advanced, Apply, Add device, Browse server, Library, Paste a
 list, Save as library, Export, Download template, No device yet, Not sent. Hints name a source or a
 value (From the device, Default: 2 s). Explanations of the flows, the resolution rules and the list

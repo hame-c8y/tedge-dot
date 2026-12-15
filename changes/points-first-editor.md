@@ -21,6 +21,11 @@ the table. The settings of a device or the whole file are in bottom drawers.
   unchanged.
 - On the OT connectors tab, each point shows its last value in Cumulocity, updated as data comes
   in.
+- The editor fits any screen: on a wide one the file list stays narrow, and on a phone the page
+  scrolls with Install at hand, the panel takes the table's place, and the table leaves out the
+  columns it has no room for.
+- The tab and the editor work with the keyboard alone, and a screen reader hears which point is
+  open. Warning text and alarm severities are easier to read.
 
 The file format and its checks stay the same, and a form edit still keeps the file's comments and
 layout. Add device sends nothing to the gateway: a new device is installed with its file.

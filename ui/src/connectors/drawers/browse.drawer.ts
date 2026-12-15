@@ -43,7 +43,7 @@ export interface BrowseResult {
       } @else {
         @if (!choices().length || (endpoint && !choices()[0].matches)) {
           <div class="d-flex flex-wrap a-i-center gap-8 m-b-16">
-            <span class="text-warning">{{ (choices().length ? 'No namespace file of this endpoint.' : 'No namespace file yet.') | translate }}</span>
+            <span class="text-warning-dark">{{ (choices().length ? 'No namespace file of this endpoint.' : 'No namespace file yet.') | translate }}</span>
             @if (scanAllowed) {
               <button type="button" class="btn btn-default btn-sm" (click)="scan()"><i c8yIcon="search"></i> {{ 'Scan the device' | translate }}</button>
             }
