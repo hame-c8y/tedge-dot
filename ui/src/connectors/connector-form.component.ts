@@ -69,7 +69,10 @@ export type DeviceForFile = AddDeviceResult;
     } @else {
       <div class="d-flex gap-16 a-i-start">
         @if (many() && !compact()) {
-          <tdot-device-list class="flex-no-shrink" style="width: 260px; max-height: 75vh" [devices]="entries()" [selected]="selected()" (select)="selectDevice($event)" (add)="openAddDevice()" />
+          <!-- Another file's devices start without a filter. -->
+          @for (f of [file()]; track f) {
+            <tdot-device-list class="flex-no-shrink" style="width: 260px; max-height: 75vh" [devices]="entries()" [selected]="selected()" (select)="selectDevice($event)" (add)="openAddDevice()" />
+          }
         }
         <div class="flex-grow min-width-0">
           @if (!many()) {
@@ -102,21 +105,25 @@ export type DeviceForFile = AddDeviceResult;
               [error]="deviceError()"
               (edit)="openDeviceSettings()"
             />
-            <tdot-points-table
-              [rows]="views()"
-              [of]="deviceName() || ('Device' | translate) + ' ' + (selected() + 1)"
-              [deviceKey]="deviceKey()"
-              [protocol]="protocol()"
-              [errorKeys]="errorKeys()"
-              [changedKeys]="changedKeys()"
-              [lastValues]="lastValues()"
-              [valuesRead]="valuesRead()"
-              [confirmRemove]="confirmRemove"
-              (open)="openPoint($event)"
-              (add)="addPointHere()"
-              (addFrom)="addPointsFrom($event)"
-              (exportPoints)="exportList($event)"
-            />
+            <!-- Another file's points start without a search, a kind filter or an announcement. -->
+            @for (f of [file()]; track f) {
+              <tdot-points-table
+                [rows]="views()"
+                [of]="deviceName() || ('Device' | translate) + ' ' + (selected() + 1)"
+                [deviceKey]="deviceKey()"
+                [revision]="revision()"
+                [protocol]="protocol()"
+                [errorKeys]="errorKeys()"
+                [changedKeys]="changedKeys()"
+                [lastValues]="lastValues()"
+                [valuesRead]="valuesRead()"
+                [confirmRemove]="confirmRemove"
+                (open)="openPoint($event)"
+                (add)="addPointHere()"
+                (addFrom)="addPointsFrom($event)"
+                (exportPoints)="exportList($event)"
+              />
+            }
           </div>
         </div>
       </div>
@@ -138,6 +145,8 @@ export class ConnectorFormComponent {
   readonly gateway = input<IManagedObject>();
   /** Which file this is: with another one, its first device shows, with no point selected. */
   readonly file = input<string>();
+  /** Changes when the text was replaced from outside the form. */
+  readonly revision = input(0);
   /** The file's name without `.toml`. */
   readonly fileName = input('');
   /** How the host checks the file, so that the drawers check their copy the same way. */
@@ -146,7 +155,7 @@ export class ConnectorFormComponent {
   readonly gatewayFiles = input<readonly GatewayFileChoice[]>([]);
   /** Whether the user may add repository entries, for Save as library. */
   readonly canAddEntries = input(false);
-  /** The device to open, by name: the one Add device put in this file from another one. */
+  /** The device to open, by name: one Add device put in this file from another one, or the one Create from namespace was opened for. */
   readonly openDevice = input<string>();
   /** On a gateway's tab: what the gateway has, for the marks of what is not installed yet. */
   readonly installed = input<Installed>();
@@ -158,7 +167,7 @@ export class ConnectorFormComponent {
   readonly deviceForFile = output<DeviceForFile>();
   /** Add device's Save as library created this library in the repository. */
   readonly libraryCreated = output<KnownLibrary>();
-  /** The form shows `openDevice` now: the host drops it, so that a later edit doesn't open it again. */
+  /** The form shows `openDevice`, or a device the user chose since: the host drops it, so that a later edit doesn't open it. */
   readonly deviceOpened = output<void>();
 
   readonly devicePanelId = `tdot-device-panel-${nextPanelId++}`;
@@ -166,9 +175,9 @@ export class ConnectorFormComponent {
   /** Too narrow for the device list beside the table. */
   readonly compact = computed(() => isCompactForm(this.width()));
   readonly selected = signal(0);
-  /** Changes with the file and the device shown, also when one before it went away: row keys are positions. */
-  readonly deviceKey = computed(() => `${this.file() ?? ''}/${this.selected()}/${this.devices().length}`);
-  /** The data type the server reports, for points set with Browse. */
+  /** Changes with the device shown, also when one before it went away. */
+  readonly deviceKey = computed(() => `${this.selected()}/${this.devices().length}`);
+  /** The data types the server reports, by node, for points set with Browse. */
   readonly serverTypes = signal<ReadonlyMap<string, string>>(new Map());
 
   readonly protocol = this.state.protocol;
@@ -253,7 +262,7 @@ export class ConnectorFormComponent {
     const rows = this.rows().filter(r => keys.includes(r.key));
     const own = rows.filter(r => !r.inherited);
     const d = this.selected();
-    const removed =
+    return (
       own.length > 0 &&
       (await this.modal
         .confirm(own.length === 1 ? gettext('Delete point?') : gettext('Delete points?'), removalText(rows, this.deviceName() || 'the device'), Status.DANGER, {
@@ -262,11 +271,8 @@ export class ConnectorFormComponent {
         })
         .then(ok => ok !== false)
         .catch(() => false)) &&
-      (await this.write()(withoutPoints(this.config(), d, own.map(r => r.index!))));
-    if (removed) {
-      this.serverTypes.set(new Map());
-    }
-    return removed;
+      (await this.write()(withoutPoints(this.config(), d, own.map(r => r.index!))))
+    );
   };
 
   constructor() {
@@ -289,20 +295,17 @@ export class ConnectorFormComponent {
         }
       });
     });
-    // Another device's rows have the same keys.
+    // Another file starts over.
     effect(() => {
-      this.deviceKey();
+      this.file();
       this.serverTypes.set(new Map());
     });
-    // A device to open: shown once it is in the file.
+    // A device to open: shown once it is in the file. Until then, and for one it never has, the first one shows.
     effect(() => {
       const name = this.openDevice();
       const index = name === undefined ? -1 : this.devices().findIndex(d => d['name'] === name);
       if (index >= 0) {
-        untracked(() => {
-          this.selectDevice(index);
-          this.deviceOpened.emit();
-        });
+        untracked(() => this.selectDevice(index));
       }
     });
     // With a gateway: the shown device's values, and the states of the others, at most six at a time.
@@ -320,6 +323,9 @@ export class ConnectorFormComponent {
 
   selectDevice(index: number): void {
     this.selected.set(index);
+    if (this.openDevice() !== undefined) {
+      this.deviceOpened.emit();
+    }
   }
 
   openPoint({ key, from }: OpenPoint): void {
@@ -435,7 +441,7 @@ export class ConnectorFormComponent {
     if (result.target.kind === 'open') {
       const index = this.devices().length;
       this.state.edit(config => withNewDevice(config, result.device));
-      this.selected.set(index);
+      this.selectDevice(index);
     } else {
       this.deviceForFile.emit(result);
     }

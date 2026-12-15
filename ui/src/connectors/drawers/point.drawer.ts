@@ -8,13 +8,14 @@ import { newKinds } from '../../shared/file-changes';
 import { exampleIn, extraKeys } from '../../shared/form-model';
 import { type PointContext, deviceTypeInForce, hintFor, isGrouped, pollInterval, samplingInterval } from '../../shared/in-force';
 import type { LastValue } from '../../shared/last-values';
-import { type LibraryUser, endpointsOf, withBrowsedNode } from '../../shared/namespace-match';
+import { type LibraryUser, endpointsOf, serverTypeKey, withBrowsedNode } from '../../shared/namespace-match';
 import { linkSecurity } from '../../shared/opcua-security';
 import { deprecatedMetaKeys, isMethod, otherMetaKeys } from '../../shared/point-meta';
+import { NOTHING_TAKEN, switchAccess, switchReadBy, type Switched } from '../../shared/point-switch';
 import { contextOf, durationText, readInterval, transmitOf } from '../../shared/point-views';
 import { type PointRow, deviceRows, libraryRows, overridePoint } from '../../shared/points-model';
 import { sameConfig } from '../../shared/toml-write';
-import { canSubscribe, readByOf, valuesPerDay, withReadBy } from '../../shared/transmit';
+import { canSubscribe, readByOf, valuesPerDay } from '../../shared/transmit';
 import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormSectionComponent, FormShapeComponent, FormState, type InputOption } from '../form-parts';
 import { NodeBrowserComponent } from '../points/node-browser.component';
 import { PointCardsComponent } from '../points/point-cards.component';
@@ -240,7 +241,7 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   valuesOf?: (key: string) => readonly LastValue[];
   /** The device's rows in the installed file, for New on the cards; undefined: no marks. */
   installed?: readonly PointRow[];
-  /** The data types the server reports, by row key, for points set with Browse. */
+  /** The data types the server reports for nodes taken with Browse, by node (serverTypeKey). */
   serverTypes: WritableSignal<ReadonlyMap<string, string>> = signal(new Map());
 
   readonly newPoint = gettext('New point');
@@ -259,8 +260,10 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   private readonly start = signal<Config>({});
   /** The key the shown row has in the file: an override has its new key only once it is written. */
   private readonly fileKey = signal('');
-  /** The server's data type of a node taken with Browse and not applied yet. */
-  private readonly pickedType = signal<string | undefined>(undefined);
+  /** The server's data type of a node taken with Browse and not applied yet, and the node's key. */
+  private readonly pickedType = signal<{ key: string; type: string } | undefined>(undefined);
+  /** What a switch of Access or Read by took out of the shown point, for a switch back before Apply. */
+  private taken = NOTHING_TAKEN;
   private busy = false;
 
   readonly protocol = this.state.protocol;
@@ -313,11 +316,11 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   readonly method = computed(() => isMethod(this.row()?.point));
   readonly readBy = computed(() => readByOf(this.protocol(), this.row()?.point ?? {}));
   readonly subscribable = computed(() => canSubscribe(this.protocol(), this.row()?.point ?? {}));
-  /** The intervals the point gets when its own fields are empty. */
+  /** The intervals the point gets when its own fields are empty: a subscription then samples at the point's own poll interval. */
   readonly inherited = computed(() => {
-    const parent = { ...this.context(), point: {} };
-    const poll = pollInterval(parent);
-    const sampling = samplingInterval(parent);
+    const context = this.context();
+    const poll = pollInterval({ ...context, point: {} });
+    const sampling = samplingInterval({ ...context, point: { poll_interval: context.point['poll_interval'] } });
     return {
       poll: durationText(poll.value),
       pollHint: this.state.value(`${this.base()}/poll_interval`) === undefined ? hintFor(poll, durationText) : undefined,
@@ -337,7 +340,16 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   private readonly advancedPaths = computed(() => ADVANCED_KEYS.map(k => `${this.base()}/${k}`));
   readonly advancedOpen = computed(() => this.advancedPaths().some(p => this.state.value(p) !== undefined) || this.state.hasErrorAt(this.advancedPaths()));
   readonly lastValues = computed(() => this.valuesOf?.(this.fileKey()) ?? []);
-  readonly serverType = computed(() => this.pickedType() ?? this.serverTypes().get(this.fileKey()));
+  /** The shown point's node, which a data type of the server belongs to. */
+  private readonly serverNode = computed(() => {
+    const endpoint = this.device === undefined ? undefined : getAt(this.copy(), `/device/${this.device}/protocol_address/endpoint`);
+    return serverTypeKey(endpoint, this.row()?.point, this.addressNamespaces());
+  });
+  readonly serverType = computed(() => {
+    const key = this.serverNode();
+    const picked = this.pickedType();
+    return key === undefined ? undefined : picked?.key === key ? picked.type : this.serverTypes().get(key);
+  });
   /** The kinds the installed file doesn't have for this point; undefined without marks. */
   readonly added = computed(() => {
     const row = this.row();
@@ -357,7 +369,7 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
           this.copy.set(next);
         }
       },
-      adjust: linkSecurity,
+      adjust: (next, path) => (path === `${this.base()}/access` ? this.withAccess(next) : linkSecurity(next, path)),
     });
   }
 
@@ -372,6 +384,7 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
     this.fileKey.set(key);
     this.start.set(this.copy());
     this.pickedType.set(undefined);
+    this.taken = NOTHING_TAKEN;
     this.state.resetOpen('');
     if (!this.isNew) {
       this.shows?.(key);
@@ -388,11 +401,12 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
     if (!(await this.write(copy))) {
       return false;
     }
-    const type = this.pickedType();
-    if (type) {
-      this.serverTypes.update(m => new Map(m).set(this.current(), type));
+    const picked = this.pickedType();
+    if (picked) {
+      this.serverTypes.update(m => new Map(m).set(picked.key, picked.type));
     }
     this.start.set(copy);
+    this.taken = NOTHING_TAKEN;
     this.fileKey.set(this.current());
     this.shows?.(this.current());
     return true;
@@ -465,8 +479,24 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
 
   setReadBy(value: 'subscription' | 'cyclic' | undefined): void {
     if (value) {
-      this.state.set(this.base(), withReadBy(this.state.value(this.base()) ?? {}, value));
+      const point = this.state.value(this.base()) ?? {};
+      this.state.set(this.base(), this.switched(switchReadBy(this.protocol(), point, value, this.taken, this.context().libraryPoint)));
     }
+  }
+
+  /** The config with another access of the point, whose other settings follow when it becomes a method or a value. */
+  private withAccess(next: Config): Config {
+    const point = getAt(next, this.base()) ?? {};
+    const method = isMethod({ ...this.context().libraryPoint, ...point });
+    if (method === this.method()) {
+      return next;
+    }
+    return setAt(next, this.base(), this.switched(switchAccess(this.protocol(), point, method ? 'method' : 'value', this.taken)));
+  }
+
+  private switched({ point, taken }: Switched): Config {
+    this.taken = taken;
+    return point;
   }
 
   private namespacesPath(): string {
@@ -488,10 +518,9 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
     const node = this.browser()?.node();
     const path = this.row()?.path;
     if (node && path) {
-      this.copy.update(copy => withBrowsedNode(copy, path, this.namespacesPath(), node.point, node.namespaces));
-      if (node.serverType) {
-        this.pickedType.set(`Server: ${node.serverType}`);
-      }
+      this.copy.update(copy => withBrowsedNode(copy, path, this.namespacesPath(), node.point, node.namespaces, node.former));
+      const key = this.serverNode();
+      this.pickedType.set(key && node.serverType ? { key, type: `Server: ${node.serverType}` } : undefined);
     }
     this.closeBrowse();
   }

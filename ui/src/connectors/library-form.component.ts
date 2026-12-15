@@ -43,20 +43,23 @@ import { saveCsv } from './points/save-csv';
         }
       </button>
     </div>
-    <tdot-points-table
-      [rows]="views()"
-      [of]="fileName() ? fileName() + '.toml' : ('this library' | translate)"
-      [deviceKey]="file()"
-      [protocol]="protocol()"
-      [inLibrary]="true"
-      [errorKeys]="errorKeys()"
-      [changedKeys]="changedKeys()"
-      [confirmRemove]="confirmRemove"
-      (open)="openPoint($event)"
-      (add)="addPointHere()"
-      (addFrom)="addPointsFrom($event)"
-      (exportPoints)="exportList($event)"
-    />
+    <!-- Another library's points start without a search, a kind filter or an announcement. -->
+    @for (f of [file()]; track f) {
+      <tdot-points-table
+        [rows]="views()"
+        [of]="fileName() ? fileName() + '.toml' : ('this library' | translate)"
+        [revision]="revision()"
+        [protocol]="protocol()"
+        [inLibrary]="true"
+        [errorKeys]="errorKeys()"
+        [changedKeys]="changedKeys()"
+        [confirmRemove]="confirmRemove"
+        (open)="openPoint($event)"
+        (add)="addPointHere()"
+        (addFrom)="addPointsFrom($event)"
+        (exportPoints)="exportList($event)"
+      />
+    }
     @if (!views().length) {
       <p class="text-muted p-8">{{ 'A library needs at least one point.' | translate }}</p>
     }
@@ -72,8 +75,10 @@ export class LibraryFormComponent {
   readonly problems = input<readonly FieldProblem[]>([], { alias: 'errors' });
   /** Whether the protocol can no longer change: once the library is saved, its type names it. */
   readonly protocolFixed = input(false);
-  /** Which file this is: with another one, no point is selected. */
+  /** Which file this is: with another one, the table starts over. */
   readonly file = input<string>();
+  /** Changes when the text was replaced from outside the form. */
+  readonly revision = input(0);
   /** The file's name without `.toml`. */
   readonly fileName = input('');
   /** How the host checks the file, so that Library settings check their copy the same way. */
@@ -88,7 +93,7 @@ export class LibraryFormComponent {
   /** Add points, Browse server (OPC UA libraries). */
   readonly pointsFromNamespace = output<void>();
 
-  /** The data type the server reports, for points set with Browse. */
+  /** The data types the server reports, by node, for points set with Browse. */
   readonly serverTypes = signal<ReadonlyMap<string, string>>(new Map());
 
   readonly protocol = this.state.protocol;
@@ -117,7 +122,7 @@ export class LibraryFormComponent {
 
   readonly confirmRemove = async (keys: string[]): Promise<boolean> => {
     const rows = this.rows().filter(r => keys.includes(r.key));
-    const removed =
+    return (
       rows.length > 0 &&
       (await this.modal
         .confirm(rows.length === 1 ? gettext('Delete point?') : gettext('Delete points?'), removalText(rows, 'the library'), Status.DANGER, {
@@ -126,11 +131,8 @@ export class LibraryFormComponent {
         })
         .then(ok => ok !== false)
         .catch(() => false)) &&
-      (await this.write()(withoutLibraryPoints(this.config(), rows.map(r => r.index!))));
-    if (removed) {
-      this.serverTypes.set(new Map());
-    }
-    return removed;
+      (await this.write()(withoutLibraryPoints(this.config(), rows.map(r => r.index!))))
+    );
   };
 
   constructor() {
@@ -139,7 +141,7 @@ export class LibraryFormComponent {
       problems: () => this.problems(),
       apply: next => void this.write()(next),
     });
-    // Another file's rows have the same keys.
+    // Another library starts over.
     effect(() => {
       this.file();
       this.serverTypes.set(new Map());

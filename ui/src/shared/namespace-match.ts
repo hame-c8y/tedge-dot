@@ -8,8 +8,8 @@
 import { getAt, setAt, type Config } from '../generated/config-builder';
 import { referencedLibraries } from './libraries';
 import { scanProtocol } from './namespace-context';
-import type { NamespaceMetadata } from './namespace-file';
-import { translatePoint } from './namespace-points';
+import type { NamespaceMetadata, NamespaceNode } from './namespace-file';
+import { addressKey, translatePoint } from './namespace-points';
 
 export interface StoredScan {
   id: string;
@@ -82,12 +82,20 @@ export function endpointsOf(devices: readonly LibraryUser[]): string[] {
 }
 
 /**
- * The point at `pointPath` with the node Browse picked: the node's address and data type, the
- * unit only when the point has none. With a namespace table at `namespacesPath`, the address is
- * written in its numbering, and a namespace the table lacks is appended to it; without one, the
- * scan's numbering is the server's.
+ * The point at `pointPath` with the node Browse picked: the node's address and data type, and its
+ * unit when the point has none. A unit equal to the one of `former`, the node the point had, goes
+ * with that node: the new node's unit takes its place, or none. With a namespace table at
+ * `namespacesPath`, the address is written in its numbering, and a namespace the table lacks is
+ * appended to it; without one, the scan's numbering is the server's.
  */
-export function withBrowsedNode(config: Config, pointPath: string, namespacesPath: string, picked: Config, scanNamespaces: readonly string[] | undefined): Config {
+export function withBrowsedNode(
+  config: Config,
+  pointPath: string,
+  namespacesPath: string,
+  picked: Config,
+  scanNamespaces: readonly string[] | undefined,
+  former?: Config
+): Config {
   const table: unknown = getAt(config, namespacesPath);
   const to = Array.isArray(table) ? table.map(String) : undefined;
   const point = to && scanNamespaces ? translatePoint(picked, scanNamespaces, to) : picked;
@@ -95,8 +103,31 @@ export function withBrowsedNode(config: Config, pointPath: string, namespacesPat
   if (point['datatype'] !== undefined) {
     next = setAt(next, `${pointPath}/datatype`, point['datatype']);
   }
-  if (point['unit'] !== undefined && getAt(config, `${pointPath}/unit`) === undefined) {
+  const unit = getAt(config, `${pointPath}/unit`);
+  if (unit === undefined ? point['unit'] !== undefined : unit === former?.['unit']) {
     next = setAt(next, `${pointPath}/unit`, point['unit']);
   }
   return to && Array.isArray(table) && to.length !== table.length ? setAt(next, namespacesPath, to) : next;
+}
+
+/** A data type without a name is its node ID, which says nothing to the user. */
+const NODE_ID = /^(ns=\d+;|nsu=.*;)?[isgb]=/;
+
+/**
+ * The data type Browse shows for a picked point: the server's name of the node's type, or, for a
+ * field of a structure, the field's type; undefined when there is no name for it.
+ */
+export function serverTypeOf(node: Pick<NamespaceNode, 'datatype'> | undefined, point: Config): string | undefined {
+  const type: unknown = point['address']?.['field'] === undefined ? node?.datatype : point['datatype'];
+  return typeof type === 'string' && type && !NODE_ID.test(type) ? type : undefined;
+}
+
+/**
+ * What a data type the server reported belongs to: the node the point reads on the server at
+ * `endpoint` (none in a library). Not the point's row, whose place another point or node can take.
+ * `namespaces` is the table the address is numbered in. Undefined for a point without a node.
+ */
+export function serverTypeKey(endpoint: unknown, point: Config | undefined, namespaces: readonly string[] | undefined): string | undefined {
+  const node = point && addressKey(point, namespaces);
+  return node && `${typeof endpoint === 'string' ? endpoint : ''}\n${node}`;
 }

@@ -10,6 +10,7 @@ import { type Config, METHOD_ADDRESS_KEYS, getAt } from '../generated/config-bui
 import { type LibraryCatalog, badReferences, resolveDevice } from './libraries';
 import type { FileKind } from './naming';
 import { conditionFindings } from './point-meta';
+import { refusedAfterPatch } from './point-switch';
 import { type PointRow, deviceRows, libraryRows } from './points-model';
 import { type FieldProblem, type ValidationResult, describePointer, validateConnectorFile, validateLibraryFile } from './validation';
 
@@ -57,7 +58,7 @@ export function checkFile(kind: FileKind, text: string, options: FileCheckOption
     fields: [
       ...result.fields,
       ...bad.filter(b => !asWarning(b)).map(b => b.problem),
-      ...(options.catalog ? methodProblems(config, options.catalog) : []),
+      ...(options.catalog ? [...methodProblems(config, options.catalog), ...accessProblems(config, options.catalog)] : []),
       ...conditions.fields,
     ],
     warnings: [...bad.filter(asWarning).map(b => b.problem), ...conditions.warnings],
@@ -150,8 +151,46 @@ function methodProblems(config: Config, catalog: LibraryCatalog): FieldProblem[]
 }
 
 /**
- * The same in a library, as a warning: the point can patch a method point of a library that a
- * device lists before this one, which the library can't know.
+ * A device's points that make a method of a library's value, or a value of its method, and keep
+ * something of the library's that the connector then refuses, with the whole file (contract §3.1
+ * and §3.4). A point with an address of its own can make a value of a method, which has nothing
+ * else; a method can't have the data type of a value.
+ */
+function accessProblems(config: Config, catalog: LibraryCatalog): FieldProblem[] {
+  const protocol = config['connector']?.protocol;
+  if (typeof protocol !== 'string' || !Array.isArray(config['device'])) {
+    return [];
+  }
+  return (config['device'] as Config[]).flatMap((device, d) => {
+    const own: Config[] = Array.isArray(device?.['points_from']) && Array.isArray(device['point']) ? device['point'] : [];
+    if (!own.some(point => point?.['access'] !== undefined)) {
+      return [];
+    }
+    const { inherited, missing } = resolveDevice({ ...device, point: [] }, protocol, catalog);
+    const points = new Map(inherited.map(i => [i.point['id'], i.point]));
+    return own.flatMap((point, p) => {
+      const library = points.get(point?.['id']);
+      const as = point?.['access'] === 'call_method' ? 'method' : 'value';
+      const kept = library && point['access'] !== undefined ? refusedAfterPatch(protocol, library, point, as) : undefined;
+      // A library the plugin doesn't know can replace the address, too.
+      if (!kept || (kept === 'address' && missing.length)) {
+        return [];
+      }
+      const path = `/device/${d}/point/${p}/access`;
+      const message =
+        as === 'value'
+          ? "needs its own node ID: the library's point is a method"
+          : kept === 'address'
+            ? "needs its own method address: the library's point is a value"
+            : 'cannot be "call_method": the library\'s point is a value';
+      return [{ path, message, label: describePointer(config, path) }];
+    });
+  });
+}
+
+/**
+ * A method address without access in a library, as a warning: the point can patch a method point of
+ * a library that a device lists before this one, which the library can't know.
  */
 function methodWarnings(config: Config): FieldProblem[] {
   if (config['library']?.protocol !== 'opcua' || !Array.isArray(config['point'])) {

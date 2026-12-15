@@ -5,6 +5,8 @@ import { RepositoryService, RepositoryType, SharedRepositoryModule } from '@c8y/
 
 import { emitToml, getAt, protocolInfo, setAt, type Config } from '../../generated/config-builder';
 import { type AddTarget, type NewDeviceDraft, type PointSource, deviceNameProblem, deviceTable, libraryNameProblem, pointSources, savedLibrary, targetsFor } from '../../shared/add-device';
+import { Latest } from '../../shared/choices';
+import { errorText } from '../../shared/errors';
 import { checkFile } from '../../shared/file-checks';
 import { addressSummary, connectionKey } from '../../shared/form-model';
 import type { KnownLibrary, LibraryCatalog } from '../../shared/libraries';
@@ -148,6 +150,8 @@ function scratchOf(protocol: string): Config {
                       <ng-container *ngTemplateOutlet="pointList" />
                     </div>
                   </div>
+                } @else if (scanId() && !scanError()) {
+                  <c8y-loading />
                 }
               }
             }
@@ -288,6 +292,8 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
   readonly scans = signal<ScanChoice[]>([]);
   readonly scansLoading = signal(false);
   private scansFor?: string;
+  private readonly lists = new Latest();
+  private readonly openings = new Latest();
   readonly scanId = signal<string | undefined>(undefined);
   readonly scanError = signal<string | undefined>(undefined);
   readonly index = signal<NamespaceIndex | undefined>(undefined);
@@ -417,9 +423,10 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
 
   readonly draft = computed<NewDeviceDraft>(() => {
     let address = this.connectAddress();
-    // Points from a namespace file are numbered as the scan's table: the device keeps it.
+    // Points from a namespace file are numbered as the scan's table: the device keeps it. Without
+    // such points, the table would be another server's.
     const index = this.index();
-    if (this.source() === 'server' && index && this.protocol() === 'opcua' && address['namespaces'] === undefined && index.file.namespaces.length) {
+    if (this.source() === 'server' && this.points().length && index && this.protocol() === 'opcua' && address['namespaces'] === undefined && index.file.namespaces.length) {
       address = { ...address, namespaces: [...index.file.namespaces] };
     }
     return {
@@ -526,11 +533,15 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
       return;
     }
     this.scansFor = key;
+    const latest = this.lists.next();
     this.scansLoading.set(true);
     this.scanError.set(undefined);
     try {
       // Every file, not only the gateway's scans: an uploaded one names no gateway.
       const entries = await this.namespaces.list();
+      if (!latest()) {
+        return;
+      }
       const stored = entries.map(e => ({ id: String(e.mo.id), meta: e.meta, lastUpdated: e.mo['lastUpdated'] }));
       this.scans.set(scanChoices(stored, this.protocol(), endpoint ? [endpoint] : [], this.gatewayId));
       const first = this.scans()[0];
@@ -538,26 +549,46 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
         await this.openScan(first.id);
       }
     } catch (e) {
-      this.scansFor = undefined; // Back and Next try again
-      this.scanError.set(e instanceof Error ? e.message : String(e));
+      if (latest()) {
+        this.scansFor = undefined; // Back and Next try again
+        this.scans.set([]);
+        this.closeScan();
+        this.scanError.set(errorText(e));
+      }
     } finally {
-      this.scansLoading.set(false);
+      if (latest()) {
+        this.scansLoading.set(false);
+      }
     }
   }
 
+  /** Opens a namespace file in place of the last one, whose ticks and error go with it. */
   async openScan(id: string | undefined): Promise<void> {
     if (!id || id === this.scanId()) {
       return;
     }
+    this.closeScan();
+    const latest = this.openings.next();
     this.scanId.set(id);
+    try {
+      const index = indexNamespace(await this.namespaces.read(id));
+      if (latest()) {
+        this.index.set(index);
+      }
+    } catch (e) {
+      if (latest()) {
+        this.scanError.set(errorText(e));
+      }
+    }
+  }
+
+  private closeScan(): void {
+    this.openings.next();
+    this.scanId.set(undefined);
     this.index.set(undefined);
     this.selection.set(new Map());
     this.kinds.set(new Map());
-    try {
-      this.index.set(indexNamespace(await this.namespaces.read(id)));
-    } catch (e) {
-      this.scanError.set(e instanceof Error ? e.message : String(e));
-    }
+    this.scanError.set(undefined);
   }
 
   /** Add: Save as library creates the library entry first; if that fails, nothing is added. */
@@ -594,7 +625,7 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
         library,
       });
     } catch (e) {
-      this.error.set(`The library could not be saved, so the device was not added. ${e instanceof Error ? e.message : ''}`.trim());
+      this.error.set(`The library could not be saved, so the device was not added. ${errorText(e)}`);
     } finally {
       this.busy.set(false);
     }

@@ -98,7 +98,11 @@ SHALL be read-only and SHALL offer Override, which makes its fields editable; Ap
 point with its id to the device, holding what the user changed. On a gateway's OT connectors tab,
 the libraries the gateway manages SHALL also exist, with the points of their newest content, and an
 unknown name SHALL be a warning that Install asks to confirm instead of a problem, because a package
-can install libraries the plugin doesn't know. A path SHALL stay a problem there.
+can install libraries the plugin doesn't know. A path SHALL stay a problem there. The access of a
+device's point that patches a library's point SHALL be checked against what the point has in the end
+(§3.4): an address of its own replaces the library's, and the library's other settings stay. An
+access that the connectors then refuse SHALL be a problem at the point's access, and SHALL say that
+the point needs its own node ID, or its own method address, when that solves it.
 
 #### Scenario: Unknown library
 - **WHEN** a Modbus device names `points_from = ["acme-meter-v3"]` and no such library exists
@@ -128,6 +132,18 @@ can install libraries the plugin doesn't know. A path SHALL stay a problem there
 - **WHEN** a file on the tab names `points_from = ["acme-meter-v2"]`, which neither the repository, the packages nor the gateway's managed files hold
 - **THEN** the editor warns at that device, and Install asks to confirm before it sends the file
 
+#### Scenario: Override with another kind of access
+- **WHEN** a user overrides the inherited point `flow`, which has the data type `float32` in the library, and sets its access to `call_method`
+- **THEN** the access field says that the library's point is a value, and Install and Save stay disabled
+
+#### Scenario: Method of a library read as a value
+- **WHEN** a user overrides the inherited method `start`, sets its access to `read` and chooses Apply
+- **THEN** the access is a problem that says the point needs its own node ID, since the library's point is a method, and Install and Save are disabled
+
+#### Scenario: Method of a library read at its own node
+- **WHEN** the user then picks a node with Browse, chooses Use node and Apply
+- **THEN** the point has its own node ID and data type, the file has no problem, and Install and Save are enabled
+
 ### Requirement: Point libraries
 The OT connectors page SHALL list, as point libraries in a second list, the repository entries
 whose configuration type starts with `tedge-dot-points.`, with their name, description, protocol,
@@ -155,38 +171,41 @@ SHALL name those entries before it asks for confirmation.
 The pane SHALL show the selected file in the editor's form and TOML views, with the editor's checks
 (see "Validation before saving") and the file name fixed. A change SHALL stay unsent until Install,
 SHALL be marked in the list and the pane, and SHALL survive a reload in the same browser until it is
-installed or discarded; Discard SHALL drop it. When the gateway's content is no longer the one a
-change started from, the pane SHALL say so. A Changes view SHALL show the change against the
-gateway's content, and its button SHALL carry the number of changes not installed yet. Beside
-Install, the pane SHALL show the same number as a button of its own. A click on it, and not the
-pointer over it, SHALL open a popover that lists them by device and point, each with what changed in
-a few words, and that names the Changes view for the full diff. The number SHALL be the same in both
-places and in the tab's list of files, and SHALL be the number of entries in the popover: one for
-each device added or removed; in every other device, one for each point that differs and one for the
-device's settings; and one for the settings of the file or library. A file that isn't on the gateway
-yet, and content that differs in none of them, such as in a comment only, or that cannot be read,
-SHALL be one entry. On a screen narrower than 360 pixels, where the view's buttons have no room for
-it, the Changes button MAY leave the number to the button beside Install. The popover SHALL not show
-a secret's value. The points the popover lists SHALL be the ones the points table marks as changed,
-and the kinds it lists as added SHALL carry New in the point's drawer, until they are installed or
-discarded. The points of an added device or a new file SHALL carry neither, as the device or the
-file is the change. While problems of a changed file keep Install disabled, the pane SHALL show
-their number beside Install, and a click on it SHALL lead to them. A service name another file of
-the gateway uses SHALL be named above the file's content, with the offer of "Checks against the
-gateway". The pane's menu SHALL offer Replace with repository entry, Replace with uploaded file,
-Save to repository for users who can add repository entries, and Download. Replace with repository
-entry SHALL open a dialog that lists the repository entries of the file's type for the gateway's
-device type or none, newest first, with a search by name, loading more as the list scrolls so that
-any number of entries works, and that shows how a picked entry differs from the pane's content
-before Replace loads it. Loaded content SHALL be a change like any other. The pane SHALL name where
-the content came from: the entry or uploaded file a change was loaded from, or else the repository
-entry whose binary the gateway's `c8y_Configuration_<type>` links to. Points added from a namespace
-scan SHALL return to the tab as a change to the file.
+installed or discarded; Discard SHALL drop it, and with it the steps of an install that has ended;
+the steps of one that still waits for the gateway SHALL stay. When the gateway's content is no
+longer the one a change started from, the pane SHALL say so. A Changes view SHALL show the change
+against the gateway's content, and its button SHALL carry the number of changes not installed yet.
+Beside Install, the pane SHALL show the same number as a button of its own. A click on it, and not
+the pointer over it, SHALL open a popover that lists them by device and point, each with what
+changed in a few words, and that names the Changes view for the full diff. The number SHALL be the
+same in both places and in the tab's list of files, and SHALL be the number of entries in the
+popover: one for each device added or removed; in every other device, one for each point that
+differs and one for the device's settings; and one for the settings of the file or library. A file
+that isn't on the gateway yet, and content that differs in none of them, such as in a comment only,
+or that cannot be read, SHALL be one entry. On a screen narrower than 360 pixels, where the view's
+buttons have no room for it, the Changes button MAY leave the number to the button beside Install.
+The popover SHALL not show a secret's value. The points the popover lists SHALL be the ones the
+points table marks as changed, and the kinds it lists as added SHALL carry New in the point's
+drawer, until they are installed or discarded. The points of an added device or a new file SHALL
+carry neither, as the device or the file is the change. While problems of a changed file keep
+Install disabled, the pane SHALL show their number beside Install, and a click on it SHALL lead to
+them. A service name another file of the gateway uses SHALL be named above the file's content, with
+the offer of "Checks against the gateway". The pane's menu SHALL offer Replace with repository
+entry, Replace with uploaded file, Save to repository for users who can add repository entries, and
+Download. Replace with repository entry SHALL open a dialog that lists the repository entries of the
+file's type for the gateway's device type or none, newest first, with a search by name, loading more
+as the list scrolls so that any number of entries works, and that shows how a picked entry differs
+from the pane's content before Replace loads it. Loaded content SHALL be a change like any other.
+The pane SHALL name where the content came from: the entry or uploaded file a change was loaded
+from, or else the repository entry whose binary the gateway's `c8y_Configuration_<type>` links to.
+Points added from a namespace scan SHALL return to the tab as a change to the file.
 
 The page's address SHALL name the file the pane shows, so that a reload opens it again, without an
-entry in the browser's history for each file. Check data SHALL open the measurements of the device
-the form shows, and SHALL look for its child device only on the click. For a point library, for a
-file of several devices without a form, such as one with a syntax error, and for a device Cumulocity
+entry in the browser's history for each file. When the address changes to another file while the tab
+is open, the tab SHALL open that file and close an open drawer; for a file the gateway doesn't have,
+the address SHALL name the open file again. Check data SHALL open the measurements of the device the
+form shows, and SHALL look for its child device only on the click. For a point library, for a file
+of several devices without a form, such as one with a syntax error, and for a device Cumulocity
 doesn't know, it SHALL open the gateway's child devices.
 
 #### Scenario: Change kept over a reload
@@ -261,6 +280,10 @@ doesn't know, it SHALL open the gateway's child devices.
 - **WHEN** a user adds points to Pump01 from a namespace scan in the pane of `opcua-pump.toml` and chooses Open in editor
 - **THEN** the tab shows `opcua-pump.toml` with the points in the editor, and Install sends them
 
+#### Scenario: Another file in the address
+- **WHEN** the tab shows `opcua-pump.toml` with a point open in its drawer, and the address changes to `modbus-press.toml`, such as by a link
+- **THEN** the drawer closes, and the pane shows `modbus-press.toml`
+
 ### Requirement: History of a file
 The History view SHALL list the file's newest 50 snapshots on this gateway, newest first, with their
 times. For the version a user picks, it SHALL show the text, with passwords masked, and above it
@@ -299,17 +322,20 @@ type or none, listed and searched as in Replace with repository entry), *Upload 
 another gateway*, or *File already on the gateway*. It SHALL show the path the name gives, and an
 example of a name that fits the kind and the start: a file the gateway can have already, such as
 `modbus`, for *File already on the gateway*, and for a new file a name of the user's own, such as
-`line2-press` for a connector file and `hydraulic-press`, a device type, for a point library. It
-SHALL refuse a name that is not valid, and SHALL refuse a name the gateway already manages, naming
-that file. Create SHALL add the file to the list and open it in the pane as an unsent change, with
-nothing changed on the gateway until Install, and SHALL say that Install declares the file first.
-*Copy from another gateway* SHALL offer the files of that kind that another thin-edge.io gateway has
-a snapshot of, and SHALL request nothing from that gateway. *File already on the gateway* SHALL say
-Declares the file. Its content stays as it is. It SHALL declare the file, after the confirmation
-"Registering a file on a gateway" describes, and request a snapshot of it, sending nothing else; the
-tab SHALL follow that request and show its result without a reload. A new connector file's service
-name SHALL follow its name, as "Service name of a new connector file" describes, also when it starts
-as `tedge-dot-<file name>` of the file it was copied from.
+`line2-press` for a connector file and `hydraulic-press`, a device type, for a point library. An
+uploaded file SHALL give its name while the user hasn't typed one, and the name SHALL go with the
+upload. Add file SHALL refuse a name that is not valid, and SHALL refuse a name the gateway already
+manages, naming that file. Create SHALL add the file to the list and open it in the pane as an
+unsent change, with nothing changed on the gateway until Install, and SHALL say that Install
+declares the file first. *Copy from another gateway* SHALL offer the files of that kind that another
+thin-edge.io gateway has a snapshot of, and SHALL request nothing from that gateway. Create SHALL be
+disabled while there is no such file, or while the files of the gateway picked are still loading.
+*File already on the gateway* SHALL say Declares the file. Its content stays as it is. It SHALL
+declare the file, after the confirmation "Registering a file on a gateway" describes, and request a
+snapshot of it, sending nothing else; the tab SHALL follow that request and show its result without
+a reload. A new connector file's service name SHALL follow its name, as "Service name of a new
+connector file" describes, also when it starts as `tedge-dot-<file name>` of the file it was copied
+from.
 
 #### Scenario: New file from the example
 - **WHEN** a user adds the connector file `line2-press` with the protocol Modbus, starting from the Modbus example
@@ -506,7 +532,10 @@ back, with the search as it was. Export SHALL download the selected points in th
 lists" describes. Delete, in the bar as in a row, SHALL name the points it removes, ask for
 confirmation and remove their tables as one form edit. It SHALL leave inherited points in place and
 say so, and SHALL not show in the bar while only inherited points are selected. The selection SHALL
-end with Cancel, after Delete, and when another device or another file is shown.
+end with Cancel, after Delete, when another device or another file is shown, and when the file's
+text is replaced from outside the form, such as by Discard. The table SHALL keep its search and its
+kind filter for another device of the file and start on its first page; for another file it SHALL
+start without them, as "Values of a former choice" describes.
 
 A table too narrow for its three columns SHALL leave out Last value, and the kind filters SHALL wrap
 when they don't fit on one line.
@@ -592,10 +621,15 @@ only what changed on the point shown.
 The drawer SHALL have two columns: On the device, Data reporting and Advanced on the left, and In
 Cumulocity on the right. On a screen narrower than 992 pixels, they SHALL be one column in that
 order. On the device SHALL hold the point's id, its address fields, its data type, its unit and its
-access. The data type field SHALL show the node's data type on the server when a namespace file
-holds the node. Advanced SHALL hold the name, the description, the scaling, the value map, whether
-the point is enabled, the protocol's rarer keys and "Also set, kept as is". An inherited point's
-drawer SHALL be read-only, as "Library references" describes.
+access. Changing the access between a value and a method SHALL take out of the copy what the other
+kind can't have: for a method, the fields the contract refuses for `call_method`, the unit, the
+measurement, alarm, event and parameter in `meta` and the address of a value; for a value, the
+address of a method. Changing it back before Apply SHALL bring them back. The data type field SHALL
+show the node's data type on the server, or the type of a structure's field, when Browse read it in
+a namespace file. It belongs to the node: another node ID, also one typed by hand, SHALL not show
+it. Advanced SHALL hold the name, the description, the scaling, the value map, whether the point is
+enabled, the protocol's rarer keys and "Also set, kept as is". An inherited point's drawer SHALL be
+read-only, as "Library references" describes.
 
 For OPC UA, Browse, next to the node ID, SHALL show a namespace file as a tree in the drawer, in
 place of the point's sections: the newest one of the device's endpoint, or in a point library on a
@@ -603,7 +637,10 @@ gateway's tab, the newest one of the first device there that uses the library an
 changes included. Without such a file it SHALL say so and show the newest of the protocol. The user
 SHALL be able to pick another namespace file, whichever gateway scanned it or whether it was
 uploaded. A scan another gateway made SHALL not count as one of the device. Use node SHALL set the
-address picked in the tree in the copy, and Back SHALL return to the point without a change.
+address picked in the tree in the copy, with the node's data type and, when the point has no unit,
+its unit. A unit that equals the one of the node the point had SHALL go with that node, and another
+unit SHALL stay. Back SHALL return to the point without a change. When a namespace file can't be
+read, Browse SHALL say why and SHALL still offer the others.
 
 A click on a node that gives one point SHALL pick it. A node that gives several points, such as a
 structure, SHALL open like a folder and list its fields, and a click on a field SHALL pick that
@@ -690,6 +727,22 @@ Create from namespace when the editor opened it for a device.
 - **WHEN** a user does the same for Pump02, which was added but not installed
 - **THEN** no device is selected, and Scan is disabled until the user picks one
 
+#### Scenario: Another node with another unit
+- **WHEN** a point reads `Temperature`, whose unit in the namespace file is °C, has the unit °C, and gets the node `Count`, which has no unit, with Browse
+- **THEN** the point has no unit
+
+#### Scenario: Unit of the user's own
+- **WHEN** the same point has the unit K, which the user entered, and gets the node `Count`
+- **THEN** the unit stays K
+
+#### Scenario: From a value to a method and back
+- **WHEN** a user changes the access of `flow` from `read` to `call_method` and then, before Apply, back to `read`
+- **THEN** the node ID, the data type and the interval are gone in between and there again at the end
+
+#### Scenario: Method after Apply
+- **WHEN** a user changes the access of `flow` to `call_method`, picks a method with Browse and chooses Apply
+- **THEN** the point holds no data type, interval or node ID, and the editor reports no problem for it
+
 ### Requirement: Adding points to a device
 Add points SHALL offer, besides Add point, the sources Add device has for the protocol, with the
 same names: Browse server for OPC UA, Library, and Paste a list for the protocols "Point lists" has
@@ -751,7 +804,17 @@ breadcrumb SHALL lead to the tab; opened from the OT connectors page, both SHALL
 This SHALL also hold after a reload. When a reload leaves the page without a namespace file, it
 SHALL say to choose one in the Namespaces list and SHALL link to that list. Back to the editor and
 Cancel SHALL ask first, with the question "Drawers in the editor" describes, but only when ticked
-nodes or changed points would be lost.
+nodes or changed points would be lost. The browser's Back SHALL lead to the editor with its unsaved
+changes, as Back to the editor does. When the editor can't read the entry it returns to, the unsaved
+changes SHALL wait for the next time that entry opens; an editor that opens for another file SHALL
+end them. The page SHALL never write an older text of the file over a newer one: once the user has
+left it, its address opens it as after a reload. A namespace file the page opens by itself SHALL get
+no entry in the browser's history.
+
+On every way back, the file SHALL open on the device that Open in editor added points to, else on
+the device that was open when the user left for the page, also from the Namespaces card of a
+gateway's tab and after a reload there. When the file doesn't have that device, it SHALL open on its
+first device.
 
 When no node matches the search or a filter, the tree SHALL say No node matches.
 
@@ -770,6 +833,26 @@ When no node matches the search or a filter, the tree SHALL say No node matches.
 #### Scenario: Reload without a namespace file
 - **WHEN** a user opens the page with Add points, Browse server for a device without a namespace file on the tab of `gw-1`, and reloads it
 - **THEN** the page says to choose a namespace file in the Namespaces list, with a link to the tab of `gw-1`, which holds the list
+
+#### Scenario: The browser's Back and Forward
+- **WHEN** a user goes back to the editor of `opcua-pump.toml` on the tab with the browser's Back, deletes a point and goes forward again
+- **THEN** the page shows as after a reload, without the file as its target, and Cancel leads to the tab, where the point is still deleted
+
+#### Scenario: The browser's Back under Management
+- **WHEN** a user changes an entry's name and deletes a point in the editor, opens Create from namespace and uses the browser's Back
+- **THEN** the editor shows the new name and no deleted point, both not saved yet
+
+#### Scenario: The entry can't be read on the way back
+- **WHEN** a user changes an entry's name in the editor, opens Create from namespace and uses the browser's Back, and Cumulocity answers the request for the entry with an error
+- **THEN** the error shows, and the next time the user opens that entry, the editor shows the new name, not saved yet
+
+#### Scenario: Back to the device with the new points
+- **WHEN** a user opens `Line2` of `opcua-line.toml`, whose first device is `Line1`, chooses Add points, Browse server, ticks a node and chooses Open in editor
+- **THEN** the file opens on `Line2`, where the new point is in the table
+
+#### Scenario: Back without new points
+- **WHEN** a user opens the page from `Line2` of `opcua-line.toml` and leaves it with Back to the editor or the browser's Back, also after choosing another device as the target
+- **THEN** the file opens on `Line2`
 
 ### Requirement: What a point becomes in Cumulocity
 The In Cumulocity section of a point's drawer SHALL show the kinds that apply to the point as cards
@@ -851,13 +934,14 @@ several alarms or events, not that alarm or event.
 ### Requirement: Data reporting of a point
 The Data reporting section of a point's drawer SHALL offer Read by and Transmit, with the values in
 force as placeholders:
-- **Read by**: for a point the connector can subscribe to, such as an OPC UA variable,
-  Subscription (the default) with its sampling interval, or Cyclic read (`subscribe = false`) with
-  its poll interval; for a point that only arrives pushed, such as an SNMP trap, Received, without
-  a rate; for any other point, Cyclic read with its poll interval. The interval in force SHALL be
-  resolved as the connectors resolve it: the point, the device, then the connector, the poll
-  interval's default of 2 s, and for the sampling interval the poll interval in force when no level
-  sets one.
+- **Read by**: for a point the connector can subscribe to, such as an OPC UA variable, Subscription
+  (the default) with its sampling interval, or Cyclic read (`subscribe = false`) with its poll
+  interval; for a point that only arrives pushed, such as an SNMP trap, Received, without a rate;
+  for any other point, Cyclic read with its poll interval. The interval in force SHALL be resolved
+  as the connectors resolve it: the point, the device, then the connector, the poll interval's
+  default of 2 s, and for the sampling interval the poll interval in force when no level sets one.
+  Changing Read by SHALL take the interval of the former choice out of the point, as the connector
+  would still use it, and changing it back before Apply SHALL bring it back.
 - **Transmit**: Every reading, or On change (`report` with `on_change`) with the deadband, at most
   once per interval and the settle time, each with a heartbeat (`max_interval`); and in grouped
   output (`[connector] output = "group"`) one value every interval, held or as aggregates (mean;
@@ -900,6 +984,14 @@ connectors refuse its keys there.
 #### Scenario: Single output
 - **WHEN** the file sets no `output`
 - **THEN** Transmit offers Every reading and On change, and says that values every interval need grouped output
+
+#### Scenario: Interval of the other way to read
+- **WHEN** a point has `subscribe = false` and `poll_interval = "1m"`, and a user sets Read by to Subscription and chooses Apply
+- **THEN** the point holds neither key, and Read by shows the sampling interval in force for the device
+
+#### Scenario: Subscription with a poll interval
+- **WHEN** a point without `subscribe` has `poll_interval = "5s"` in the file, and no level sets a sampling interval
+- **THEN** Read by shows Subscription with the placeholder 5 s and the hint From the poll interval
 
 ### Requirement: Values in force
 In a point's drawer and the settings drawers, an empty field SHALL show as its placeholder the value
@@ -1030,9 +1122,10 @@ be read, or a library name that is missing, not valid or taken. Review SHALL sho
 connection, its points with what each becomes in Cumulocity, or that it has none yet and how they
 are added later, how many of its alarms need a value, how many rows of a pasted list were left out,
 and the target. Each step SHALL open at its top. A choice the drawer shows as made, such as the
-transport TCP of a Modbus device, SHALL be written also when the user didn't touch it. Add SHALL
-write the device at the end of the target file as one form edit and open it in the editor. Nothing
-SHALL change on the gateway until Install, and nothing in the repository until Save, except Save as
+transport TCP of a Modbus device, SHALL be written also when the user didn't touch it. The device
+SHALL get the namespace table of a namespace file only with points from that file. Add SHALL write
+the device at the end of the target file as one form edit and open it in the editor. Nothing SHALL
+change on the gateway until Install, and nothing in the repository until Save, except Save as
 library.
 
 #### Scenario: Second pump
@@ -1062,6 +1155,10 @@ library.
 #### Scenario: Other protocol
 - **WHEN** a user adds a device from `opcua-pump.toml` on the tab and picks Modbus
 - **THEN** the target offers the gateway's Modbus connector files and a new file, and not `opcua-pump.toml`
+
+#### Scenario: Namespace file of another server
+- **WHEN** a user adds an OPC UA device whose endpoint no namespace file has, looks at another server's file in Points and goes on without a tick
+- **THEN** the device has its name and its endpoint, and no `namespaces`
 
 ### Requirement: Points for a new device
 The Points step SHALL offer up to three sources: Browse server (OPC UA), Library, and Paste a list
@@ -1135,10 +1232,13 @@ a type SHALL be read as `uint16`, with a warning, and a coil or discrete input a
 cannot be read, or whose point an earlier row has, SHALL be left out with the reason. Nothing SHALL
 be added before Next, or before Add in Add points. Download template SHALL give a file with the
 header row and an example row for the protocol, and Export in the points table SHALL write the
-selected points in the same columns, in the table's order, so that a list can go to a spreadsheet
-and back. A list has no column for an alarm's or event's condition, so a pasted one starts as a new
-one does. Export SHALL leave out disabled points and the points a list cannot hold, such as methods,
-and SHALL not show while the selection holds nothing else.
+selected points in the same columns, in the table's order, so that a list can be edited in a
+spreadsheet and pasted into a device. A list SHALL hold only these columns. It leaves out a point's
+other settings, such as its intervals, its measurement names and the settings of an alarm or event,
+so a pasted alarm or event starts as a new one does. Of a point that becomes several things in
+Cumulocity, In Cumulocity SHALL hold the first of measurement, alarm, event and parameter, and for a
+point that isn't sent it SHALL be empty. Export SHALL leave out disabled points and the points a
+list cannot hold, such as methods, and SHALL not show while the selection holds nothing else.
 
 #### Scenario: Register number
 - **WHEN** a pasted row has the address `30001`
@@ -1161,8 +1261,12 @@ and SHALL not show while the selection holds nothing else.
 - **THEN** the preview shows `flow` with holding register 0 and `uint16 · × 0.1`, and says Not used: Comment
 
 #### Scenario: Export and paste
-- **WHEN** a user selects all points of `chiller1`, exports them and pastes the file into Add device for `chiller2`
-- **THEN** the preview holds the same points, with the same addresses and what each becomes in Cumulocity, and an alarm on a number says Value needed, as the list holds no limit
+- **WHEN** a user selects all points of `chiller1`, each of which becomes only a measurement or only an alarm, exports them and pastes the file into Add device for `chiller2`
+- **THEN** the preview holds points with the same ids, addresses, data types, units and scales, each as a measurement or an alarm as before, and an alarm on a number says Value needed, as the list holds no limit
+
+#### Scenario: Export of a measurement with an alarm
+- **WHEN** a user exports `bearingTemperature`, a measurement with a critical alarm above 80 and the poll interval `1m`, and pastes the list into Add device
+- **THEN** the point comes back as a measurement, without the alarm and the poll interval
 
 #### Scenario: Only methods selected
 - **WHEN** a user selects only `startPump` and `stopPump`, which are methods
@@ -1217,6 +1321,83 @@ show without a reload. Without a gateway the column SHALL not show.
 #### Scenario: Device just installed
 - **WHEN** an install adds Pump02, and the gateway registers it 5 seconds after it took the file
 - **THEN** Pump02's values show some seconds later, without a reload
+
+### Requirement: Values of a former choice
+What the plugin keeps for a file, a device, a gateway or a target SHALL end with it, so that nothing
+the user typed, picked or read for one is used for the next:
+- **Another file, device or gateway starts over.** For another file, the table's search, kind filter
+  and page, the device filter and Show passwords SHALL start as for a file opened first, and nothing
+  SHALL be announced for it. The lists and errors read for the former choice SHALL go at once, and
+  while the next ones load, the dialog or drawer SHALL say so. In Create from namespace, the points
+  the page ticked for a target SHALL go with it, with their marks, and those of the new target SHALL
+  be ticked; points the user ticked or changed SHALL stay. A name the user typed in Add file and the
+  scope in the scan dialog SHALL stay, as they show and belong to neither.
+- **A place in a list ends with the list.** What belongs to a row by its position, such as the
+  selection in the points table, SHALL end when the file's text is replaced from outside the form:
+  by Discard, Sync from gateway, Open in editor, another content, or a newer file from the gateway.
+  The form's own edits SHALL keep it.
+- **A pick that shows no more is none.** When a search takes the picked gateway, group or repository
+  entry out of its list, the pick SHALL be dropped, and the button that uses it SHALL be disabled. A
+  search that fails SHALL empty the list and say why. In Replace with repository entry, the pick MAY
+  stay, as the dialog names it and shows its changes.
+- **A late answer never replaces a later choice.** An answer that comes after the user chose
+  something else SHALL change nothing.
+
+Before a group send, the dialog SHALL name the group it checked, and SHALL send to that one. A point
+that is unticked in Create from namespace, in the tree as in the list, SHALL lose its mark. An error
+from Cumulocity SHALL show the server's message, or else its HTTP status.
+
+#### Scenario: Gateway out of sight
+- **WHEN** a user picks `gw-1` in Send to a gateway and then searches for `demo`, which `gw-1` doesn't match
+- **THEN** no gateway is picked, and Send is disabled until the user picks one from the list
+
+#### Scenario: Search that fails
+- **WHEN** the user then searches again, and Cumulocity answers with an error
+- **THEN** the list is empty, the dialog shows the server's message, and Send is disabled
+
+#### Scenario: Selection after Discard
+- **WHEN** a user deletes `bearingTemperature`, selects `flow` and chooses Discard
+- **THEN** no point is selected, and the bar is gone
+
+#### Scenario: Show passwords and another file
+- **WHEN** a user switches on Show passwords in `filler.toml` and opens `press.toml`, which holds a password
+- **THEN** the password of `press.toml` is blurred, and so is the one of `filler.toml` when the user returns
+
+#### Scenario: Another target
+- **WHEN** Create from namespace opens for Line1 of `line.toml`, five of whose points are ticked, and a user ticks nothing and picks Line2
+- **THEN** only the points of Line2 are ticked, and the page counts no new point
+
+#### Scenario: Own tick and another target
+- **WHEN** the user ticks `Setpoint` for Line1 and then picks Line2
+- **THEN** `Setpoint` stays ticked, beside the points of Line2
+
+#### Scenario: Group changed during its check
+- **WHEN** a user picks the group Hall 1, chooses Next, and picks Hall 2 while the check runs
+- **THEN** the dialog stays on the choice of the group, and after Next it checks, names and sends to Hall 2
+
+#### Scenario: Slow namespace file
+- **WHEN** a user picks the namespace file of Line1, which takes five seconds, and after one second the one of Line2
+- **THEN** the tree shows the nodes of Line2, also after the answer for Line1
+
+#### Scenario: Failed namespace file
+- **WHEN** a user picks a namespace file in Browse that can't be read
+- **THEN** Browse shows the reason below the choice of the file, and the error goes when the user picks another one
+
+#### Scenario: Second upload
+- **WHEN** a user uploads `press-a.toml` in Add file and then `mixer-b.toml`, without typing a name
+- **THEN** the name is `mixer-b`, and Create uses the content of `mixer-b.toml`
+
+#### Scenario: Another start after an upload
+- **WHEN** the user then picks Repository entry and after that Upload a file again
+- **THEN** the file and the name are empty, and Create is disabled
+
+#### Scenario: Another gateway to scan
+- **WHEN** a user picks `gw-2` in the scan dialog after `gw-1`
+- **THEN** the devices of `gw-1` are gone at once, and Scan stays disabled until those of `gw-2` are there
+
+#### Scenario: Filters and another file
+- **WHEN** a user searches for `temp` on the second page of `line6.toml` and opens `line7.toml`
+- **THEN** the table shows the first page of all points of `line7.toml`, with an empty search
 
 ### Requirement: OT connectors tab on any screen
 From 992 pixels wide, the OT connectors tab SHALL show the file list and the editor pane side by

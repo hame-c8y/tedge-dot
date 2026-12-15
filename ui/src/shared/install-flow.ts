@@ -10,6 +10,7 @@
  * Without Angular or the platform's services, so it is unit-tested with fakes; the tab provides
  * the real steps.
  */
+import { errorText } from './errors';
 import type { ManagedFile } from './naming';
 import { RegistrationCancelled } from './register-flow';
 import { type WaitOptions, waitFor } from './wait';
@@ -211,7 +212,7 @@ export async function install(
         set('readBack', { state: 'done', operationId: readId });
       }
     } catch (e) {
-      set('readBack', { state: 'failed', detail: message(e) });
+      set('readBack', { state: 'failed', detail: errorText(e) });
     }
     return failed ? { kind: 'failed', reason } : { kind: 'written' };
   } catch (e) {
@@ -220,8 +221,8 @@ export async function install(
       if (running) set(running.id, { state: 'waiting' });
       return { kind: 'cancelled' };
     }
-    if (running) set(running.id, { state: 'failed', detail: message(e), operationId: running.operationId });
-    return { kind: 'stopped', reason: message(e) };
+    if (running) set(running.id, { state: 'failed', detail: errorText(e), operationId: running.operationId });
+    return { kind: 'stopped', reason: errorText(e) };
   }
 }
 
@@ -287,8 +288,4 @@ async function follow(
     }
     throw e;
   }
-}
-
-function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }

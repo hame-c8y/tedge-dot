@@ -1,5 +1,5 @@
 import { ScrollingModule } from '@angular/cdk/scrolling';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnDestroy, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { IManagedObject, InventoryService } from '@c8y/client';
@@ -10,8 +10,10 @@ import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 import { type Config, parseToml, protocolInfo } from '../generated/config-builder';
 import { FormHelpComponent } from '../connectors/form-parts';
 import { HELP } from '../generated/help';
+import { Latest } from '../shared/choices';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
-import { type Route, pickerOrigin } from '../shared/editor-context';
+import { type Route, type TabDevice, gatewayTabRoute, isTabOf, originDevice, pickerOrigin } from '../shared/editor-context';
+import { errorText } from '../shared/errors';
 import { packagedLibraries } from '../shared/libraries';
 import { NODE_CLASSES, type NamespaceIndex, type NodeClass, type TreeFilter, indexNamespace, treeRows, visibleNodes, whyNoPoints } from '../shared/namespace-file';
 import {
@@ -27,9 +29,11 @@ import {
   initialSelection,
   isMethodPoint,
   libraryTarget,
+  marksLeft,
   matchTarget,
   newLibraryText,
   resultPoints,
+  retarget,
   selectionChanged,
   toggleNode,
   writeDevice,
@@ -37,8 +41,9 @@ import {
 } from '../shared/namespace-points';
 import { NamespaceService } from '../shared/namespace.service';
 import { entriesOfKind, fileOfType, isValidName, normalizeName } from '../shared/naming';
+import type { PendingFile } from '../shared/pending-file';
 import { PendingFileService } from '../shared/pending-file.service';
-import { type PickerContext, type StoredNamespace, scansFor, targetForScan } from '../shared/namespace-context';
+import { type PickerContext, type StoredNamespace, editorPath, leadsTo, scansFor, targetForScan } from '../shared/namespace-context';
 import { METADATA_FRAGMENT, type NamespaceMetadata } from '../shared/namespace-file';
 import { PickerContextService } from '../shared/picker-context.service';
 import { ScanDialogComponent } from './scan-dialog.component';
@@ -48,6 +53,14 @@ import { managedEntriesQuery } from '../shared/queries';
 import { tidyDuration } from '../shared/transmit';
 
 type TargetKind = 'new-library' | 'library' | 'device' | 'editor';
+
+interface BulkChange {
+  mode: '' | 'subscribe' | 'poll';
+  interval?: string;
+  access: '' | 'read' | 'write' | 'read_write';
+  measurementType?: string;
+  measurementFragment?: string;
+}
 
 interface ConnectorChoice {
   entry: IManagedObject;
@@ -421,7 +434,7 @@ interface ConnectorChoice {
     }
   `,
 })
-export class NamespacePickerComponent {
+export class NamespacePickerComponent implements OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly inventory = inject(InventoryService);
@@ -432,9 +445,16 @@ export class NamespacePickerComponent {
   private readonly pickerContext = inject(PickerContextService);
   private readonly bsModal = inject(BsModalService);
   private readonly modal = inject(ModalService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly loads = new Latest();
+  private readonly targetLoads = new Latest();
 
   /** Where the page was opened: a gateway's tab, or the OT connectors page. */
   readonly origin = signal<Route>(pickerOrigin(this.route.snapshot.queryParamMap));
+  /** On a tab: its file and the device shown there, which the file opens on again. */
+  private from?: TabDevice;
+  /** The editor got its text or its device from a button here. */
+  private handed = false;
   /** Opened from the editor (`?from=editor`): the file and device the points go to. */
   readonly context = signal<PickerContext | undefined>(undefined);
   /** In the editor's context: the namespace files that fit, best first. */
@@ -482,8 +502,8 @@ export class NamespacePickerComponent {
 
   // --- selection and target ----------------------------------------------------------------
   readonly selection = signal<Selection>(new Map());
-  /** The points the targets chosen so far have in the file: ticked by the page, not by the user. */
-  private start: Selection = new Map();
+  /** The points the target has in the file: ticked by the page, not by the user. */
+  private given: Selection = new Map();
   readonly marked = signal<ReadonlySet<string>>(new Set());
   readonly targetKind = signal<TargetKind>('new-library');
   readonly libraryName = signal('');
@@ -555,13 +575,7 @@ export class NamespacePickerComponent {
   });
 
   /** The change of several points; empty fields stay as they are. */
-  bulk: {
-    mode: '' | 'subscribe' | 'poll';
-    interval?: string;
-    access: '' | 'read' | 'write' | 'read_write';
-    measurementType?: string;
-    measurementFragment?: string;
-  } = { mode: '', access: '' };
+  bulk: BulkChange = { mode: '', access: '' };
 
   /** Help for the point list and the change of several points, from the form's texts where they exist. */
   readonly help = {
@@ -580,12 +594,63 @@ export class NamespacePickerComponent {
     this.route.paramMap.pipe(takeUntilDestroyed()).subscribe(params => void this.load(params.get('id') ?? ''));
   }
 
-  private async load(id: string): Promise<void> {
-    this.namespaceId = id;
-    this.origin.set(pickerOrigin(this.route.snapshot.queryParamMap));
+  /**
+   * Leaving the page ends the editor's context, so that a file opened later never gets its text. The
+   * browser's Back to the editor page hands it over first: that editor is a new one, and the text
+   * has the edits that aren't saved. A tab has them as its draft, and gets only the device it showed.
+   */
+  ngOnDestroy(): void {
+    const navigation = this.router.currentNavigation();
+    const url = String(navigation?.finalUrl ?? navigation?.extractedUrl ?? '');
+    if (!this.handed && this.from && isTabOf(this.from, url)) {
+      const { kind, name } = fileOfType(this.from.tabType) ?? { kind: 'connector', name: '' };
+      this.hand({ kind, fileName: name, ...this.from });
+    }
+    const context = this.context();
+    if (!context || this.pickerContext.get() !== context) {
+      return; // none, or handed back already
+    }
+    const to = leadsTo(context, url);
+    if (to === 'picker') {
+      return;
+    }
+    if (to === 'editor' && navigation?.trigger !== 'imperative') {
+      this.hand(editorFile(context, context.text));
+    }
+    this.pickerContext.clear();
+  }
+
+  private hand(file: PendingFile): void {
+    this.handed = true;
+    this.pending.hand(file);
+  }
+
+  /** Another namespace file starts over: ticks, marks, filters and target are of the last one's nodes. */
+  private startOver(): void {
     this.index.set(undefined);
     this.loadError.set(undefined);
     this.noScan.set(false);
+    this.metadata = undefined;
+    this.expanded.set(new Set());
+    this.collapsed.set(new Set());
+    this.focused.set(undefined);
+    this.filterText.set('');
+    this.filterClass.set('');
+    this.filterPoints.set(false);
+    this.filterWritable.set(false);
+    this.filterType.set('');
+    this.setTargetKind('new-library');
+    this.selection.set(new Map());
+    this.marked.set(new Set());
+    this.bulk = { mode: '', access: '' };
+  }
+
+  private async load(id: string): Promise<void> {
+    const latest = this.loads.next();
+    this.namespaceId = id;
+    this.origin.set(pickerOrigin(this.route.snapshot.queryParamMap));
+    this.from = originDevice(this.route.snapshot.queryParamMap);
+    this.startOver();
     // The editor's context counts only when the editor sent us here; a stale one never hijacks
     // a picker opened from the Namespaces list.
     const context = this.route.snapshot.queryParamMap.get('from') === 'editor' ? this.pickerContext.get() : undefined;
@@ -593,8 +658,12 @@ export class NamespacePickerComponent {
     try {
       if (context) {
         const stored = (await this.namespaces.list()).map(e => ({ id: String(e.mo.id), meta: e.meta, lastUpdated: e.mo['lastUpdated'] }));
+        if (!latest()) {
+          return;
+        }
         const fitting = scansFor(stored, context);
-        this.scans.set(fitting);
+        // The open file is in the list, too, when it is another device's, such as a scan of it made here.
+        this.scans.set(!id || fitting.some(s => s.id === id) ? fitting : [...fitting, stored.find(s => s.id === id) ?? { id }]);
         if (!id) {
           if (fitting.length) {
             this.openScan(fitting[0].id);
@@ -612,6 +681,9 @@ export class NamespacePickerComponent {
         this.inventory.list({ query: managedEntriesQuery(), pageSize: 2000 }).then(r => r.data),
         this.inventory.detail(id).then(r => r.data).catch(() => undefined),
       ]);
+      if (!latest()) {
+        return;
+      }
       this.metadata = mo?.[METADATA_FRAGMENT] as NamespaceMetadata | undefined;
       const index = indexNamespace(file);
       this.index.set(index);
@@ -622,10 +694,12 @@ export class NamespacePickerComponent {
       if (context) {
         this.useContext(context);
       } else {
-        void this.loadConnectorEntries().then(() => this.preselectTarget());
+        void this.loadConnectorEntries().then(() => (latest() ? this.preselectTarget() : undefined));
       }
     } catch (e) {
-      this.loadError.set(e instanceof Error ? e.message : String(e));
+      if (latest()) {
+        this.loadError.set(errorText(e));
+      }
     }
   }
 
@@ -644,7 +718,7 @@ export class NamespacePickerComponent {
       this.contextDevices.set(devices);
       this.chooseContextDevice(Math.max(0, devices.indexOf(context.device ?? '')));
     } catch (e) {
-      this.loadError.set(`The file in the editor cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+      this.loadError.set(`The file in the editor cannot be read: ${errorText(e)}`);
     }
   }
 
@@ -673,9 +747,28 @@ export class NamespacePickerComponent {
     await this.chooseConnector(found.entryId);
   }
 
-  /** In the editor's context: shows another namespace file, keeping the context. */
+  /**
+   * In the editor's context: shows another namespace file, keeping the context. The first one takes
+   * the place of the address without a file, which Back would only forward again.
+   */
   openScan(id: string): void {
-    void this.router.navigate(['/ot-connectors', 'namespace', id], { queryParams: { from: 'editor' }, queryParamsHandling: 'merge' });
+    void this.router.navigate(['/ot-connectors', 'namespace', id], { queryParams: { from: 'editor' }, queryParamsHandling: 'merge', replaceUrl: !this.namespaceId });
+  }
+
+  /** A scan made here: its file opens, or is only listed when the user closed the dialog and went on with another one. */
+  private async onScanned(id: string, watching: boolean): Promise<void> {
+    if (this.destroyRef.destroyed) {
+      return;
+    }
+    if (watching || !this.index()) {
+      this.openScan(id);
+      return;
+    }
+    const stored = await this.namespaces.list().catch(() => []);
+    const scanned = stored.find(e => String(e.mo.id) === id);
+    if (scanned) {
+      this.scans.update(scans => [...scans.filter(s => s.id !== id), { id, meta: scanned.meta, lastUpdated: scanned.mo['lastUpdated'] }]);
+    }
   }
 
   scanLabel(s: StoredNamespace): string {
@@ -686,7 +779,7 @@ export class NamespacePickerComponent {
   scan(): void {
     this.bsModal.show(ScanDialogComponent, {
       // For the editor's device, no other one is selected; opened from the list, there is none to prefer.
-      initialState: { preferredDevice: this.context()?.device, chooseDevice: !!this.context(), onScanned: (id: string) => this.openScan(id), onOpen: (id: string) => this.openScan(id) },
+      initialState: { preferredDevice: this.context()?.device, chooseDevice: !!this.context(), onScanned: (id: string, watching: boolean) => void this.onScanned(id, watching), onOpen: (id: string) => this.openScan(id) },
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });
@@ -751,14 +844,18 @@ export class NamespacePickerComponent {
   }
 
   toggle(id: string): void {
-    this.selection.set(toggleNode(this.index()!, this.selection(), id));
+    this.tick(toggleNode(this.index()!, this.selection(), id));
   }
 
   uncheck(key: string): void {
     const next = new Map(this.selection());
     next.delete(key);
-    this.selection.set(next);
-    this.marked.update(s => toggled(s, key, false));
+    this.tick(next);
+  }
+
+  private tick(selection: Selection): void {
+    this.selection.set(selection);
+    this.marked.update(marked => marksLeft(marked, selection));
   }
 
   edit(key: string, change: PointChange): void {
@@ -797,60 +894,70 @@ export class NamespacePickerComponent {
 
   // --- target ------------------------------------------------------------------------------
   setTargetKind(kind: TargetKind): void {
+    this.targetLoads.next();
     this.targetKind.set(kind);
     this.targetEntryId.set('');
     this.connector.set(undefined);
     this.setTarget(undefined, '');
   }
 
+  /** The target's points that the file has are ticked, in place of the last target's; the user's ticks stay. */
   private setTarget(target: TargetPoints | undefined, text: string): void {
     this.targetText = text;
     this.target.set(target);
     const index = this.index();
-    // The target's points that the file has start checked; other checks stay.
-    const keep = new Map(this.selection());
-    if (index && target) {
-      const given = initialSelection(matchTarget(index, target));
-      for (const [key, change] of given) {
-        if (!keep.has(key)) keep.set(key, change);
-      }
-      this.start = new Map([...this.start, ...given]);
-    }
-    this.selection.set(keep);
+    const next = retarget(this.selection(), this.given, index && target ? initialSelection(matchTarget(index, target)) : new Map());
+    this.given = next.given;
+    this.selection.set(next.selection);
+    this.marked.update(marked => marksLeft(marked, next.own));
   }
 
   async chooseLibrary(id: string): Promise<void> {
+    const latest = this.targetLoads.next();
     this.targetEntryId.set(id);
+    // Until its text is there, the page has no target: the last one's is another file's.
+    this.setTarget(undefined, '');
     const entry = this.libraryEntries().find(e => e.id === id);
     if (!entry) {
-      this.setTarget(undefined, '');
       return;
     }
     try {
       const text = await this.ops.entryText(entry);
-      this.setTarget(libraryTarget(parseToml(text)), text);
+      if (latest()) {
+        this.setTarget(libraryTarget(parseToml(text)), text);
+      }
     } catch (e) {
-      this.alert.addServerFailure(e);
+      if (latest()) {
+        this.targetEntryId.set('');
+        this.alert.addServerFailure(e);
+      }
     }
   }
 
   async chooseConnector(id: string): Promise<void> {
+    const latest = this.targetLoads.next();
     this.targetEntryId.set(id);
+    this.connector.set(undefined);
+    this.setTarget(undefined, '');
     const entry = this.connectorEntries().find(e => e.id === id);
     if (!entry) {
-      this.connector.set(undefined);
-      this.setTarget(undefined, '');
       return;
     }
     try {
       const text = await this.ops.entryText(entry);
+      if (!latest()) {
+        return;
+      }
       const config = parseToml(text);
       const devices = (Array.isArray(config['device']) ? config['device'] : []).map((d: Config, i: number) => String(d['name'] ?? `device ${i + 1}`));
       this.connector.set({ entry, text, devices });
       const scanned = this.index()?.file.scan.device;
       this.chooseDevice(Math.max(0, devices.indexOf(scanned ?? '')));
     } catch (e) {
-      this.alert.addServerFailure(e);
+      if (latest()) {
+        this.targetEntryId.set('');
+        this.alert.addServerFailure(e);
+      }
     }
   }
 
@@ -874,7 +981,7 @@ export class NamespacePickerComponent {
       switch (this.targetKind()) {
         case 'new-library': {
           const fileName = normalizeName(this.libraryName());
-          this.pending.hand({
+          this.hand({
             kind: 'library',
             fileName,
             name: fileName,
@@ -893,7 +1000,7 @@ export class NamespacePickerComponent {
         case 'device': {
           const written = writeDevice(this.targetText, this.targetDevice(), result);
           const device = this.connector()?.devices[this.targetDevice()];
-          this.handChanges('connector', written, `${counts} on device ${device}, from the namespace of ${from}.`);
+          this.handChanges('connector', written, `${counts} on device ${device}, from the namespace of ${from}.`, device);
           return;
         }
         case 'editor': {
@@ -904,24 +1011,25 @@ export class NamespacePickerComponent {
           } else {
             const written = writeDevice(this.targetText, this.targetDevice(), result);
             const device = this.contextDevices()[this.targetDevice()];
-            this.handBack(written.text, `${counts} on device ${device}, from the namespace of ${from}.`, written.keptLayout);
+            this.handBack(written.text, `${counts} on device ${device}, from the namespace of ${from}.`, written.keptLayout, device);
           }
           return;
         }
       }
     } catch (e) {
-      this.alert.danger(e instanceof Error ? e.message : String(e));
+      this.alert.danger(errorText(e));
     }
   }
 
-  private handChanges(kind: 'library' | 'connector', written: { text: string; keptLayout: boolean }, what: string): void {
+  private handChanges(kind: 'library' | 'connector', written: { text: string; keptLayout: boolean }, what: string, device?: string): void {
     const entryId = this.targetEntryId();
     const file = fileOfType(this.entries().find(e => e.id === entryId)?.['configurationType']);
-    this.pending.hand({
+    this.hand({
       kind,
       entryId,
       fileName: file?.name ?? '',
       text: written.text,
+      device,
       note: `${what} Not saved yet.${written.keptLayout ? '' : ' The file could not keep its layout and comments, so it was written anew; check it before saving.'}`,
     });
     // The scan's gateway is where the editor's Save and send puts the file.
@@ -929,54 +1037,43 @@ export class NamespacePickerComponent {
     void this.router.navigate(['/ot-connectors', entryId], gateway ? { queryParams: { gateway } } : {});
   }
 
-  /**
-   * Back to the editor with `text`: the saved entry it was editing, or the new file with its
-   * fields. Without a note it is the editor's own text, unsaved edits included.
-   */
-  private handBack(text: string, what?: string, keptLayout = true): void {
+  /** The points back to the editor, which opens on their device: to the saved entry it was editing, or the new file with its fields. */
+  private handBack(text: string, what: string, keptLayout: boolean, device?: string): void {
     const context = this.context();
     if (!context) return;
+    const anew = (before: string) => (keptLayout ? '' : ` The file could not keep its layout and comments, so it was written anew; check it before ${before}.`);
+    this.hand(
+      context.tabType
+        ? // Back to the gateway's tab, where the text becomes a change to the file.
+          { kind: context.kind, fileName: context.fileName, text, device, tabType: context.tabType, gatewayId: context.gatewayId, note: `${what}${anew('installing')}` }
+        : { ...editorFile(context, text), device, note: `${what} Not saved yet.${anew('saving')}` }
+    );
+    this.toEditor(context);
+  }
+
+  private toEditor(context: PickerContext): void {
+    this.pickerContext.clear();
     if (context.tabType && context.gatewayId) {
-      // Back to the gateway's tab, where the text becomes a change to the file.
-      this.pending.hand({
-        kind: context.kind,
-        fileName: context.fileName,
-        text,
-        tabType: context.tabType,
-        note: what ? `${what}${keptLayout ? '' : ' The file could not keep its layout and comments, so it was written anew; check it before installing.'}` : undefined,
-      });
-      this.pickerContext.clear();
-      void this.router.navigate(['/device', context.gatewayId, 'ot-connectors'], { queryParams: { file: context.tabType } });
+      const tab = gatewayTabRoute(context.gatewayId, context.tabType);
+      void this.router.navigate(tab.commands, { queryParams: tab.queryParams });
       return;
     }
-    this.pending.hand({
-      kind: context.kind,
-      entryId: context.entryId,
-      fileName: context.fileName,
-      name: context.name,
-      description: context.description,
-      deviceType: context.deviceType,
-      text,
-      note: what
-        ? `${what} Not saved yet.${keptLayout ? '' : ' The file could not keep its layout and comments, so it was written anew; check it before saving.'}`
-        : undefined,
-    });
-    this.pickerContext.clear();
     const gateway = context.gatewayId ?? this.metadata?.gatewayId;
-    void this.router.navigate(
-      ['/ot-connectors', context.entryId ?? (context.kind === 'library' ? 'new-library' : 'new')],
-      gateway ? { queryParams: { gateway } } : {}
-    );
+    void this.router.navigate(editorPath(context), gateway ? { queryParams: { gateway } } : {});
   }
 
   /** Back to the editor, or to where the page was opened; asks first when ticked points or their changes get lost. */
   async cancel(): Promise<void> {
-    if (selectionChanged(this.selection(), this.start) && !(await this.confirmDrop())) {
+    if (selectionChanged(this.selection(), this.given) && !(await this.confirmDrop())) {
       return;
     }
     const context = this.context();
     if (context) {
-      this.handBack(context.text);
+      // The tab has the text as its draft. The editor page is a new one, which takes it, unsaved edits included.
+      if (!context.tabType) {
+        this.hand(editorFile(context, context.text));
+      }
+      this.toEditor(context);
       return;
     }
     const { commands, queryParams } = this.origin();
@@ -997,6 +1094,20 @@ export class NamespacePickerComponent {
   get id(): string {
     return this.namespaceId;
   }
+}
+
+/** The context's file for the editor page, with the editor's fields and the device it showed. */
+function editorFile(context: PickerContext, text: string): PendingFile {
+  return {
+    kind: context.kind,
+    entryId: context.entryId,
+    fileName: context.fileName,
+    name: context.name,
+    description: context.description,
+    deviceType: context.deviceType,
+    device: context.device,
+    text,
+  };
 }
 
 function plural(n: number, word: string): string {

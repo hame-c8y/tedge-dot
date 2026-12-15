@@ -104,10 +104,12 @@ The header, the rows and the selection use what `c8y-data-grid` of SDK 1025.12 h
 
 The grid keeps its selection as row keys, and the keys of own points are their positions
 (`own:<index>`), as ids can be missing or double while a file is edited. The same keys exist in the
-next device, and after a Delete they stand for other points. So the table clears the selection
-when another device is shown and after every Delete, also one from a row. The build clears it only
-after the bar's Delete, so points selected in one device are still selected, by position, in the
-next.
+next device, and after a Delete they stand for other points. So the table clears the selection when
+another device is shown, after every Delete, also one from a row, and when the file's text is
+replaced from outside the form. For the last, `FileEditorComponent` counts the texts the form didn't
+write itself (`revision`), so that an edit in a drawer keeps the selection and Discard doesn't. The
+build clears it only after the bar's Delete, so points selected in one device are still selected, by
+position, in the next.
 
 ### Small screens
 
@@ -348,6 +350,33 @@ the free id of `addPoint`. Nothing is in the file before Apply, so Cancel leaves
 point isn't in the table yet, so the drawer shows no arrows. Escape asks only when the user changed
 something after the point was added to the copy.
 
+**Switches.** Access between a value and a method, and Read by between a subscription and a cyclic
+read, change which settings the point can have. A switch takes the others out (`point-switch.ts`):
+left in, they blocked Install with problems at fields the drawer no longer shows, and a subscription
+was sampled at the poll interval of the cyclic read before it. What a method refuses comes from the
+contract's schema, so that the list follows the contract. What a switch took out is kept until Apply
+or another point, because the arrow keys on a closed select run through its options, and a passing
+choice must not cost the node ID.
+
+A device's point can also patch a library's point. There, a switch can't take the library's settings
+away: a patch replaces the address as a whole, and nothing else goes (contract §3.4). So a method
+can become a value with a node ID of its own, as a method has only an address, but a value with a
+data type can't become a method. `checkFile` now reports an access that leaves such a rest, which it
+accepted before: without that, the switch would have removed the problem that kept Install disabled
+so far, and left one only the gateway finds. The message names the missing address when that is all
+that is wrong. A key the point sets itself is left to the check of the keys, so that nothing shows
+twice. tedge-dot 0.1.0 (`describe` and `read`) accepts a library's method read at a node ID of its
+own, and refuses it without one, as it refuses a method in place of a library's value.
+
+**The unit of the former node.** Use node fills in the node's unit when the point has none, so a
+second pick kept the first node's unit. The file doesn't say who set a unit. `withBrowsedNode`
+compares it with the one the namespace file has for the node the point had: the same unit goes with
+the node, any other is the user's. A user who typed just that unit loses it, which is rare, and the
+unit stands next to the node ID.
+
+**The server's data type** is kept by endpoint and node ID, and not by the row. So it goes with a
+node ID typed by hand, a deleted point and Discard, without anything to clear.
+
 ### Drawers
 
 The point, Connector settings, Device settings, Library settings and Add device open with
@@ -398,12 +427,39 @@ path without a query, so it leads to the tab with its first file; Cancel opens t
 Cancel compares what is ticked with what the chosen targets gave (`selectionChanged`), as a target's
 own points start ticked. Without that, Back to the editor would ask every time.
 
+**Who has the newest text.** The page gets the file's text when it opens and gives it back with Back
+to the editor. With the browser's Back and Forward, it could do so again later, with an older text
+than the editor's. So the page's context ends when the user leaves the page, whatever the way, and
+Forward shows the page as after a reload. On a gateway's tab, the draft has the text already. Under
+Management it exists nowhere else: the browser's Back therefore hands it to the editor the page was
+opened from, as the page says "Your unsaved changes in the editor are kept." A text handed to an
+editor is for the next one that opens, and only for its file (`PendingFile`). The editor takes it
+before it reads the entry, so that a slow answer can't take what a later editor was handed. When the
+entry can't be read, the editor gives the text back (`Handover.giveBack`), unless another editor
+opened meanwhile.
+
+**Another target.** What the page ticked for a target (`given`) goes with it, and what the user
+ticked or changed stays, as the nodes of one server often go into two devices. Dropping the user's
+ticks too would be simpler, but would lose work with one look at another target.
+
+**Back to the device.** The form opens a file on its first device, so a point added to the second one
+was out of view. The page now hands the editor a device with the text: the one the points went to,
+else the one the page was opened from. A tab has its text as a draft, so it can get a device without
+a text. For the tab, the device is also in the page's address, next to the gateway and the file:
+Cancel, the breadcrumb and the browser's Back then also work after a reload and from the Namespaces
+card, where the page has no context. It isn't in the tab's own address: there, it would have to
+follow every click on a device. The form drops a device it was given as soon as the user chooses one,
+so a device the file doesn't have leaves the first one open and can't take over later.
+
 ### The open file in the address
 
 The tab reads `?file=` when it opens, for the links that lead to a file, and now also writes it when
 another file is selected. `replaceUrl` keeps the browser's history as it was: with one entry per
-file, Back would walk through the files before it leaves the tab. The tab reads the parameter only
-once, so the new address neither rebuilds it nor touches a draft.
+file, Back would walk through the files before it leaves the tab. The tab marks these navigations as
+its own, so the new address neither rebuilds it nor touches a draft. Any other change of the
+address, such as a link or an edited address, opens the file it names, and closes a drawer, which
+belongs to the file before. A file the gateway doesn't have changes nothing, and the address names
+the open file again.
 
 ### Check data
 
@@ -472,6 +528,30 @@ snapshot more than the 50 it shows, so that the last one shown has one to be com
 The button says Open in editor and not Load, which said neither where to nor that nothing happens on
 the gateway. Changes without a change says Nothing to install and leads to History, where a user
 who looks for the last install finds it.
+
+### Values of a former choice
+
+When the user tried the build, the selection in the points table went over to the next file. A check
+of all values the plugin keeps then found 18 that outlived their file, device, gateway or target.
+Four rules cover them:
+
+- **Another file starts over.** The points table and the device list are rendered anew for another
+  file (`@for` over the file's name), so a filter added later starts over too. Show passwords is a
+  `linkedSignal` on the file.
+- **A place in a list ends with the list.** See "Points table" for the selection.
+- **A pick that shows no more is none.** `stillListed` drops a pick its list no longer has. Before,
+  a search could hide the picked gateway while Send stayed on and went to it. Showing the pick
+  above the list would also have worked, but two places for one choice are harder to read in a small
+  dialog. Replace with repository entry does show its pick, with the changes it makes, and keeps it.
+- **A late answer never replaces a later choice.** `Latest` numbers the choices, as the scan
+  dialog's search did, and an answer that isn't the latest choice's is ignored.
+
+The group dialog checks a group before it sends. The group is fixed with its check and named in the
+next step, and a group picked during the check ends it.
+
+`@c8y/client` throws an object with the response and its data, which the plugin showed as
+"[object Object]". `errorText` takes the server's message, or the HTTP status, for every error the
+plugin shows.
 
 ### Confirmations stay modals
 
@@ -583,9 +663,10 @@ that isn't picked, an empty list or a tree without a tick doesn't stop Next. Onl
 wrong file does: an id used twice, a list without a readable row, a library name that can't be used.
 Where a source has nothing to offer, the step says how to go on, and Review repeats it next to None
 yet. A gateway takes a device without points, connects to it and can scan its server, as a run on a
-test gateway with tedge-dot-c 0.1.0 showed on the same day. A choice the drawer shows as made is
-written also when nobody touched it: Modbus needs its `transport`, which was shown as TCP and left
-out of the file.
+test gateway with tedge-dot-c 0.1.0 showed on the same day. The namespace table of a namespace file
+goes into the device only with points from it: a user can look at another server's file and go on
+without a tick. A choice the drawer shows as made is written also when nobody touched it: Modbus
+needs its `transport`, which was shown as TCP and left out of the file.
 
 Points come from one source per device, and the choice of the source shows only when there are two:
 
@@ -643,9 +724,14 @@ without a word gave values ten times too high. Modbus register numbers of five d
 coils, 1xxxx to discrete inputs, 3xxxx to input and 4xxxx to holding registers, each minus 1; six
 digits work the same way with the larger range. A table and a 0-based address are taken as they are.
 Scale becomes `transform.multiplier`. Export writes the selected points, in the table's order and
-not in the order they were selected, in the same columns with a comma, so a list goes to a
-spreadsheet and back unchanged, except for an alarm's condition, which it has no column for;
-Download template writes the header row and one example row for the protocol.
+not in the order they were selected, in the same columns with a comma. A list is for editing points
+in a spreadsheet and for taking them to another device, and not a copy of them: it has no column for
+intervals, measurement names or the settings of an alarm or event, and In Cumulocity holds one kind,
+the first of measurement, alarm, event and parameter. So a measurement with an alarm comes back as a
+measurement only, without a warning, as the row doesn't tell that there was more. A writable
+parameter comes back also when measurement stands first, as its access makes it one. A point that
+isn't sent has an empty cell, for which the rules suggest a kind again. Download template writes the
+header row and one example row for the protocol.
 
 ### Libraries in the editor
 

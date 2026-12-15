@@ -28,8 +28,9 @@ settings of a device or the whole file, open in bottom drawers.
   such as Tag, Register or Factor, and the preview names the ones it doesn't use.
 - A device has its own cyclic read rate, in **Advanced** of its settings, between the connector's
   defaults and a point's own.
-- **Export** writes the selected points as a list that a spreadsheet opens and that pastes back
-  unchanged, except for the limit of an alarm.
+- **Export** writes the selected points as a list that a spreadsheet opens and that you can paste
+  into another device. It holds only the list's columns, so not a point's intervals, for example, or
+  the alarm of a point that is also a measurement.
 - On the OT connectors tab, each point shows its last value in Cumulocity, updated as data comes
   in, and what isn't installed yet is marked: the number of changes opens a list of them by device
   and point, changed points stand out in the table, and a new card says **New**.
@@ -46,11 +47,19 @@ settings of a device or the whole file, open in bottom drawers.
   open. Warning text and alarm severities are easier to read.
 - **Check data** opens the measurements of the device the form shows, and a reload of the tab keeps
   the file that is open.
-- **Create from namespace** leads back to where it was opened, and asks before it drops ticked nodes.
-  The scan dialog says that there is no gateway only once it has looked.
+- **Create from namespace** leads back to where it was opened, to the same device or the one the
+  points went to, and asks before it drops ticked nodes. The scan dialog says that there is no
+  gateway only once it has looked.
 - A setting added to a device no longer comes between a comment and the point below it.
+- What you picked, ticked or searched for ends with the file, device or gateway it was for. In the
+  send and scan dialogs, a gateway or group that a search hides is no longer picked, so nothing goes
+  to one you don't see, and an error says what Cumulocity answered.
+- **Access** and **Read by** take out the settings the new choice can't have, such as a method's
+  data type or a subscription's poll interval. A point that overrides a library's method can be read
+  as a value with a node ID of its own. Where tedge-dot would refuse the new access, such as a
+  method in place of a library's value, the editor says so.
 
-The file format and its checks stay the same, and a form edit still keeps the file's comments and
-layout. Add device sends nothing to the gateway: a new device is installed with its file.
+The file format stays the same, and a form edit still keeps the file's comments and layout. Add
+device sends nothing to the gateway: a new device is installed with its file.
 
 See [Form and TOML](https://github.com/thin-edge/tedge-dot/blob/main/doc/c8y-connector-files.md#form-and-toml).

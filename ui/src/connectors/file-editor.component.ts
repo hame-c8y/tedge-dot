@@ -1,4 +1,4 @@
-import { Component, ElementRef, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, input, linkedSignal, model, output, viewChild } from '@angular/core';
 import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { EditorComponent, loadMonacoEditor } from '@c8y/ngx-components/editor';
@@ -58,6 +58,7 @@ export interface FormEdit {
               [errors]="r.fields"
               [protocolFixed]="protocolFixed()"
               [file]="file()"
+              [revision]="revision()"
               [fileName]="fileName()"
               [checkOptions]="checkOptions()"
               [installed]="installed()"
@@ -78,6 +79,7 @@ export interface FormEdit {
             [catalog]="catalog()"
             [gateway]="gateway()"
             [file]="file()"
+            [revision]="revision()"
             [fileName]="fileName()"
             [checkOptions]="checkOptions()"
             [gatewayFiles]="gatewayFiles()"
@@ -206,7 +208,7 @@ export class FileEditorComponent {
   private readonly modal = inject(ModalService);
 
   readonly kind = input.required<FileKind>();
-  /** Which file this is, where the host shows one after another: with another one, the form starts over. */
+  /** Which file or entry this is: with another one, the form starts over and passwords are blurred again. */
   readonly file = input<string>();
   readonly text = model('');
   /** The checks of `text`, which the host computes: it decides what a problem is. */
@@ -245,7 +247,7 @@ export class FileEditorComponent {
   readonly deviceForFile = output<DeviceForFile>();
   /** Add device's Save as library created this library in the repository. */
   readonly libraryCreated = output<KnownLibrary>();
-  /** The form shows `openDevice` now. */
+  /** The form shows `openDevice`, or a device the user chose since. */
   readonly deviceOpened = output<void>();
 
   readonly editorOptions: Monaco.editor.IStandaloneEditorConstructionOptions = {
@@ -274,7 +276,18 @@ export class FileEditorComponent {
   /** Where the TOML view's secrets are (blurred until shown). */
   readonly secrets = computed(() => secretRanges(this.text()));
   readonly hasSecrets = computed(() => this.secrets().length > 0);
-  readonly showSecrets = signal(false);
+  /** Passwords are shown for one file: the next one starts with them blurred. */
+  readonly showSecrets = linkedSignal({ source: this.file, computation: () => false });
+  /** The text as the form or a button of the editor wrote it last. */
+  private written?: string;
+  /**
+   * Counts the texts that came from elsewhere: Discard, a repository entry, the gateway's file.
+   * Its rows are other points, so what hangs on a row's position, such as the ticks, ends.
+   */
+  readonly revision = linkedSignal<string, number>({
+    source: this.text,
+    computation: (text, previous) => (previous === undefined ? 0 : text === this.written ? previous.value : previous.value + 1),
+  });
 
   private monaco?: typeof Monaco;
   private editor?: Monaco.editor.IStandaloneCodeEditor;
@@ -309,7 +322,7 @@ export class FileEditorComponent {
     const own = this.ownServiceName();
     const text = own ? setServiceName(this.text(), own) : undefined;
     if (own && text !== undefined) {
-      this.text.set(text);
+      this.setText(text);
       this.serviceNameSet.emit(own);
     }
   }
@@ -324,18 +337,23 @@ export class FileEditorComponent {
     const protocolBefore = this.checks().config?.['connector']?.protocol;
     const kept = writeKeepingLayout(text, config);
     if (kept !== undefined) {
-      this.text.set(kept);
+      this.setText(kept);
     } else {
       const current = this.checks().config;
       const losesNothing = !!current && this.emit(current) === text;
       if (!losesNothing && !(await this.confirmRewrite(commentLines(text)))) {
         return false;
       }
-      this.text.set(this.emit(config));
+      this.setText(this.emit(config));
     }
     this.formEdit.emit({ config, protocolChanged: config['connector']?.protocol !== protocolBefore });
     return true;
   };
+
+  private setText(text: string): void {
+    this.written = text;
+    this.text.set(text);
+  }
 
   /** The file in the standard layout of its kind. */
   private emit(config: Config): string {

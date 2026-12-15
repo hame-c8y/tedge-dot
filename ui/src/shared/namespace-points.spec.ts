@@ -12,11 +12,13 @@ import {
   deviceTarget,
   initialSelection,
   libraryTarget,
+  marksLeft,
   matchTarget,
   newLibraryText,
   pointKey,
   proposedPoint,
   resultPoints,
+  retarget,
   selectionChanged,
   toggleNode,
   translateNodeId,
@@ -66,6 +68,50 @@ describe('selecting points', () => {
     expect(selectionChanged(renamed, start)).toBe(true);
     // Ticked and unticked again: nothing to lose.
     expect(selectionChanged(toggleNode(index, toggleNode(index, start, `${L}.Motor`), `${L}.Motor`), start)).toBe(false);
+  });
+
+  it("drops the former target's ticks and keeps the user's", () => {
+    // Line1 has Temperature and Current; the page ticks them.
+    const line1 = new Map([[TEMP, {}], [CURRENT, {}]]);
+    let { selection, given } = retarget(new Map(), new Map(), line1);
+    expect([...selection.keys()]).toEqual([TEMP, CURRENT]);
+    expect(selectionChanged(selection, given)).toBe(false);
+    // Line2 has none of the file's points: nothing is ticked, so nothing would be added to it.
+    ({ selection, given } = retarget(selection, given, new Map()));
+    expect(selection.size).toBe(0);
+    // And back: Line1 starts as the first time.
+    ({ selection, given } = retarget(selection, given, line1));
+    expect([...selection.keys()]).toEqual([TEMP, CURRENT]);
+    expect(selectionChanged(selection, given)).toBe(false);
+  });
+
+  it('keeps what the user ticked or edited when the target changes', () => {
+    const line1 = new Map([[TEMP, {}], [CURRENT, {}]]);
+    let { selection, given } = retarget(new Map(), new Map(), line1);
+    selection = changePoints(toggleNode(index, selection, `${L}.Reset`), [TEMP], { unit: 'K' });
+    ({ selection, given } = retarget(selection, given, new Map([[VOLTAGE, {}]])));
+    expect([...selection]).toEqual([
+      [TEMP, { unit: 'K' }],
+      [RESET, {}],
+      [VOLTAGE, {}],
+    ]);
+    expect([...given.keys()]).toEqual([VOLTAGE]);
+    expect(selectionChanged(selection, given)).toBe(true);
+    // Reset is the user's tick although the next target has it too: it outlives that target.
+    ({ selection, given } = retarget(selection, given, new Map([[RESET, {}]])));
+    ({ selection, given } = retarget(selection, given, new Map()));
+    expect([...selection.keys()]).toEqual([TEMP, RESET]);
+  });
+
+  it('marks only what is ticked', () => {
+    expect([...marksLeft(new Set([TEMP, RESET]), new Map([[TEMP, {}]]))]).toEqual([TEMP]);
+  });
+
+  it('drops the marks of what the page ticked for the former target, also when the next one has the point too', () => {
+    const line1 = retarget(new Map(), new Map(), new Map([[TEMP, {}], [CURRENT, {}]]));
+    const { selection, own } = retarget(toggleNode(index, line1.selection, `${L}.Reset`), line1.given, new Map([[TEMP, {}]]));
+    expect([...selection.keys()]).toEqual([RESET, TEMP]);
+    expect([...marksLeft(new Set([TEMP, CURRENT, RESET]), own)]).toEqual([RESET]);
   });
 
   it('takes a method only when it is ticked itself', () => {

@@ -112,6 +112,8 @@ export class NamespacesCardComponent implements OnInit {
 
   /** On a gateway's tab: the gateway. */
   readonly gateway = input<IManagedObject | undefined>(undefined);
+  /** On a gateway's tab: the device the open file's form shows, if any. */
+  readonly shownDevice = input<() => string | undefined>(() => undefined);
 
   readonly entries = signal<NamespaceEntry[]>([]);
   readonly loading = signal(true);
@@ -154,9 +156,9 @@ export class NamespacesCardComponent implements OnInit {
 
   open(entry: NamespaceEntry | string): void {
     const id = typeof entry === 'string' ? entry : String(entry.mo.id);
-    // From a gateway's tab, the page leads back there, to the file that is open.
+    // From a gateway's tab, the page leads back there, to the file that is open and its device.
     const gateway = this.gateway()?.id;
-    const queryParams = fromTabParams(gateway === undefined ? undefined : String(gateway), this.route.snapshot.queryParamMap.get('file'));
+    const queryParams = fromTabParams(gateway === undefined ? undefined : String(gateway), this.route.snapshot.queryParamMap.get('file'), this.shownDevice()());
     void this.router.navigate(['/ot-connectors', 'namespace', id], { queryParams });
   }
 

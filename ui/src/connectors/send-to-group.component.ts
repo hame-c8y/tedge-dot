@@ -4,7 +4,9 @@ import { CoreModule } from '@c8y/ngx-components';
 import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 import { BsModalRef } from 'ngx-bootstrap/modal';
 
+import { Latest, stillListed } from '../shared/choices';
 import { ConnectorOperationsService, type MissingTypes } from '../shared/connector-operations.service';
+import { errorText } from '../shared/errors';
 import { type ManagedFile, fileOfType } from '../shared/naming';
 
 type State = 'pick' | 'checked' | 'running' | 'done' | 'error';
@@ -38,15 +40,20 @@ type State = 'pick' | 'checked' | 'running' | 'done' | 'error';
           </c8y-form-group>
           <div class="list-group">
             @for (g of groups(); track g.id) {
-              <button type="button" class="list-group-item" [class.active]="picked()?.id === g.id" (click)="picked.set(g)">
+              <button type="button" class="list-group-item" [class.active]="picked()?.id === g.id" (click)="pick(g)">
                 {{ g['name'] }}
               </button>
             } @empty {
-              <p class="text-muted">{{ 'No group matches.' | translate }}</p>
+              @if (searchError(); as e) {
+                <p class="text-danger" role="alert">{{ e }}</p>
+              } @else {
+                <p class="text-muted">{{ 'No group matches.' | translate }}</p>
+              }
             }
           </div>
         }
         @case ('checked') {
+          <p>{{ 'Group' | translate }}: <strong>{{ group()?.['name'] }}</strong></p>
           @if (deviceCount() === 0) {
             <p class="text-warning-dark">
               <i c8yIcon="exclamation-triangle"></i>
@@ -84,7 +91,7 @@ type State = 'pick' | 'checked' | 'running' | 'done' | 'error';
           <p class="text-success"><i c8yIcon="check-circle"></i> {{ doneText() }}</p>
         }
         @case ('error') {
-          <p class="text-danger"><i c8yIcon="exclamation-circle"></i> {{ errorText() }}</p>
+          <p class="text-danger"><i c8yIcon="exclamation-circle"></i> {{ error() }}</p>
         }
       }
     </div>
@@ -92,7 +99,7 @@ type State = 'pick' | 'checked' | 'running' | 'done' | 'error';
       @switch (state()) {
         @case ('pick') {
           <button class="btn btn-default" type="button" (click)="close()">{{ 'Cancel' | translate }}</button>
-          <button class="btn btn-primary" type="button" [disabled]="!picked()" (click)="check()">{{ 'Next' | translate }}</button>
+          <button class="btn btn-primary" type="button" [class.btn-pending]="checking()" [disabled]="!picked() || checking()" (click)="check()">{{ 'Next' | translate }}</button>
         }
         @case ('checked') {
           <button class="btn btn-default" type="button" (click)="state.set('pick')">{{ 'Back' | translate }}</button>
@@ -120,12 +127,18 @@ export class SendToGroupComponent {
   readonly state = signal<State>('pick');
   readonly term = signal('');
   readonly groups = signal<IManagedObject[]>([]);
+  private readonly searches = new Latest();
+  readonly searchError = signal<string | undefined>(undefined);
   readonly picked = signal<IManagedObject | undefined>(undefined);
+  private readonly checks = new Latest();
+  readonly checking = signal(false);
+  /** The group the numbers of the step after Next are of, and the one Send to the group takes. */
+  readonly group = signal<IManagedObject | undefined>(undefined);
   readonly missing = signal<MissingTypes[]>([]);
   readonly libraries = signal<IManagedObject[]>([]);
   readonly deviceCount = signal(0);
   readonly doneText = signal('');
-  readonly errorText = signal('');
+  readonly error = signal('');
 
   get file(): ManagedFile | undefined {
     return fileOfType(this.entry?.['configurationType']);
@@ -158,8 +171,30 @@ export class SendToGroupComponent {
     void this.search();
   }
 
+  /** Lists the groups of the latest term; one that was picked and isn't among them is picked no more. */
   async search(term = this.term()): Promise<void> {
-    this.groups.set(await this.ops.findGroups(term));
+    const latest = this.searches.next();
+    let found: IManagedObject[] = [];
+    let error: string | undefined;
+    try {
+      found = await this.ops.findGroups(term);
+    } catch (e) {
+      error = errorText(e);
+    }
+    if (latest()) {
+      this.groups.set(found);
+      this.searchError.set(error);
+      this.pick(stillListed(this.picked(), found));
+    }
+  }
+
+  /** Another group than the one being checked ends that check: its numbers are not this one's. */
+  pick(group: IManagedObject | undefined): void {
+    if (group?.id !== this.picked()?.id) {
+      this.checks.next();
+      this.checking.set(false);
+    }
+    this.picked.set(group);
   }
 
   async check(): Promise<void> {
@@ -171,22 +206,34 @@ export class SendToGroupComponent {
     if (!this.entry || !file) {
       return;
     }
+    const latest = this.checks.next();
+    this.checking.set(true);
     try {
       const libraries = file.kind === 'connector' ? await this.ops.librariesOf(this.entry) : [];
-      this.libraries.set(libraries);
       const types = [file.type, ...libraries.map(l => l['configurationType'] as string)];
       const { devices, missing } = await this.ops.checkGroup(group.id, types);
+      if (!latest()) {
+        return;
+      }
+      this.group.set(group);
+      this.libraries.set(libraries);
       this.deviceCount.set(devices);
       this.missing.set(missing);
       this.state.set('checked');
     } catch (e) {
-      this.errorText.set(e instanceof Error ? e.message : String(e));
-      this.state.set('error');
+      if (latest()) {
+        this.error.set(errorText(e));
+        this.state.set('error');
+      }
+    } finally {
+      if (latest()) {
+        this.checking.set(false);
+      }
     }
   }
 
   async send(): Promise<void> {
-    const group = this.picked();
+    const group = this.group();
     if (!group || !this.entry) {
       return;
     }
@@ -198,7 +245,7 @@ export class SendToGroupComponent {
       );
       this.state.set('done');
     } catch (e) {
-      this.errorText.set(e instanceof Error ? e.message : String(e));
+      this.error.set(errorText(e));
       this.state.set('error');
     }
   }

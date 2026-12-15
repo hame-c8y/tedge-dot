@@ -161,3 +161,71 @@ describe("a method's address on a point without access", () => {
     expect(checkFile('library', lib(`[[point]]\nid = "fail"\ndatatype = "bool"\n${METHOD}\n`)).warnings).toEqual([]);
   });
 });
+
+// A patch keeps the library's settings, and replaces its address only as a whole (contract §3.4).
+describe("a patch that changes a library's point between a value and a method", () => {
+  const libraries = new LibraryCatalog([
+    {
+      protocol: 'opcua',
+      name: 'machine',
+      source: 'repository' as LibrarySource,
+      config: parseToml(
+        '[library]\nprotocol = "opcua"\n\n[[point]]\nid = "fail"\naccess = "call_method"\naddress = { object_id = "ns=2;s=M", method_id = "ns=2;s=M.Fail" }\n\n[[point]]\nid = "running"\ndatatype = "bool"\naddress = { node_id = "ns=2;s=Running" }\n\n[[point]]\nid = "bare"\nname = "Bare"\n\n[[point]]\nid = "untyped"\naddress = { node_id = "ns=2;s=Untyped" }\n\n[[point]]\nid = "setting"\naddress = { node_id = "ns=2;s=Setting" }\nmeta = { parameter = true }\n'
+      ),
+    },
+  ]);
+  const NODE = 'address = { node_id = "ns=2;s=Failed" }\n';
+  const METHOD = 'address = { object_id = "ns=2;s=M", method_id = "ns=2;s=M.Start" }\n';
+  const at = '/device/0/point/0';
+  const check = (id: string, access: string, catalog: LibraryCatalog | undefined = libraries, more = '', refs = '["machine"]') =>
+    checkFile(
+      'connector',
+      `[connector]\nprotocol = "opcua"\nservice_name = "tedge-dot-m"\n\n[[device]]\nname = "M1"\nprotocol_address = { endpoint = "opc.tcp://m:4840" }\npoints_from = ${refs}\n\n[[device.point]]\nid = "${id}"\n${access ? `access = "${access}"\n` : ''}${more}`,
+      catalog ? { catalog, unknownLibrariesAsWarnings: true } : {}
+    ).fields;
+
+  // The connector's own verdicts: tedge-dot 0.1.0, `describe` and `read`.
+  it("takes a library's method that is read at a node of its own", () => {
+    for (const access of ['read', 'read_write']) {
+      expect(check('fail', access, libraries, `datatype = "bool"\n${NODE}`)).toEqual([]);
+    }
+  });
+
+  it("asks for a node when a library's method is read without one", () => {
+    expect(check('fail', 'read')).toEqual([
+      { path: `${at}/access`, message: "needs its own node ID: the library's point is a method", label: 'device "M1" › point "fail" › access' },
+    ]);
+    expect(check('fail', 'read', libraries, 'datatype = "bool"\n').map(p => p.path)).toEqual([`${at}/access`]);
+  });
+
+  it("refuses a method of a library's value, whose data type stays, also with a method's address", () => {
+    const problem = { path: `${at}/access`, message: 'cannot be "call_method": the library\'s point is a value', label: 'device "M1" › point "running" › access' };
+    expect(check('running', 'call_method')).toEqual([problem]);
+    expect(check('running', 'call_method', libraries, METHOD)).toEqual([problem]);
+    // The same for a parameter, which the contract refuses for a method as well.
+    expect(check('setting', 'call_method', libraries, METHOD).map(p => p.message)).toEqual([problem.message]);
+  });
+
+  it("asks for a method's address when only the library's address is in the way", () => {
+    expect(check('untyped', 'call_method').map(p => [p.path, p.message])).toEqual([[`${at}/access`, "needs its own method address: the library's point is a value"]]);
+    expect(check('untyped', 'call_method', libraries, METHOD)).toEqual([]);
+  });
+
+  it("leaves the patch's own keys to the check of the keys", () => {
+    expect(check('running', 'call_method', libraries, 'datatype = "bool"\n').map(p => p.path)).toEqual([`${at}/datatype`]);
+    expect(check('fail', 'read', libraries, METHOD).map(p => p.path)).toEqual([`${at}/address/object_id`, `${at}/address/method_id`]);
+  });
+
+  it('says nothing about the address while it does not know one of the libraries', () => {
+    expect(check('fail', 'read', libraries, '', '["machine", "elsewhere"]')).toEqual([]);
+    expect(check('running', 'call_method', libraries, '', '["machine", "elsewhere"]').map(p => p.path)).toEqual([`${at}/access`]);
+  });
+
+  it('is none while the point stays what it is, or the library leaves it open', () => {
+    expect(check('running', 'read_write')).toEqual([]);
+    expect(check('running', '')).toEqual([]);
+    expect(check('fail', 'call_method')).toEqual([]);
+    expect(check('bare', 'read')).toEqual([]);
+    expect(check('running', 'call_method', new LibraryCatalog([])).filter(p => p.path.endsWith('/access'))).toEqual([]);
+  });
+});

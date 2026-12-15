@@ -81,3 +81,22 @@ export function targetForScan(
   }
   return undefined;
 }
+
+/** The editor page's address for the context's file: its saved entry, or the new file. */
+export function editorPath(context: Pick<PickerContext, 'kind' | 'entryId'>): string[] {
+  return ['/ot-connectors', context.entryId ?? (context.kind === 'library' ? 'new-library' : 'new')];
+}
+
+/**
+ * Where an address leads from Create from namespace: to the page itself with another namespace
+ * file, to the editor page the context came from, or elsewhere. The context stays for the first,
+ * the second takes its text, and any other ends it, so that no file gets it later. A gateway's tab
+ * is elsewhere: it has the text as its draft, and a newer one if the file was edited since.
+ */
+export function leadsTo(context: PickerContext, url: string): 'picker' | 'editor' | 'elsewhere' {
+  const [path, query] = url.split('#')[0].split('?');
+  if (path === '/ot-connectors/namespace' || path.startsWith('/ot-connectors/namespace/')) {
+    return new URLSearchParams(query).get('from') === 'editor' ? 'picker' : 'elsewhere';
+  }
+  return !context.tabType && path === editorPath(context).join('/') ? 'editor' : 'elsewhere';
+}

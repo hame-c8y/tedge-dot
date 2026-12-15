@@ -141,7 +141,7 @@ type TableRow = PointView & { search: string };
         [title]="(title() | translate) + ' · ' + (titleCount() | translate: titleParams())"
         [columns]="columns()"
         [rows]="kindRows()"
-        [pagination]="pagination"
+        [pagination]="pagination()"
         [displayOptions]="displayOptions()"
         [selectable]="true"
         [selectionPrimaryKey]="'key'"
@@ -370,8 +370,10 @@ export class PointsTableComponent {
   readonly rows = input.required<readonly PointView[]>();
   /** The device the points are of, or the library: the title names it. */
   readonly of = input('');
-  /** Changes with the device or library shown: the row keys are positions, so a selection ends with it. */
+  /** Changes with the device shown: it starts on the first page, and a selection ends, as the row keys are positions. */
   readonly deviceKey = input<unknown>();
+  /** Changes when the points came from elsewhere, such as Discard: a selection ends with it too. */
+  readonly revision = input<unknown>();
   readonly protocol = input('');
   /** The points of a library, which takes none from another library. */
   readonly inLibrary = input(false);
@@ -400,7 +402,8 @@ export class PointsTableComponent {
   readonly term = signal('');
   readonly selection = signal<readonly string[]>([]);
   readonly pageSize = PAGE_SIZE;
-  readonly pagination: Pagination = { pageSize: PAGE_SIZE, currentPage: 1 };
+  /** The grid turns its pages on a copy of its own: a new object puts it on that page. */
+  readonly pagination = signal<Pagination>({ pageSize: PAGE_SIZE, currentPage: 1 });
   readonly hintId = `tdot-points-hint-${nextId++}`;
   /** The row the arrow keys moved to, or the point opened last. */
   private readonly chosen = signal<string | undefined>(undefined);
@@ -511,13 +514,24 @@ export class PointsTableComponent {
         this.kind.set(undefined);
       }
     });
-    // Another device or library: the keys are positions, which stand for other points there.
+    // Another device, or a text from elsewhere: the keys are positions, which stand for other points there.
     effect(() => {
       this.deviceKey();
+      this.revision();
       untracked(() => {
         this.chosen.set(undefined);
         this.deselect();
       });
+    });
+    // Another device keeps the search and the kind filter, and starts on its first page.
+    let first = true;
+    effect(() => {
+      this.deviceKey();
+      if (!first) {
+        this.pagination.set({ pageSize: PAGE_SIZE, currentPage: 1 });
+        this.announcement.set('');
+      }
+      first = false;
     });
     // A selected row that went away, such as an inherited point that got an override.
     effect(() => {

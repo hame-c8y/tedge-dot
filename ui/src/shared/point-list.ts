@@ -579,10 +579,11 @@ export function canList(protocol: string, point: Config): boolean {
 }
 
 /**
- * CSV with a comma and a header, the same columns, so a list pasted back gives the same points.
- * In Cumulocity is the point's first kind; Scale is its transform's factor. Points a list cannot
- * hold (`listAddress` undefined) and disabled points are left out. A file for a spreadsheet
- * should start with a byte order mark, so that Excel reads `°C` as UTF-8.
+ * CSV with a comma and a header, in the columns a pasted list has. In Cumulocity is the point's
+ * first kind; Scale is its transform's factor. Other kinds and settings have no column, so they are
+ * not in the list. Points a list cannot hold (`listAddress` undefined) and disabled points are left
+ * out. A file for a spreadsheet should start with a byte order mark, so that Excel reads `°C` as
+ * UTF-8.
  */
 export function exportPointList(protocol: string, rows: readonly { point: Config; kinds: readonly PointKind[] }[]): string {
   const lines = [LIST_COLUMNS.map(c => c.header)];

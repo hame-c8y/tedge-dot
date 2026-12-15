@@ -275,7 +275,7 @@ export class GatewayFilesService {
     });
   }
 
-  /** Add device on another file or a new file: the device that file's form opens with. */
+  /** The device a file's form opens on, once: from Add device on another or a new file, or on the way back from Create from namespace. */
   readonly openDevice = signal<{ type: string; name: string } | undefined>(undefined);
 
   /** A connector file's device names, from its newest text, for Add device's unique name. */

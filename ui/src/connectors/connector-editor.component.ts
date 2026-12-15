@@ -10,6 +10,7 @@ import { gettext } from '@c8y/ngx-components/gettext';
 import { RepositoryService, RepositoryType, SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 
 import { PROTOCOL_IDS, emitToml, newConfig, type ProtocolId } from '../generated/config-builder';
+import { Latest } from '../shared/choices';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import { type EditorContext, type Route, gatewayTabRoute, readEditorContext } from '../shared/editor-context';
 import { type FileCheckOptions, type FileChecks, checkFile } from '../shared/file-checks';
@@ -170,6 +171,7 @@ import { ValidIfDirective } from './valid-if.directive';
 
           <tdot-file-editor
             [kind]="kind()"
+            [file]="shownFile()"
             [(text)]="content"
             [checks]="result()"
             [catalog]="catalog()"
@@ -178,6 +180,8 @@ import { ValidIfDirective } from './valid-if.directive';
             [(view)]="view"
             [checkOptions]="checkOptions()"
             [canAddEntries]="canAddEntries"
+            [openDevice]="openDevice()"
+            (deviceOpened)="openDevice.set(undefined)"
             (formEdit)="onFormEdit($event)"
             (libraryCreated)="catalog.set(catalog()?.with([$event]))"
             (serviceNameSet)="onServiceNameSet($event)"
@@ -254,6 +258,9 @@ export class ConnectorEditorComponent {
   readonly savedProtocol = signal<string | undefined>(undefined);
   readonly isNew = signal(true);
   readonly entry = signal<IManagedObject | undefined>(undefined);
+  /** What the editor shows, for the form: an entry by its id, or a new file. */
+  readonly shownFile = computed(() => (this.isNew() ? `new ${this.kind()}` : String(this.entry()?.id ?? '')));
+  private readonly loads = new Latest();
   readonly name = signal('');
   readonly description = signal('');
   readonly fileName = signal('');
@@ -280,6 +287,8 @@ export class ConnectorEditorComponent {
   });
   /** Where handed content came from, e.g. points from a namespace file; until it is saved. */
   readonly handedNote = signal<string | undefined>(undefined);
+  /** The device the form opens on, once: the one Create from namespace was opened for, or added points to. */
+  readonly openDevice = signal<string | undefined>(undefined);
   readonly view = signal<'form' | 'toml'>('form');
   /** Where the editor was opened from: a gateway's tab, and for a new file maybe a fixed file. */
   readonly context = signal<EditorContext>({});
@@ -380,11 +389,13 @@ export class ConnectorEditorComponent {
   }
 
   private async load(id: string | null): Promise<void> {
+    const latest = this.loads.next();
     // Another file in the same editor: its fields start untouched, without red marks.
     this.nameModel()?.control.markAsUntouched();
     this.fileModel()?.control.markAsUntouched();
     this.nameTouched.set(false);
     this.fileTouched.set(false);
+    this.openDevice.set(undefined);
     if (!id || id === 'new' || id === 'new-library') {
       const kind = id === 'new-library' ? 'library' : 'connector';
       this.setContext(readEditorContext(kind, this.route.snapshot.queryParamMap));
@@ -411,7 +422,8 @@ export class ConnectorEditorComponent {
         this.deviceType.set(uploaded.deviceType ?? '');
         this.fileName.set(uploaded.fileName);
         this.fileTouched.set(true);
-        this.content.set(uploaded.text);
+        this.content.set(uploaded.text ?? '');
+        this.openDevice.set(uploaded.device);
         if (!this.result().config) {
           this.showToml();
         }
@@ -421,14 +433,29 @@ export class ConnectorEditorComponent {
       }
       return;
     }
+    if (this.isNew() || String(this.entry()?.id) !== id) {
+      // Until the entry is read, nothing of the last file can be saved under its address.
+      this.entry.set(undefined);
+      this.name.set('');
+      this.fileName.set('');
+      this.content.set('');
+    }
     this.isNew.set(false);
     this.copyOf.set(undefined);
     this.handedNote.set(undefined);
     this.serviceFollows = false;
+    // Changes made elsewhere, such as points from a namespace file, replace the saved text.
+    const handed = this.pending.takeFor(id);
     try {
       const { data } = await this.inventory.detail(id);
-      if (this.route.snapshot.paramMap.get('id') !== id) {
+      let unread: unknown;
+      const saved = data['url'] ? await this.repository.getBinaryText(data['url'], { allowExternal: false }).catch(e => ((unread = e), '')) : '';
+      // Another entry is open by now.
+      if (!latest()) {
         return;
+      }
+      if (unread) {
+        this.alert.addServerFailure(unread);
       }
       const file = fileOfType(data['configurationType']);
       this.setContext({ gatewayId: readEditorContext(file?.kind ?? 'connector', this.route.snapshot.queryParamMap).gatewayId });
@@ -439,12 +466,11 @@ export class ConnectorEditorComponent {
       this.description.set(data['description'] ?? '');
       this.deviceType.set(data['deviceType'] ?? '');
       this.fileName.set(file?.name ?? '');
-      this.content.set(data['url'] ? await this.repository.getBinaryText(data['url'], { allowExternal: false }) : '');
-      // Changes made elsewhere, such as points from a namespace file, replace the saved text.
-      const handed = this.pending.takeFor(id);
+      this.content.set(saved);
       if (handed) {
-        this.content.set(handed.text);
+        this.content.set(handed.text ?? saved);
         this.handedNote.set(handed.note);
+        this.openDevice.set(handed.device);
         // Coming back from Create from namespace: the editor's own fields, unsaved edits included.
         if (handed.name !== undefined) this.name.set(handed.name);
         if (handed.description !== undefined) this.description.set(handed.description);
@@ -457,7 +483,13 @@ export class ConnectorEditorComponent {
         this.showToml();
       }
     } catch (e) {
-      this.alert.addServerFailure(e);
+      if (latest()) {
+        // Nothing shows, so the unsaved changes wait for the next opening of this entry.
+        if (handed) {
+          this.pending.giveBack(handed);
+        }
+        this.alert.addServerFailure(e);
+      }
     }
   }
 

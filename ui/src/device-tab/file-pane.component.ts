@@ -610,7 +610,7 @@ export class FilePaneComponent {
   );
   /** A library's: the servers of the devices here that use it. */
   readonly libraryDevices = computed(() => this.files.devicesOfLibrary(this.file()));
-  /** The device the form opens with, once: Add device put it in this file from another one. */
+  /** The device the form opens on, once. */
   readonly openDevice = computed(() => {
     const open = this.files.openDevice();
     return open?.type === this.file().file.type ? open.name : undefined;
@@ -748,6 +748,9 @@ export class FilePaneComponent {
     setTimeout(() => this.changesRegion()?.nativeElement.focus({ preventScroll: true }));
   }
 
+  /** The device the form shows; undefined for a library and without a form. */
+  readonly shownDevice = () => this.editor()?.shownDevice();
+
   /**
    * The measurements of the device the form shows, or the file's only one while there is no form.
    * The gateway's child devices for a library, for several devices without a form, and for a device
@@ -755,7 +758,7 @@ export class FilePaneComponent {
    */
   async checkData(): Promise<void> {
     const devices: Config[] = this.file().file.kind === 'connector' ? (this.checks().config?.['device'] ?? []) : [];
-    const name = this.editor()?.shownDevice() ?? (devices.length === 1 ? String(devices[0]['name'] ?? '') : '');
+    const name = this.shownDevice() ?? (devices.length === 1 ? String(devices[0]['name'] ?? '') : '');
     const gateway = String(this.device().id);
     const child = name ? await this.files.childDeviceId(name) : undefined;
     void this.router.navigate(child ? ['/device', child, 'measurements'] : ['/device', gateway, 'child-devices']);
@@ -811,6 +814,10 @@ export class FilePaneComponent {
       return;
     }
     const wasNew = !!this.files.draft(f.file.type)?.isNew && f.status.kind === 'new';
+    // The steps of an install that has ended belong to the discarded change. One that waits for the gateway still runs.
+    if (this.result() && this.result()?.kind !== 'pending') {
+      this.closeSteps();
+    }
     this.files.dropDraft(f.file.type);
     this.text.set(this.gatewayText() ?? '');
     if (wasNew) {
@@ -912,9 +919,11 @@ export class FilePaneComponent {
 
   async onUpload(input: HTMLInputElement): Promise<void> {
     const picked = input.files?.[0];
+    const type = this.file().file.type;
     input.value = '';
-    if (picked) {
-      this.onText(await picked.text());
+    const text = await picked?.text();
+    if (picked && text !== undefined && this.file().file.type === type) {
+      this.onText(text);
       this.setOrigin({ uploaded: picked.name });
       this.view.set('changes');
     }
@@ -1021,8 +1030,8 @@ export class FilePaneComponent {
       gatewayId: String(this.device().id),
       tabType: f.file.type,
     });
-    // The gateway and the file are in the address, too: after a reload, the page still leads back here.
-    void this.router.navigate(['/ot-connectors', 'namespace'], { queryParams: { from: 'editor', ...fromTabParams(String(this.device().id), f.file.type) } });
+    // The gateway, the file and the device are in the address, too: after a reload, the page still leads back here.
+    void this.router.navigate(['/ot-connectors', 'namespace'], { queryParams: { from: 'editor', ...fromTabParams(String(this.device().id), f.file.type, device) } });
   }
 
   /** The one question of the install of `fileName`. */

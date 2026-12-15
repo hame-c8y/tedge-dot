@@ -142,16 +142,23 @@ export abstract class SettingsDrawer extends EditorDrawer<Config> implements OnI
 @Injectable({ providedIn: 'root' })
 export class EditorDrawersService {
   private readonly drawers = inject(BottomDrawerService);
-  private readonly count = signal(0);
+  private readonly refs = signal<readonly BottomDrawerRef<unknown>[]>([]);
   /** Whether a drawer of the editor is open: the editor behind it leaves the keyboard to it. */
-  readonly isOpen = computed(() => this.count() > 0);
+  readonly isOpen = computed(() => this.refs().length > 0);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   open<C extends EditorDrawer<any>>(component: Type<C>, initialState: Partial<C>): C['result'] {
     const ref = this.drawers.openDrawer(component, { initialState, disableClickOutside: true, closeOnEscape: false });
-    this.count.update(n => n + 1);
+    this.refs.update(refs => [...refs, ref as BottomDrawerRef<unknown>]);
     const result = ref.instance.result;
-    void result.finally(() => this.count.update(n => n - 1));
+    void result.finally(() => this.refs.update(refs => refs.filter(r => r !== ref)));
     return result;
+  }
+
+  /** Closes the open drawers without applying them: they belong to a file that isn't shown any more. */
+  closeAll(): void {
+    for (const ref of [...this.refs()].reverse()) {
+      void ref.close();
+    }
   }
 }

@@ -5,8 +5,10 @@ import { gettext } from '@c8y/ngx-components/gettext';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
 import type { Config } from '../../generated/config-builder';
+import { Latest } from '../../shared/choices';
+import { errorText } from '../../shared/errors';
 import { type NamespaceIndex, indexNamespace } from '../../shared/namespace-file';
-import { type ScanChoice, scanChoices } from '../../shared/namespace-match';
+import { type ScanChoice, scanChoices, serverTypeOf } from '../../shared/namespace-match';
 import { currentKey } from '../../shared/namespace-pick';
 import { nodeOfKey, proposedPoint } from '../../shared/namespace-points';
 import { canScan } from '../../shared/namespace-scan';
@@ -22,6 +24,8 @@ import { NamespaceTreeComponent } from './namespace-tree.component';
 export interface PickedNode {
   point: Config;
   serverType?: string;
+  /** What a namespace file proposes for the node the point has now, when one read here holds it. */
+  former?: Config;
   /** The scan's namespace table, which the point's ids are numbered in. */
   namespaces?: string[];
 }
@@ -41,7 +45,7 @@ export interface PickedNode {
   template: `
     @if (loading()) {
       <c8y-loading />
-    } @else if (loadError(); as e) {
+    } @else if (listError(); as e) {
       <div class="alert alert-danger" role="alert">{{ e }}</div>
     } @else {
       @if (!choices().length || (endpoints().length && !choices()[0].matches)) {
@@ -60,8 +64,13 @@ export interface PickedNode {
           <tdot-input [label]="'Namespace file' | translate" kind="choice" [options]="options()" [value]="fileId()" columns="col-xs-12 col-md-8" (valueChange)="openFile($any($event))" />
         </div>
       }
+      @if (fileError(); as e) {
+        <div class="alert alert-danger" role="alert">{{ e }}</div>
+      }
       @if (index(); as ix) {
         <tdot-namespace-tree [index]="ix" mode="pick" [method]="method()" [picked]="picked()" [current]="current()" tdotFillDrawer (pick)="picked.set($event)" />
+      } @else if (fileId() && !fileError()) {
+        <c8y-loading />
       }
     }
   `,
@@ -92,12 +101,20 @@ export class NodeBrowserComponent implements OnInit {
   });
   readonly canAdd = canAddEntries(roles => this.permissions.hasAnyRole(roles));
   readonly loading = signal(true);
-  readonly loadError = signal<string | undefined>(undefined);
+  /** Why there is no list of namespace files. */
+  readonly listError = signal<string | undefined>(undefined);
+  /** Why the chosen file can't be read; another one can still be chosen. */
+  readonly fileError = signal<string | undefined>(undefined);
   readonly choices = signal<ScanChoice[]>([]);
   readonly fileId = signal<string | undefined>(undefined);
   readonly index = signal<NamespaceIndex | undefined>(undefined);
   /** The key of the picked point. */
   readonly picked = signal<string | undefined>(undefined);
+  private readonly openings = new Latest();
+  private readonly lists = new Latest();
+  private readonly loads = new Latest();
+  /** What the file that holds the point's node proposes for it; kept when another file opens. */
+  private readonly former = signal<Config | undefined>(undefined);
   readonly current = computed(() => {
     const index = this.index();
     return index && currentKey(index, this.point(), this.pointNamespaces());
@@ -116,36 +133,59 @@ export class NodeBrowserComponent implements OnInit {
     const index = this.index();
     const key = this.picked();
     const point = index && key ? proposedPoint(index, key) : undefined;
-    return point && index && key ? { point, serverType: index.byId.get(nodeOfKey(key))?.datatype, namespaces: index.file.namespaces } : undefined;
+    return point && index && key
+      ? { point, serverType: serverTypeOf(index.byId.get(nodeOfKey(key)), point), former: this.former(), namespaces: index.file.namespaces }
+      : undefined;
   });
 
   ngOnInit(): void {
     void this.load();
   }
 
+  /** Reads the list and opens its first file. */
   async load(): Promise<void> {
+    const latest = this.loads.next();
     this.loading.set(true);
-    this.loadError.set(undefined);
+    this.listError.set(undefined);
     try {
-      const gateway = this.gateway()?.id;
-      // Every file, not only the gateway's scans: an uploaded one names no gateway.
-      const entries = await this.namespaces.list();
-      const stored = entries.map(e => ({ id: String(e.mo.id), meta: e.meta, lastUpdated: e.mo['lastUpdated'] }));
-      this.choices.set(scanChoices(stored, this.protocol(), this.endpoints(), gateway === undefined ? undefined : String(gateway)));
-      const first = this.choices()[0];
-      if (first) {
-        await this.openFile(first.id);
+      await this.list();
+      if (latest()) {
+        await this.openFile(this.choices()[0]?.id);
       }
     } catch (e) {
-      this.loadError.set(e instanceof Error ? e.message : String(e));
+      if (latest()) {
+        this.listError.set(errorText(e));
+      }
     } finally {
-      this.loading.set(false);
+      if (latest()) {
+        this.loading.set(false);
+      }
     }
+  }
+
+  /** Reads the list of namespace files. */
+  private async list(): Promise<void> {
+    const latest = this.lists.next();
+    const gateway = this.gateway()?.id;
+    // Every file, not only the gateway's scans: an uploaded one names no gateway.
+    const entries = await this.namespaces.list();
+    if (!latest()) {
+      return;
+    }
+    const stored = entries.map(e => ({ id: String(e.mo.id), meta: e.meta, lastUpdated: e.mo['lastUpdated'] }));
+    this.choices.set(scanChoices(stored, this.protocol(), this.endpoints(), gateway === undefined ? undefined : String(gateway)));
   }
 
   scan(): void {
     this.bsModal.show(ScanDialogComponent, {
-      initialState: { gateway: this.gateway(), preferredDevice: this.device(), chooseDevice: true, onScanned: () => void this.load(), onOpen: () => void this.load() },
+      initialState: {
+        gateway: this.gateway(),
+        preferredDevice: this.device(),
+        chooseDevice: true,
+        // After the dialog was closed, the new file is only listed: the user has gone on, maybe with a pick.
+        onScanned: (_id: string, watching: boolean) => void (watching || !this.index() ? this.load() : this.list().catch(() => undefined)),
+        onOpen: () => void this.load(),
+      },
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });
@@ -155,17 +195,30 @@ export class NodeBrowserComponent implements OnInit {
     this.bsModal.show(UploadNamespaceComponent, { initialState: { onFinished: () => void this.load() }, ignoreBackdropClick: true });
   }
 
+  /** Opens a file in place of the last one, whose pick and error go with it. */
   async openFile(id: string | undefined): Promise<void> {
     if (!id) {
       return;
     }
+    const latest = this.openings.next();
     this.fileId.set(id);
     this.index.set(undefined);
     this.picked.set(undefined);
+    this.fileError.set(undefined);
     try {
-      this.index.set(indexNamespace(await this.namespaces.read(id)));
+      const index = indexNamespace(await this.namespaces.read(id));
+      if (!latest()) {
+        return;
+      }
+      const current = currentKey(index, this.point(), this.pointNamespaces());
+      if (current) {
+        this.former.set(proposedPoint(index, current));
+      }
+      this.index.set(index);
     } catch (e) {
-      this.loadError.set(e instanceof Error ? e.message : String(e));
+      if (latest()) {
+        this.fileError.set(errorText(e));
+      }
     }
   }
 }

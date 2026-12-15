@@ -181,6 +181,15 @@ describe('install', () => {
     expect(followPending(libraries, undefined, [{ id: '8', status: 'SUCCESSFUL' }]).steps).toEqual(libraries);
   });
 
+  it("says why the server refused a step, not only that it did", async () => {
+    const { steps } = fakeSteps();
+    // What the platform's client throws: no Error.
+    steps.upload = () => Promise.reject({ res: { status: 403 }, data: { error: 'security/Forbidden', message: 'Access is denied' } });
+    const { result, last } = await run(steps, input());
+    expect(result).toEqual({ kind: 'stopped', reason: 'Access is denied' });
+    expect(last.find(s => s.id === 'send')).toMatchObject({ state: 'failed', detail: 'Access is denied' });
+  });
+
   it('stops on a problem without changing anything', async () => {
     const { steps, calls } = fakeSteps();
     const { result } = await run(steps, input({ problems: ['service name in use'] }));

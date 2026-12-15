@@ -1,4 +1,5 @@
-import { Component, ElementRef, OnInit, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, OnInit, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { IManagedObject } from '@c8y/client';
 import { AlertService, CoreModule } from '@c8y/ngx-components';
@@ -6,6 +7,7 @@ import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
 import type { DeviceForFile } from '../connectors/connector-form.component';
+import { EditorDrawersService } from '../connectors/drawers/editor-drawer';
 import { emitToml, parseToml, type Config } from '../generated/config-builder';
 import { NamespacesCardComponent } from '../namespaces/namespaces-card.component';
 import { newFileWith, withNewDevice } from '../shared/add-device';
@@ -18,6 +20,9 @@ import { AddFileComponent, type EntrySource } from './add-file.component';
 import { FilePaneComponent } from './file-pane.component';
 import { GatewayFilesService } from './gateway-files.service';
 import { statusLabel } from './labels';
+
+/** Marks the navigations by which the tab puts the open file into the address. */
+const OWN_ADDRESS = 'tdot-own-address';
 
 /**
  * The OT connectors tab of a thin-edge.io gateway: the connector files and point libraries the
@@ -104,7 +109,7 @@ import { statusLabel } from './labels';
       </div>
     </div>
     @if (device().id) {
-      <tdot-namespaces-card [gateway]="device()" />
+      <tdot-namespaces-card [gateway]="device()" [shownDevice]="shownDevice" />
     }
   `,
   styles: [
@@ -157,12 +162,17 @@ export class DeviceTabComponent implements OnInit {
   private readonly bsModal = inject(BsModalService);
   private readonly pending = inject(PendingFileService);
   private readonly alert = inject(AlertService);
+  private readonly drawers = inject(EditorDrawersService);
+  private readonly destroyRef = inject(DestroyRef);
   readonly files = inject(GatewayFilesService);
 
   readonly device = this.files.device;
   readonly selected = signal<string | undefined>(undefined);
   readonly reloading = signal(false);
   private readonly pane = viewChild<ElementRef<HTMLElement>>('pane');
+  private readonly filePane = viewChild(FilePaneComponent);
+  /** The device the open file's form shows. */
+  readonly shownDevice = () => this.filePane()?.shownDevice();
   /** Notes about handed changes, such as points from a namespace scan, by type. */
   readonly notes = signal<Record<string, string | undefined>>({});
 
@@ -183,10 +193,31 @@ export class DeviceTabComponent implements OnInit {
     });
     // The address names the open file, so that a reload opens it again; no history entry per file.
     effect(() => {
-      const file = this.selected();
-      if (file && file !== this.route.snapshot.queryParamMap.get('file')) {
-        void this.router.navigate([], { relativeTo: this.route, queryParams: { file }, queryParamsHandling: 'merge', replaceUrl: true });
+      this.selected();
+      untracked(() => this.writeAddress());
+    });
+    // Another file in the address, such as from a link, opens. What the tab wrote itself is open already,
+    // or was: the user can have picked the next file by now.
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(params => {
+      if (this.router.currentNavigation()?.extras.info === OWN_ADDRESS) {
+        return;
       }
+      const file = params.get('file');
+      if (file && (!this.files.loaded() || this.files.files().some(f => f.file.type === file))) {
+        this.selected.set(file);
+      } else {
+        // No file, or one the gateway doesn't have: the open one stays, once this navigation is through.
+        setTimeout(() => this.writeAddress());
+      }
+    });
+    // A drawer edits a copy of its file, so it goes with the file.
+    let shown: string | undefined;
+    effect(() => {
+      const file = this.selected();
+      if (shown !== undefined && file !== shown) {
+        untracked(() => this.drawers.closeAll());
+      }
+      shown = file;
     });
     // A note goes with its change.
     effect(() => {
@@ -198,6 +229,13 @@ export class DeviceTabComponent implements OnInit {
     });
   }
 
+  private writeAddress(): void {
+    const file = this.selected();
+    if (file && file !== this.route.snapshot.queryParamMap.get('file') && !this.destroyRef.destroyed) {
+      void this.router.navigate([], { relativeTo: this.route, queryParams: { file }, queryParamsHandling: 'merge', replaceUrl: true, info: OWN_ADDRESS });
+    }
+  }
+
   ngOnInit(): void {
     const device: IManagedObject = this.route.snapshot.parent?.data['contextData'];
     const type = this.route.snapshot.queryParamMap.get('file') ?? undefined;
@@ -205,9 +243,7 @@ export class DeviceTabComponent implements OnInit {
       this.selected.set(type);
     }
     this.files.start(device);
-    if (type) {
-      void this.takeHanded(type);
-    }
+    void this.takeHanded(String(device?.id ?? ''), type);
   }
 
   /** Opens a file. Where the pane is below the list, the page goes there: else nothing seems to happen. */
@@ -297,10 +333,16 @@ export class DeviceTabComponent implements OnInit {
     return f.changes.length && f.status.kind !== 'installing' ? `${f.changes.length} ${f.changes.length === 1 ? 'change' : 'changes'}` : statusLabel(f.status);
   }
 
-  /** Points from a namespace scan come back as a change to the file of `type`. */
-  private async takeHanded(type: string): Promise<void> {
-    const handed = this.pending.takeForTab(type);
-    if (!handed) {
+  /** Points from a namespace scan come back as a change to the file of `type`, which opens on the device the user was at. */
+  private async takeHanded(gatewayId: string, type: string | undefined): Promise<void> {
+    const handed = this.pending.takeForTab(gatewayId, type);
+    if (!handed || !type) {
+      return;
+    }
+    if (handed.device) {
+      this.files.openDevice.set({ type, name: handed.device });
+    }
+    if (handed.text === undefined) {
       return;
     }
     // The change starts from the draft's base, else from the gateway's content.

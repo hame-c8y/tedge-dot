@@ -9,7 +9,7 @@
 - [x] 2.3 `shared/in-force.ts`: the value in force and its source for the intervals, `report` and `grouping` key by key, measurement names (contract §5.5, `resolveName`), the device type from libraries and OPC UA security; tests against the connectors' resolution examples in the contract
 - [x] 2.4 `shared/transmit.ts`: Read by (Subscription, Cyclic read, Received) and Transmit (Every reading, On change, Every interval with aggregates) to and from the point's keys; off values for inherited `report` keys with aggregates and their removal; values a day; tests
 - [x] 2.5 Extend `isPushed` in `form-model.ts` to SNMP trap and varbind points and CAN frames; tests
-- [x] 2.6 `shared/point-list.ts`: tab-separated and CSV parsing with the header in any order and case, Modbus register numbers of five and six digits, `uint16` for a register row without a type and `bool` for coils and discrete inputs, Scale as `transform.multiplier`, Access defaults, reasons for rows left out, Export and the template per protocol; tests, including an Export pasted back unchanged
+- [x] 2.6 `shared/point-list.ts`: tab-separated and CSV parsing with the header in any order and case, Modbus register numbers of five and six digits, `uint16` for a register row without a type and `bool` for coils and discrete inputs, Scale as `transform.multiplier`, Access defaults, reasons for rows left out, Export and the template per protocol; tests, including an Export pasted back
 - [x] 2.7 `shared/suggest.ts`: the rules for Method, Parameter without a measurement, Alarm, Measurement and Event from namespace nodes and list rows; tests
 - [x] 2.8 `shared/last-values.ts`: the gateway's `c8y_Serial`, the child's external ID, the five requests, the fallback without latest values, matching to points by names in force with the id fallback, merging realtime updates, the device state from `c8y_Availability` and the newest data; tests with recorded responses
 - [x] 2.9 `shared/add-device.ts`: the device table from the three steps, unique names, targets per host and protocol, Save as library; tests
@@ -148,7 +148,7 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 - [x] 18.4 Spec, design, user doc and release note
 - [x] 18.5 Walk 18.1 and 18.2 in the app with the mouse, and look at the new text at 1440 px with the main menu open and on a phone; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
 
-## 19. From the first-time-user test: the pages merged before
+## 19. From a test in the role of a first-time user: the pages merged before
 
 - [x] 19.1 Scan dialog: loading while it looks for gateways; "No gateway announces…" only after a finished search without a term, "No gateway found." with one
 - [x] 19.2 Create from namespace leads back to where it was opened, with Cancel and the breadcrumb, also after a reload; a link to the Namespaces list when no namespace file is chosen; tests
@@ -160,7 +160,7 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 - [x] 19.8 Spec, design, user doc and release note
 - [x] 19.9 Walk 19.1 to 19.7 in the app with mouse and wheel, at 1440 x 900 and 390 px; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
 
-## 20. From the first-time-user test: this change's own parts
+## 20. From a test in the role of a first-time user: this change's own parts
 
 - [x] 20.1 Alarms and events offer the conditions the value can meet and start without a limit; a missing limit or value is a problem, a condition that never or always holds a warning; the model's problem texts at their card; the same start in Add device and pasted lists, with the number of alarms that need a value in Review; tests
 - [x] 20.2 Point lists: Name, Tag, Register, Node ID, OID and Factor as column names, the columns not used, the columns the field takes, and type, unit and scale in each row; tests
@@ -174,3 +174,44 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 - [x] 20.10 The selection ends with the file, for connector files and point libraries; another file opens on its first device; the device Add device put in another file opens once and not after every edit
 - [x] 20.11 Spec, design, user doc and release note
 - [x] 20.12 Walk 20.1 to 20.10 in the app with mouse and wheel, at 1440 x 900 and 390 px; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 21. Values that outlive their file, device, gateway or target: can do harm
+
+- [x] 21.1 Send to a gateway, Send to a group, the scan dialog and Add file's repository entry: a pick the search takes out of the list is dropped and the button is disabled; a failed search empties the list and says why; the group dialog names the group it checked and sends to that one; tests
+- [x] 21.2 The selection ends when the file's text is replaced from outside the form: Discard, Sync from gateway, Open in editor, Replace content, points from a namespace, a newer file from the gateway
+- [x] 21.3 Show passwords is off for another file or entry, on the tab and under Management
+- [x] 21.4 Create from namespace: what the page ticked for a target goes with it, with its marks, and the new target's points are ticked; the user's ticks and edits stay; tests
+- [x] 21.5 Create from namespace: the browser's Back hands the editor its text under Management; leaving the page ends its context, so that it never writes an older text; tests
+- [x] 21.6 Browse: a unit equal to the former node's goes with that node; tests
+- [x] 21.7 Add device: the namespace table only with points from that namespace file
+- [x] 21.8 Read by takes out the other choice's interval, and a subscription shows the point's own poll interval as the one in force; tests
+- [x] 21.9 A late answer never replaces a later choice: Add device, Browse, both send dialogs and the group's check, the scan dialog, Create from namespace, Add file, the editor under Management; tests
+- [x] 21.10 Add file: the next upload replaces the name an upload set; another start or an emptied field clears the upload; tests
+- [x] 21.11 Spec, design, user doc and release note
+- [x] 21.12 Walk 21.1 to 21.10 in the app, from A to B and back to A, also with slow and failed answers; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 22. Values that outlive their file, device, gateway or target: confusing only, and small bugs
+
+- [x] 22.1 Another file starts without search, kind filter and device filter, on the first page, with nothing announced; another device keeps search and kind filter and starts on the first page
+- [x] 22.2 Discard closes the steps of an install that has ended; the server's data type belongs to the node and not to the row; tests
+- [x] 22.3 Access between value and method takes out what the other kind can't have, and brings it back until Apply; an access that the connectors refuse, as the library's settings stay, is a problem (23.1); tests
+- [x] 22.4 Scan dialog: another gateway empties the list of devices and shows that it is loading; a failed request says why
+- [x] 22.5 The error of a namespace file goes with that file, and Browse still offers the others
+- [x] 22.6 Create from namespace: a point unticked in the tree loses its mark
+- [x] 22.7 Add file: the files to copy and the choice are cleared at once for another gateway, none, or another kind of file
+- [x] 22.8 The tab follows `?file=` when the address changes, and closes an open drawer
+- [x] 22.9 Errors show the server's message or the HTTP status in place of "[object Object]"; tests
+- [x] 22.10 The browser's Back leaves Create from namespace also after the page opened a fitting namespace file by itself
+- [x] 22.11 The type hint of a structure's field shows the field's type; the open namespace file is in its list; tests
+- [x] 22.12 A handed file is only for its gateway; an entry's text only for the entry that is open; a new scan starts with its own status, and a scope problem goes when the scope changes; tests
+- [x] 22.13 Spec, design, user doc and release note
+- [x] 22.14 Walk 22.1 to 22.11 in the app as in 21.12, except the steps of an install, which need one; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+- [x] 22.15 Spec, design, user doc and release note say what an exported list holds and what it leaves out; the export itself stays as it is
+
+## 23. Found when the fixes were tried in the app
+
+- [x] 23.1 The access of a point that patches a library's point is checked against the address the point has in the end; a method read without an address of its own says that it needs a node ID; the contract's refusal of `meta.parameter` counts, too; tests
+- [x] 23.2 Unsaved edits handed back to an entry that can't be read wait for its next opening; an editor for another file still ends them; tests
+- [x] 23.3 From Create from namespace, the file opens on the device the points went to, else on the one the page was opened from, on the tab and under Management; tests
+- [x] 23.4 Spec, design, user doc and release note
+- [x] 23.5 Walk 23.1 to 23.3 in the app, with every way back; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`

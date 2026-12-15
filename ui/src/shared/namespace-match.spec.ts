@@ -1,6 +1,6 @@
 import type { NamespaceMetadata } from './namespace-file';
 import { parseToml } from '../generated/config-builder';
-import { devicesUsing, endpointsOf, sameEndpoint, scanChoices, withBrowsedNode } from './namespace-match';
+import { devicesUsing, endpointsOf, sameEndpoint, scanChoices, serverTypeKey, serverTypeOf, withBrowsedNode } from './namespace-match';
 
 const meta = (endpoint: string, scannedAt: string, extra: Partial<NamespaceMetadata> = {}) =>
   ({ formatVersion: 1, protocol: 'opcua', endpoint, scannedAt, namespaces: [], tool: 'tedge-dot-opcua-scan', nodes: 1, points: 1, truncated: false, scope: { root: 'i=85', include: [], exclude: [], types: [] }, ...extra }) as NamespaceMetadata;
@@ -113,8 +113,51 @@ describe('withBrowsedNode', () => {
     expect(other['device'][0]['protocol_address']['namespaces']).toHaveLength(2);
   });
 
+  it("takes the former node's unit along with it, and leaves another unit", () => {
+    const at = '/device/0/point/0';
+    const table = '/device/0/protocol_address/namespaces';
+    const temperature = { id: 'Temperature', datatype: 'float64', unit: '°C', address: { node_id: 'ns=2;s=Line1.Temperature' } };
+    const count = { id: 'Count', datatype: 'int32', address: { node_id: 'ns=2;s=Line1.Count' } };
+    const pointOf = (config: any) => config['device'][0]['point'][0];
+    const first = withBrowsedNode({ device: [{ point: [{ id: 'p' }] }] }, at, table, temperature, undefined);
+    expect(pointOf(first)['unit']).toBe('°C');
+    expect(pointOf(withBrowsedNode(first, at, table, count, undefined, temperature))).toEqual({ id: 'p', datatype: 'int32', address: count.address });
+    expect(pointOf(withBrowsedNode(first, at, table, picked, undefined, temperature))['unit']).toBe('l/s');
+    // A unit the user set, or one whose node is not known, stays.
+    const own = { device: [{ point: [{ id: 'p', unit: 'K', address: temperature.address }] }] };
+    expect(pointOf(withBrowsedNode(own, at, table, count, undefined, temperature))['unit']).toBe('K');
+    expect(pointOf(withBrowsedNode(first, at, table, count, undefined))['unit']).toBe('°C');
+  });
+
   it('leaves the input unchanged', () => {
     const config = Object.freeze({ device: Object.freeze([Object.freeze({ point: Object.freeze([Object.freeze({ id: 'flow' })]) })]) });
     expect(() => withBrowsedNode(config, '/device/0/point/0', '/device/0/protocol_address/namespaces', picked, undefined)).not.toThrow();
+  });
+});
+
+describe('the data type the server reports', () => {
+  it("is the node's, and for a field of a structure the field's", () => {
+    expect(serverTypeOf({ datatype: 'Double' }, { address: { node_id: 'ns=2;s=Flow' } })).toBe('Double');
+    expect(serverTypeOf({ datatype: 'nsu=urn:acme:line;i=8' }, { datatype: 'float32', address: { node_id: 'ns=2;s=Motor', field: 'Current' } })).toBe('float32');
+    expect(serverTypeOf(undefined, { address: { node_id: 'ns=2;s=Flow' } })).toBeUndefined();
+  });
+
+  it('is left out when it has no name', () => {
+    for (const datatype of ['nsu=urn:acme:line;i=8', 'ns=2;s=Mode', 'i=3002']) {
+      expect(serverTypeOf({ datatype }, { address: { node_id: 'ns=2;s=Mode' } })).toBeUndefined();
+    }
+  });
+
+  it('belongs to the node on its server, not to the row', () => {
+    const table = ['http://opcfoundation.org/UA/', 'urn:pump'];
+    const flow = { id: 'flow', address: { node_id: 'ns=1;s=Flow' } };
+    const key = serverTypeKey('opc.tcp://pump01:4840', flow, table);
+    expect(serverTypeKey('opc.tcp://pump01:4840', { ...flow, id: 'renamed' }, table)).toBe(key);
+    expect(serverTypeKey('opc.tcp://pump01:4840', { ...flow, address: { node_id: 'ns=1;s=Level' } }, table)).not.toBe(key);
+    expect(serverTypeKey('opc.tcp://pump02:4840', flow, table)).not.toBe(key);
+    // The same node in another numbering.
+    expect(serverTypeKey('opc.tcp://pump01:4840', { address: { node_id: 'ns=2;s=Flow' } }, ['', 'urn:other', 'urn:pump'])).toBe(key);
+    expect(serverTypeKey(undefined, flow, table)).toBeDefined();
+    expect(serverTypeKey('opc.tcp://pump01:4840', { id: 'flow' }, table)).toBeUndefined();
   });
 });

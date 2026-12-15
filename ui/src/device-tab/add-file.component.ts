@@ -1,16 +1,18 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { EventBinaryService, IManagedObject, OperationService } from '@c8y/client';
+import { EventBinaryService, IIdentified, IManagedObject, OperationService } from '@c8y/client';
 import { AlertService, CoreModule } from '@c8y/ngx-components';
 import { RepositoryService, SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 import { BsModalRef, BsModalService } from 'ngx-bootstrap/modal';
 
 import { PROTOCOL_IDS, emitToml, newConfig, protocolInfo, type ProtocolId } from '../generated/config-builder';
+import { Latest, stillListed } from '../shared/choices';
 import { ConnectorOperationsService, RegistrationCancelled } from '../shared/connector-operations.service';
 import { newLibrary } from '../shared/form-model';
 import { type FileKind, type ManagedFile, fileOfType, managedFile } from '../shared/naming';
 import type { EntryScope } from '../shared/queries';
 import { followFileName, serviceNameOf } from '../shared/service-name';
 import { emitLibraryToml } from '../shared/toml-write';
+import { nameAfterUpload } from '../shared/upload-name';
 import { ConfirmInstallComponent } from './confirm-install.component';
 import { EntryListComponent } from './entry-list.component';
 
@@ -107,7 +109,7 @@ export interface EntrySource {
                 <div class="p-l-24 p-t-4">
                   @switch (s.id) {
                     @case ('entry') {
-                      <tdot-entry-list [scope]="entryScope()" [selectedId]="entry()?.id" maxHeight="200px" (picked)="entry.set($event)" />
+                      <tdot-entry-list [scope]="entryScope()" [selectedId]="entry()?.id" maxHeight="200px" (picked)="entry.set($event)" (listed)="onEntriesListed($event)" />
                     }
                     @case ('upload') {
                       <input type="file" accept=".toml,text/plain" class="form-control" (change)="onUpload($any($event.target))" />
@@ -128,7 +130,7 @@ export interface EntrySource {
                           @for (t of copyTypes(); track t.type) {
                             <option [ngValue]="t.type">{{ t.name }}.toml</option>
                           } @empty {
-                            <option [ngValue]="undefined" disabled>{{ 'No file read' | translate }}</option>
+                            <option [ngValue]="undefined" disabled>{{ (copyLoading() ? 'Loading' : 'No file read') | translate }}</option>
                           }
                         </select>
                       </div>
@@ -194,6 +196,12 @@ export class AddFileComponent {
   readonly otherGatewayId = signal<string | undefined>(undefined);
   readonly copyTypes = signal<{ type: string; name: string; eventId: string }[]>([]);
   readonly copyType = signal<string | undefined>(undefined);
+  readonly copyLoading = signal(false);
+  /** The name the upload set, which goes with it. */
+  private nameFromUpload?: string;
+  private readonly uploads = new Latest();
+  private readonly searches = new Latest();
+  private readonly copyLoads = new Latest();
 
   readonly file = computed<ManagedFile | undefined>(() => this.fixed ?? managedFile(this.kind(), this.name(), this.protocol()));
   /** The entries *Repository entry* offers: of the kind (a library's of its protocol), for the gateway's device type or none. */
@@ -247,7 +255,7 @@ export class AddFileComponent {
       case 'upload':
         return this.uploaded() !== undefined;
       case 'copy':
-        return !!this.copyType();
+        return this.copyTypes().some(t => t.type === this.copyType());
       default:
         return true;
     }
@@ -283,15 +291,40 @@ export class AddFileComponent {
     }
   }
 
+  /** The picked file in place of the last one, or none when the field was emptied. */
   async onUpload(input: HTMLInputElement): Promise<void> {
     const picked = input.files?.[0];
-    this.uploaded.set(picked ? await picked.text() : undefined);
-    if (picked && !this.name().trim()) {
-      this.name.set(picked.name.replace(/\.toml$/i, ''));
+    const latest = this.uploads.next();
+    this.setUpload(picked?.name, undefined);
+    try {
+      const text = await picked?.text();
+      if (latest()) {
+        this.uploaded.set(text);
+      }
+    } catch (e) {
+      if (latest()) {
+        this.alert.addServerFailure(e);
+      }
     }
   }
 
+  private setUpload(fileName: string | undefined, text: string | undefined): void {
+    const { name, fromUpload } = nameAfterUpload({ name: this.name(), fromUpload: this.nameFromUpload }, fileName);
+    this.name.set(name);
+    this.nameFromUpload = fromUpload;
+    this.uploaded.set(text);
+  }
+
+  /** The entry picked, while the search still lists it. */
+  onEntriesListed(entries: IIdentified[]): void {
+    this.entry.update(entry => stillListed(entry, entries as { id: unknown }[]));
+  }
+
   chooseStart(start: Start): void {
+    // The file field and the entries' search start empty when the user comes back to them.
+    this.uploads.next();
+    this.setUpload(undefined, undefined);
+    this.entry.set(undefined);
     this.start.set(start);
     if (start === 'copy' && !this.gateways().length) {
       void this.findGateways(this.gatewayTerm());
@@ -301,12 +334,13 @@ export class AddFileComponent {
   /** Gateways whose name contains the term; an empty term lists the first ones. */
   async findGateways(term: string): Promise<void> {
     this.gatewayTerm.set(term);
+    const latest = this.searches.next();
     if (term.trim().length === 1) {
       return;
     }
     try {
       const found = (await this.ops.findGateways(term.trim())).filter(g => String(g.id) !== String(this.device.id));
-      if (this.gatewayTerm() !== term) {
+      if (!latest()) {
         return;
       }
       this.gateways.set(found);
@@ -314,7 +348,11 @@ export class AddFileComponent {
         await this.pickGateway(found.length ? String(found[0].id) : undefined);
       }
     } catch (e) {
-      this.alert.addServerFailure(e);
+      if (latest()) {
+        this.gateways.set([]);
+        void this.pickGateway(undefined);
+        this.alert.addServerFailure(e);
+      }
     }
   }
 
@@ -398,12 +436,18 @@ export class AddFileComponent {
     this.ref.hide();
   }
 
-  /** The other gateway's files of the kind that have a snapshot. Nothing is requested from it. */
+  /**
+   * The other gateway's files of the kind that have a snapshot. Nothing is requested from it. Until
+   * they are there, none is chosen: Create would copy the last gateway's.
+   */
   private async loadCopyTypes(): Promise<void> {
+    const latest = this.copyLoads.next();
     const id = this.otherGatewayId();
     const gateway = this.gateways().find(g => String(g.id) === id);
+    this.copyTypes.set([]);
+    this.copyType.set(undefined);
+    this.copyLoading.set(!!gateway);
     if (!gateway) {
-      this.copyTypes.set([]);
       return;
     }
     const kind = this.fixed?.kind ?? this.kind();
@@ -419,9 +463,10 @@ export class AddFileComponent {
       })
     );
     const found = withSnapshot.filter((t): t is { type: string; name: string; eventId: string } => !!t);
-    if (this.otherGatewayId() === id) {
+    if (latest()) {
       this.copyTypes.set(found);
       this.copyType.set(found[0]?.type);
+      this.copyLoading.set(false);
     }
   }
 }
