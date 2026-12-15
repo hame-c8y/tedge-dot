@@ -80,7 +80,7 @@ export function validateLibrary(library: Config): FieldError[] {
 }
 
 /** Address keys that only a method point has (OPC UA, connector spec §3.10). */
-const METHOD_ADDRESS_KEYS = ['object_id', 'method_id', 'inputs'];
+export const METHOD_ADDRESS_KEYS = ['object_id', 'method_id', 'inputs'];
 
 function toFieldErrors(errors: ErrorObject[]): FieldError[] {
   const out: FieldError[] = [];

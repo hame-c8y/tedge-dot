@@ -145,8 +145,11 @@ fields the contract excludes, such as `datatype`, `poll_interval`, `subscribe` o
 `meta.parameter`) and, for OPC UA, a method address key on another point or a variable address
 key on a method point, with the connectors' messages. Such a file SHALL NOT be saved. A point
 without `access` SHALL count as another point where it can't be a method: on a device without
-`points_from`, and anywhere when it sets `datatype` or `mode`. Otherwise the editor SHALL NOT report
-it, as it can patch a library's method point and inherit its access.
+`points_from`, anywhere when it sets `datatype` or `mode`, and on a device whose libraries the
+editor knows and none of which has a method point with its id. When the editor doesn't know one of
+the libraries, it SHALL NOT report the point. In a library, such a point without `datatype` and
+`mode` SHALL be a warning, which doesn't keep the file from being saved or installed, as the point
+can patch a method point of a library listed before this one.
 
 #### Scenario: Interval on a method
 - **WHEN** a method point declares `poll_interval = "5s"`
@@ -163,6 +166,14 @@ it, as it can patch a library's method point and inherit its access.
 #### Scenario: Patch of a library's method point
 - **WHEN** a device with `points_from = ["pump"]` has a point with only the `id` of the library's method point and an `address` with another `object_id` and `method_id`
 - **THEN** the editor shows no problem there
+
+#### Scenario: Not a method in the library
+- **WHEN** a device with `points_from = ["pump"]` has a point with only an `id` and a method's `address`, and `pump` has no method point with that id
+- **THEN** the editor shows "applies only to a call_method point" at its `object_id`
+
+#### Scenario: Method without access in a library
+- **WHEN** a library's point has only an `id` and a method's `address`
+- **THEN** the editor warns that `access` is not set and that a method address needs `call_method`, and the library can be saved
 
 ### Requirement: Points from the editor
 The editor SHALL offer *Add points from namespace* on each device of an OPC UA connector file and
