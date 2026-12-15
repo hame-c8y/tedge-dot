@@ -15,8 +15,9 @@ settings of a device or the whole file, open in bottom drawers.
   point's `meta` as the flows read it, and *Read by* and *Transmit* choices instead of `report` and
   `grouping` keys. Empty fields show the value in force and where it comes from. Arrows go to the
   next point and keep what you changed.
-- For OPC UA, **Browse** picks a point's node in a namespace file of the device's server, also in a
-  point library that a device of the gateway uses.
+- For OPC UA, **Browse** picks a point's node, or a structure's field, in a namespace file of the
+  device's server, also in a point library that a device of the gateway uses. It offers only what
+  fits the point's access.
 - **Add device** sets up a device in three steps: connect, points from a namespace file, a library
   or a pasted spreadsheet list, and review. It suggests what each point becomes, and can save the
   points as a new point library. Points can also be added later, as for a server that can be scanned

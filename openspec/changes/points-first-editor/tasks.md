@@ -139,3 +139,11 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 
 - [x] 17.1 Device tabs 36 px high, 44 on a phone; Delete shows in every own point's row without hovering
 - [x] 17.2 The address below the point's id, before the data type and unit, with the Point column as the widest; tests
+
+## 18. From the second look: what Browse picks, No current value
+
+- [x] 18.1 Browse picks only what fits the point's access in force: methods grayed out with the reason for a point that reads a value, all but methods for a `call_method` point; tests
+- [x] 18.2 In Browse, a node that gives several points opens like a folder and lists its fields to pick; the node or field the point has is marked Current; the search finds fields; ticking in Add device and Add points unchanged; tests
+- [x] 18.3 No current value in place of No value for a measurement; how last values load stays as it is
+- [x] 18.4 Spec, design, user doc and release note
+- [x] 18.5 Walk 18.1 and 18.2 in the app with the mouse, and look at the new text at 1440 px with the main menu open and on a phone; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`

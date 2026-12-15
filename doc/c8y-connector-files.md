@@ -149,10 +149,13 @@ cards. The sections:
   access. For OPC UA, **Browse** next to the node ID picks a node in a namespace file of the
   device's server, in place of the sections: the newest file of the device's endpoint first, others
   on request. On a gateway's tab, a point library opens the file of the first device there that uses
-  the library and has one. A click on a folder opens or closes it. **Use node** sets the point's
-  address and data type, the unit when the point has none, and shows the type the server reports
-  next to the data type; **Back** changes nothing. Without a namespace file, Browse offers to upload
-  one and, on the tab of a gateway that can scan, to scan the device.
+  the library and has one. A click on a folder opens or closes it. A structure opens, too, and lists
+  its fields to pick from. *Current* marks the node or field the point has now. Browse offers only
+  what fits the point's access: methods for `call_method`, variables and fields for any other. The
+  rest is grayed out, and its tooltip says why; to turn a point into a method, set **Access** first.
+  **Use node** sets the point's address and data type, the unit when the point has none, and shows
+  the type the server reports next to the data type; **Back** changes nothing. Without a namespace
+  file, Browse offers to upload one and, on the tab of a gateway that can scan, to scan the device.
 - **In Cumulocity**: one card for each thing the point can become, with a switch. Each card writes
   the point's `meta` as the flows read it ([flows/README.md](../flows/README.md)), changing only
   the keys it sets. A card that is on without an entry in the file says why: *On by default*, or
@@ -293,10 +296,14 @@ device, with the external ID `<gateway's c8y_Serial>:device:<device name>`, and 
 point's names in force. The shown device's values update as Cumulocity gets new data; the other
 devices are read once for their states.
 
-The latest measurements come from the device's managed object where the tenant provides them,
-else from the device's measurements of the last 10 minutes. Last values need read access to the
-inventory, measurements, alarms, events and device control. Under Management, the editor has no
-gateway, so it shows no last values or device states.
+The latest measurements come from the device's managed object where the tenant provides them, else
+from the newest 100 measurements the device sent with a time in the last 10 minutes. A point with
+none among them shows *No current value*, even when Cumulocity holds an older one, and gets its
+value with the next measurement. An OPC UA value that is read by subscription and doesn't change is
+such a case: its measurement carries the time of the last change.
+
+Last values need read access to the inventory, measurements, alarms, events and device control.
+Under Management, the editor has no gateway, so it shows no last values or device states.
 
 #### Writes and passwords
 

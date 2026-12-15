@@ -81,7 +81,7 @@ const READ_BY: InputOption[] = [
       @if (browsing()) {
         <div role="region" tabindex="-1" style="outline: none" [attr.aria-label]="'Browse' | translate" #browseRegion>
           <p class="legend form-block">{{ 'Browse' | translate }}</p>
-          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [gateway]="gateway" />
+          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [gateway]="gateway" [method]="method()" [point]="row()?.point" [pointNamespaces]="addressNamespaces()" />
         </div>
       } @else {
         <!-- Another point gets new fields: none keeps what was typed for the last one. -->
@@ -279,6 +279,15 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
     const endpoint = this.device === undefined ? undefined : getAt(this.copy(), `/device/${this.device}/protocol_address/endpoint`);
     return this.device === undefined ? this.libraryEndpoints : endpoint ? [String(endpoint)] : [];
   });
+  /** The namespace table the address is numbered in: the library's while an override keeps its address. */
+  readonly addressNamespaces = computed<string[] | undefined>(() => {
+    const row = this.row();
+    const inherited = !!row?.library && row.own?.['address'] === undefined;
+    const table: unknown = inherited
+      ? this.catalog?.get(this.protocol(), row.library!)?.config?.['library']?.namespaces
+      : getAt(this.copy(), this.namespacesPath());
+    return Array.isArray(table) ? table.map(String) : undefined;
+  });
   readonly subtitle = computed(() => {
     const device = this.device === undefined ? undefined : getAt(this.copy(), `/device/${this.device}/name`);
     return [device, this.row()?.address].filter(Boolean).join(' · ');
@@ -453,6 +462,10 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
     }
   }
 
+  private namespacesPath(): string {
+    return this.device === undefined ? '/library/namespaces' : `/device/${this.device}/protocol_address/namespaces`;
+  }
+
   browse(): void {
     this.browsing.set(true);
     afterNextRender(() => this.browseRegion()?.nativeElement.focus({ preventScroll: true }), { injector: this.injector });
@@ -468,8 +481,7 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
     const node = this.browser()?.node();
     const path = this.row()?.path;
     if (node && path) {
-      const namespaces = this.device === undefined ? '/library/namespaces' : `/device/${this.device}/protocol_address/namespaces`;
-      this.copy.update(copy => withBrowsedNode(copy, path, namespaces, node.point, node.namespaces));
+      this.copy.update(copy => withBrowsedNode(copy, path, this.namespacesPath(), node.point, node.namespaces));
       if (node.serverType) {
         this.pickedType.set(`Server: ${node.serverType}`);
       }

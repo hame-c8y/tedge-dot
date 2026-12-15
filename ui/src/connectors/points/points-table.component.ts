@@ -57,7 +57,7 @@ let nextId = 0;
 const MIN = { checkbox: 32, point: 120, cumulocity: 120, lastValue: 90, actions: 80 };
 
 const NO_VALUE: Record<PointKind, string> = {
-  measurement: gettext('No value'),
+  measurement: gettext('No current value'),
   alarm: gettext('No alarm'),
   event: gettext('No event'),
   parameter: gettext('Not set'),

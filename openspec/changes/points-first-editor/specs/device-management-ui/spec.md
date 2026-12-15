@@ -555,19 +555,27 @@ only what changed on the point shown.
 The drawer SHALL have two columns: On the device, Data reporting and Advanced on the left, and In
 Cumulocity on the right. On a screen narrower than 992 pixels, they SHALL be one column in that
 order. On the device SHALL hold the point's id, its address fields, its data type, its unit and its
-access. For OPC UA, Browse, next to the node ID, SHALL show a namespace file as a tree in the
-drawer, in place of the point's sections: the newest one of the device's endpoint, or in a point
-library on a gateway's tab, the newest one of the first device there that uses the library and has
-one, unsent changes included. Without such a file it SHALL say so and show the newest of the
-protocol. The user SHALL be able to pick another namespace file, whichever gateway scanned it or
-whether it was uploaded. A scan another gateway made SHALL not count as one of the device. A click
-on a node that gives a point SHALL pick it; on any other node with nodes below it, such as a folder,
-it SHALL open or close the node. A search that hides the picked node SHALL unpick it. Use node SHALL
-set the picked node's address in the copy, and Back SHALL return to the point without a change. The
-data type field SHALL show the node's data type on the server when a namespace file holds the node.
-Advanced SHALL hold the name, the description, the scaling, the value map, whether the point is
-enabled, the protocol's rarer keys and "Also set, kept as is". An inherited point's drawer SHALL be
-read-only, as "Library references" describes.
+access. The data type field SHALL show the node's data type on the server when a namespace file
+holds the node. Advanced SHALL hold the name, the description, the scaling, the value map, whether
+the point is enabled, the protocol's rarer keys and "Also set, kept as is". An inherited point's
+drawer SHALL be read-only, as "Library references" describes.
+
+For OPC UA, Browse, next to the node ID, SHALL show a namespace file as a tree in the drawer, in
+place of the point's sections: the newest one of the device's endpoint, or in a point library on a
+gateway's tab, the newest one of the first device there that uses the library and has one, unsent
+changes included. Without such a file it SHALL say so and show the newest of the protocol. The user
+SHALL be able to pick another namespace file, whichever gateway scanned it or whether it was
+uploaded. A scan another gateway made SHALL not count as one of the device. Use node SHALL set the
+address picked in the tree in the copy, and Back SHALL return to the point without a change.
+
+A click on a node that gives one point SHALL pick it. A node that gives several points, such as a
+structure, SHALL open like a folder and list its fields, and a click on a field SHALL pick that
+field. On any other node with nodes below it, such as a folder, a click SHALL open or close the
+node. The tree SHALL mark the node or field the point has now. Only what fits the point's access in
+force SHALL be picked: methods for a `call_method` point, and variables and fields for any other
+point, also one without an access. A node that doesn't fit SHALL be grayed out and say why. A search
+SHALL also find a field by its name, and SHALL leave all fields of a structure it finds by the
+structure's own name in reach. A search that hides what is picked SHALL unpick it.
 
 Add point SHALL open the drawer on a new point, without arrows. Apply SHALL add the point at the end
 of the device's own, and Cancel SHALL leave the file as it was.
@@ -611,6 +619,22 @@ of the device's own, and Cancel SHALL leave the file as it was.
 #### Scenario: Click on a folder
 - **WHEN** a user clicks the folder `Pump01` in the tree
 - **THEN** the folder opens, no node is picked, and Use node stays disabled
+
+#### Scenario: Method for a point that reads a value
+- **WHEN** a user chooses Browse on `pump_running`, a `bool` point without an access, and opens the folder `Machine`, which holds the method `Fail`
+- **THEN** `Fail` is grayed out and says that it needs the access `call_method`, and a click on it picks nothing
+
+#### Scenario: Browse for a method point
+- **WHEN** a user chooses Browse on a point with the access `call_method` and opens the folder `Machine`
+- **THEN** its methods can be picked, and its variables are grayed out and say why
+
+#### Scenario: Open a structure
+- **WHEN** a user chooses Browse on `speed`, which reads the field `Speed` of the structure `Pump`, and clicks `Pump`
+- **THEN** `Pump` opens and lists its fields, with `Speed` marked as the current one, and Use node stays disabled
+
+#### Scenario: Pick another field
+- **WHEN** the user then clicks the field `Running` and chooses Use node
+- **THEN** the drawer shows `speed` with the field `Running` and the data type `bool`
 
 #### Scenario: No namespace file
 - **WHEN** a user chooses Browse on a point of a device without a namespace file
@@ -1002,19 +1026,27 @@ for each point on the device's child device, whose external ID is `<gateway's
 c8y_Serial>:device:<device name>`: the newest value of the point's measurement series with its time,
 whether its alarm is active with its severity and time, its newest event's time and text, its
 parameter's value from the child device's managed object, and a method's last call with its status.
+
 When the device is shown, the editor SHALL load these with one request each: the child device's
 managed object, with its latest measurements where the tenant provides them, else one measurement
 query for the recent minutes, newest first; its active alarms; its recent events; and its recent
 operations. It SHALL then update them from realtime notifications while the device is shown, SHALL
-not poll, and SHALL read nothing on the gateway. The line above the points SHALL show the newest of
-these times. Before the gateway has registered the device, the line SHALL show No device yet. After
-an install that adds a device, the editor SHALL look for it again a few times within a minute, and
-whenever the device is shown, so that its values show without a reload. Without a gateway the column
-SHALL not show.
+not poll, SHALL send no request per point, and SHALL read nothing on the gateway. A measurement
+point these hold no value for SHALL show No current value, as Cumulocity can still hold an older
+one.
+
+The line above the points SHALL show the newest of these times. Before the gateway has registered
+the device, the line SHALL show No device yet. After an install that adds a device, the editor SHALL
+look for it again a few times within a minute, and whenever the device is shown, so that its values
+show without a reload. Without a gateway the column SHALL not show.
 
 #### Scenario: Measurement
 - **WHEN** the newest measurement of Pump01's child device holds `bearingTemperature` = 47.9 °C at 10:41:12 am
 - **THEN** the row of `bearingTemperature` shows 47.9 °C and 10:41:12 am
+
+#### Scenario: Only an older value
+- **WHEN** the tenant provides no latest measurements, and the newest measurement of `flow` is two hours old
+- **THEN** the row of `flow` shows No current value, until its next measurement arrives
 
 #### Scenario: Realtime update
 - **WHEN** a new measurement of Pump01 arrives while its points are shown

@@ -269,6 +269,23 @@ scan of another gateway is never taken for the device's own, as the same address
 server there. Add device's Browse server follows the same rules. A click on a folder opens it: only
 a node that gives a point can be picked.
 
+What can be picked depends on the point's access in force, since Use node sets the address and data
+type but never the access. A method picked for a point that reads a value would leave `object_id`
+and `method_id` on a point that isn't `call_method`. The connector refuses such a file as a whole,
+so every device in it would stop. The editor's checks can't always report it, as a point without
+access can patch a library's method point and inherit its access. So methods are grayed out for such
+a point, as arrays are, with the reason in a tooltip, and for a `call_method` point everything but
+methods is. Browse doesn't change the access to fit the node instead: that would turn a measurement
+into an action with one click. A user who wants that sets Access first.
+
+A structure gives a point per field, and Browse used to take the first one without saying so. For a
+point that reads a value, it opens like a folder now, and its fields are rows to pick, in the file's
+order, before any nodes below it. The node or field the point has now is marked *Current*,
+compared by namespace URI and not by index, as the file and the scan can number namespaces
+differently. The search finds fields, too, and a structure found by its own name keeps all its
+fields, or the search would lead to a row that can't be picked. Ticking in Add device and the
+namespace picker of Add points stay as they are: there, a structure takes all its fields.
+
 Browse would open a drawer over the point's drawer, and no drawer opens over another. The
 content of `BrowseDrawerComponent` becomes a view of the point's drawer instead, in place of the two
 columns and with Back and Use node in the footer, as the Points step of Add device holds the same
@@ -625,8 +642,13 @@ thin-edge/tedge-dot#129 but not archived; this change touches none of its specs.
 - **Measurement names in single output.** The gateway's `ot-measurement` settings can rename
   measurements, which the editor cannot see; placeholders and last-value matches may then differ
   from Cumulocity. The hint says so, and the match falls back to the point's id.
-- **Latest values are a feature preview.** Without them, one measurement query per device covers
-  the last 10 minutes; a point that sends less often shows no value until it sends.
+- **Latest values are a feature preview.** Without them, one measurement query per device takes the
+  newest 100 measurements of the last 10 minutes. A point with none among them shows *No current
+  value* until it sends, even when Cumulocity holds an older one. That also holds for an OPC UA
+  value that is read by subscription and doesn't change, as its measurement carries the time of the
+  last change. Fetching the newest value per point was considered and rejected by the user on 15
+  December 2026: it takes up to one request per visible point whenever a device opens. The text says
+  *current* instead, so that nobody reads it as no data at all.
 - **External IDs.** The lookup assumes thin-edge.io's default child ID. A device registered with
   another ID shows No device yet, as a device that never connected does.
 - **Availability.** `c8y_Availability` is there only when the child has a required interval; the
