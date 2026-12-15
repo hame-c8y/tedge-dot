@@ -21,7 +21,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 use tedge_dot_sdk::{
     model::hex_grouped, parse_duration, runtime, Access, CommandRequest, Connector,
-    ConnectorConfig, DeviceConfig, LinkStatus, PointConfig, Quality, Sample, Value,
+    ConnectorConfig, ConnectorError, DeviceConfig, LinkStatus, PointConfig, Quality, Sample, Value,
 };
 use tracing::{error, info, warn, Instrument};
 use tracing_subscriber::EnvFilter;
@@ -1215,22 +1215,29 @@ async fn read_loop(
             } else {
                 read.await
             };
-            match result {
-                Ok(mut samples) => {
-                    for sample in samples.iter_mut() {
-                        sample.device = job.device.clone();
-                        if let Some((map, datatype)) = job.maps.get(&sample.point) {
-                            runtime::apply_map(sample, map, *datatype);
-                        }
-                        saw_bad |= sample.quality == Quality::Bad;
-                        if json {
-                            println!("{}", sample.to_envelope());
-                        } else {
-                            println!("{}", format_sample(&job.device, sample));
-                        }
-                    }
+            // A link lost part-way still has the points read before it, and the one that failed.
+            let (mut samples, failure) = match result {
+                Ok(samples) => (samples, None),
+                Err(ConnectorError::LinkLost { samples, reason }) => {
+                    (samples, Some(ConnectorError::Transport(reason)))
                 }
-                Err(e) if poll_mode => {
+                Err(e) => (Vec::new(), Some(e)),
+            };
+            for sample in samples.iter_mut() {
+                sample.device = job.device.clone();
+                if let Some((map, datatype)) = job.maps.get(&sample.point) {
+                    runtime::apply_map(sample, map, *datatype);
+                }
+                saw_bad |= sample.quality == Quality::Bad;
+                if json {
+                    println!("{}", sample.to_envelope());
+                } else {
+                    println!("{}", format_sample(&job.device, sample));
+                }
+            }
+            match failure {
+                None => {}
+                Some(e) if poll_mode => {
                     // Keep the watch session alive: report, try to re-establish the device,
                     // and let the next round read again (the interval is the backoff).
                     eprintln!("error: read from '{}' failed: {e}", job.device);
@@ -1239,7 +1246,12 @@ async fn read_loop(
                         // may still recover via the transport's own reconnect
                     }
                 }
-                Err(e) => return Err(format!("read failed: {e}")),
+                // What was read is printed, and the other devices are still worth reading.
+                Some(e) if !samples.is_empty() => {
+                    eprintln!("error: read from '{}' failed: {e}", job.device);
+                    saw_bad = true;
+                }
+                Some(e) => return Err(format!("read failed: {e}")),
             }
             job.next_due = now + job.interval;
             if let Some(remaining) = &mut job.remaining {

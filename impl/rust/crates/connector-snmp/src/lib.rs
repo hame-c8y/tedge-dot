@@ -161,8 +161,8 @@ impl DeviceReader for SnmpReader {
         }
         let ts = OffsetDateTime::now_utc();
         let mut session = self.session.lock().await;
-        let samples = read_objects(&mut session, &self.model, &wanted, ts).await;
-        Ok(after_read(&self.routes, self.index, &self.model, &session, samples, points))
+        let (samples, lost) = read_objects(&mut session, &self.model, &wanted, ts).await;
+        read_result(after_read(&self.routes, self.index, &self.model, &session, samples, points), lost)
     }
 }
 
@@ -338,8 +338,8 @@ impl Connector for SnmpConnector {
         let ts = OffsetDateTime::now_utc();
         let shared = self.session(index).await?;
         let mut session = shared.lock().await;
-        let samples = read_objects(&mut session, &model, &wanted, ts).await;
-        Ok(after_read(&self.routes, index, &model, &session, samples, points))
+        let (samples, lost) = read_objects(&mut session, &model, &wanted, ts).await;
+        read_result(after_read(&self.routes, index, &model, &session, samples, points), lost)
     }
 
     async fn subscribe(
@@ -677,13 +677,24 @@ async fn resolve(host: &str) -> Result<IpAddr, String> {
 
 // ─── polling ─────────────────────────────────────────────────────────────────────────────────
 
-/// Read every object point of one cycle (spec §5.1), in batches of `max_varbinds`.
+/// What a cycle's read returns: its samples, as [`ConnectorError::LinkLost`] when the device
+/// stopped answering, so that the link goes down now even if an earlier batch was read.
+fn read_result(samples: Vec<Sample>, lost: Option<String>) -> Result<Vec<Sample>, ConnectorError> {
+    match lost {
+        Some(reason) => Err(ConnectorError::LinkLost { samples, reason }),
+        None => Ok(samples),
+    }
+}
+
+/// Read every object point of one cycle (spec §5.1), in batches of `max_varbinds`. Returns the
+/// samples and, when a batch failed at the transport, why. Refused credentials are not that: a
+/// reconnect would not mend them.
 async fn read_objects(
     session: &mut Session,
     model: &Device,
     points: &[Point],
     ts: OffsetDateTime,
-) -> Vec<Sample> {
+) -> (Vec<Sample>, Option<String>) {
     // GETBULK's non-repeaters are answered with the successor of each requested OID, so only a
     // scalar instance (`x.0`) can be fetched that way — by asking for its parent.
     let (bulk, get): (Vec<&Point>, Vec<&Point>) = if model.bulk {
@@ -693,6 +704,7 @@ async fn read_objects(
     };
     let mut out = Vec::with_capacity(points.len());
     let mut dead: Option<String> = None;
+    let mut lost: Option<String> = None;
     for (bulky, group) in [(true, bulk), (false, get)] {
         for batch in group.chunks(model.max_varbinds) {
             if let Some(reason) = &dead {
@@ -705,10 +717,13 @@ async fn read_objects(
                 if e.stops_the_cycle() {
                     dead = Some(e.to_string());
                 }
+                if e.is_transport() {
+                    lost = Some(e.to_string());
+                }
             }
         }
     }
-    out
+    (out, lost)
 }
 
 /// One request: GETBULK over the parents of scalars, or GET (with the SNMPv1 error-index dance).

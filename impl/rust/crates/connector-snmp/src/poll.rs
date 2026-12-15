@@ -43,6 +43,11 @@ impl RequestError {
     pub fn stops_the_cycle(&self) -> bool {
         !matches!(self, RequestError::Protocol(_))
     }
+
+    /// Whether the device could not be reached, rather than refusing us or answering an error.
+    pub fn is_transport(&self) -> bool {
+        matches!(self, RequestError::Timeout { .. } | RequestError::Transport(_))
+    }
 }
 
 impl fmt::Display for RequestError {
