@@ -5,7 +5,7 @@ import { gettext } from '@c8y/ngx-components/gettext';
 import { groupingOf } from '../../generated/batch';
 import { SCHEMA, getAt, protocolInfo, type Config } from '../../generated/config-builder';
 import { OUTPUTS, POLICIES } from '../../generated/form-options';
-import { switchProtocol } from '../../shared/form-model';
+import { withProtocol } from '../../shared/form-model';
 import { pairError, pairOf, securityPairs, switchDefaultPair } from '../../shared/opcua-security';
 import { type LeftPolicies, switchGroupBy } from '../../shared/transmit';
 import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, type InputOption, PROTOCOL_OPTIONS } from '../form-parts';
@@ -43,7 +43,10 @@ const SECURITY_KEYS = ['security_policy', 'security_mode', 'allow_deprecated_sec
           kind="choice"
           [options]="protocols"
           [value]="protocol()"
-          [hint]="'Changes every device and point' | translate"
+          [placeholder]="protocol() ? undefined : ('Choose a protocol' | translate)"
+          [needed]="true"
+          [hint]="lacksProtocol ? undefined : ('Changes every device and point' | translate)"
+          [error]="protocol() ? state.error('/connector/protocol') : ('Required' | translate)"
           [columns]="columns"
           (valueChange)="switchTo($any($event))"
         />
@@ -196,19 +199,18 @@ export class ConnectorSettingsDrawerComponent extends SettingsDrawer {
     if (!protocol || protocol === this.protocol()) {
       return;
     }
-    const ok = await this.modal
-      .confirm(
-        gettext('Switch the protocol?'),
-        gettext('Devices and points get new addresses. Default names such as opc1 change with it; names you chose stay.'),
-        Status.WARNING,
-        { ok: gettext('Switch'), cancel: gettext('Cancel') }
-      )
-      .catch(() => false);
+    const ok =
+      this.lacksProtocol ||
+      (await this.modal
+        .confirm(
+          gettext('Switch the protocol?'),
+          gettext('Devices and points get new addresses. Default names such as opc1 change with it; names you chose stay.'),
+          Status.WARNING,
+          { ok: gettext('Switch'), cancel: gettext('Cancel') }
+        )
+        .catch(() => false));
     if (ok) {
-      this.copy.set(switchProtocol(this.copy(), protocol));
-    } else {
-      // The list shows the protocol the copy still has.
-      this.copy.set({ ...this.copy() });
+      this.copy.set(withProtocol('connector', this.config, this.copy(), protocol));
     }
   }
 

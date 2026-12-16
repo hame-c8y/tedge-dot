@@ -79,6 +79,9 @@ import { FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, 
         }
         <tdot-field [path]="address() + '/unit_id'" [label]="'Unit id' | translate" kind="integer" />
       }
+      @case ('') {
+        <p class="col-xs-12 text-muted">{{ 'Choose the protocol in Connector settings.' | translate }}</p>
+      }
       @default {
         <tdot-shape class="col-xs-12" [base]="address()" [schema]="info().protocol_address" />
       }

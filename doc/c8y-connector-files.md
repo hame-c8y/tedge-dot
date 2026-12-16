@@ -173,12 +173,16 @@ cards. The sections:
     hysteresis, or any value equal or not equal to others. A new alarm starts without a limit or
     value, and *Value needed* keeps Install and Save disabled until you enter one. A condition that
     can never hold, such as while true for a number, shows *Never raised* with the reason; you can
-    still install the file. Severity, text and type are optional; empty ones use the flows'
-    defaults.
+    still install the file. Choosing another condition and going back gives the former one back, as
+    long as you didn't edit it in between. Severity, text and type are optional; empty ones use the
+    flows' defaults.
   - *Event*: `meta.event`, raised on every change of the value, when it becomes true, or when it is
-    above, below, equal or not equal, as for an alarm; *Every sample* writes `every = true`.
+    above, below, equal or not equal, as for an alarm; *Every sample* writes `every = true`. Without
+    it, an event is raised when its condition starts to hold, so a condition that always holds shows
+    *Never raised*. A condition of the file with two limits shows the second below the first, such
+    as *Also below 10*, and keeps it.
   - *Parameter*: `meta.parameter`, a setting Cumulocity shows and can change, with its set, group,
-    key and fragment.
+    key and fragment. Separate several sets or groups with commas.
   - A method point (`access = "call_method"`) has only the *Method* card: Cumulocity calls it
     with a `c8y_CallMethod` operation.
 - **Data reporting**, for points with a value: *Read by* (Subscription or Cyclic read for OPC UA,
@@ -193,15 +197,23 @@ cards. The sections:
   day that sends. Changing *Read by* takes the interval of the former choice out of the point. An
   interval is a number with `ms`, `s`, `m` or `h`, such as `10s`; the form drops a space between
   them.
-- **Advanced**: the name, the description, enabled, scaling (multiplier and offset), the Modbus
-  byte and word order, and the keys the form has no field for, listed as "Also set, kept as is".
+- **Advanced**: the name, the description, *Enabled*, *Publish samples*, which an alarm, an event
+  and a parameter need, scaling (multiplier and offset), the Modbus byte and word order, and the
+  keys the form has no field for, listed as "Also set, kept as is".
 
 The arrows keep what you changed: going to another point writes the shown point's changes into the
 file, as **Apply** does. **Cancel** drops only the changes of the point shown.
 
 An inherited point is read-only, and the drawer says which library it comes from. **Override** adds
 a point with the same id to the device, which patches the library's point: the fields you then set
-are the device's own, the others stay the library's.
+are the device's own, the others stay the library's and show its values as placeholders. Only the
+differences are written, so later changes to the library still arrive. Switching a card off that the
+library has on writes `false`, such as `meta.alarm = false`; switching it on again takes that out. A
+name or option of the library can be replaced, but not left empty. An address replaces the library's
+as a whole, so when you change one of its fields, the device's point takes over the others, for OPC
+UA with the device's own namespace numbers. A field you clear gets the library's value again, and an
+address that is the same as the library's goes out of the file. To leave out a field that the
+library has, such as an array index, write the address in the **TOML** view.
 
 #### Values in force
 
@@ -224,14 +236,17 @@ each section's title on the left of its fields:
   flight, the MQTT broker, timeouts, the point library path (folders, separated by commas), and the
   measurement names of grouped output. *Group by* shows the duration its policy needs: *Window* for
   frame, *Every* for sample. A deprecated default security shows the switch that allows it, and the
-  switch goes with it when you choose another one.
+  switch goes with it when you choose another one. Another protocol gives every device and point a
+  new address, so the drawer asks first. In a file without a protocol, the one you choose is added
+  and the rest stays as it is.
 - *Device settings*: the connection (for OPC UA the endpoint, the security as one choice of policy
   and mode, and the sign-in: anonymous, user and password, or certificate; for Modbus the transport
-  and only its fields), the device's name, type and point libraries in order, and Advanced, which
-  starts with the device's data reporting: cyclic read rate, sampling interval and Transmit, where
-  empty fields use the connector settings. Advanced names its fields while it is closed, and opens
-  when one of them is set. **Delete device** at the end asks first. Apply removes the keys of the
-  sign-in or transport not chosen.
+  and only its fields), the device's name, type and point libraries in order, in grouped output the
+  measurement type, fragment and series for all its points, the [connection
+  alarm](#connection-alarm), and Advanced, which starts with the device's data reporting: cyclic
+  read rate, sampling interval and Transmit, where empty fields use the connector settings. Advanced
+  names its fields while it is closed, and opens when one of them is set. **Delete device** at the
+  end asks first. Apply removes the keys of the sign-in or transport not chosen.
 - *Library settings*: the protocol, device type, version, description and, for OPC UA, the
   namespace table.
 
@@ -241,14 +256,30 @@ drawer.
 
 The editor's dialogs that confirm something, such as deleting points, stay dialogs.
 
+#### Connection alarm
+
+In Device settings, **Connection alarm** raises an alarm while the device is not connected
+([flows/README.md](../flows/README.md), "Connection alarms"). It is off at first. Switched on, it
+writes `meta = { alarm = {} }` to the device, and the flow's defaults apply: the alarm `link_alarm`
+with the severity major, after the device was not connected for a minute. You can change:
+
+- **When**: *Not connected*, *Disconnected only* or *Degraded only*.
+- **Severity**, **Text** and **Type**, as for a point's alarm. Give it a type that no alarm of the
+  device's points has: the flow keeps only one of the two, and the editor warns.
+- **Raise after**: how long the state must last. **Repeat after**: how long the alarm isn't raised
+  again after that; `0` turns it off. Both are a number with `ms`, `s`, `m` or `h`.
+
+**Another alarm** adds a second one, for example critical after an hour. The flow skips an alarm
+with a setting it can't use without saying so; the editor says which. tedge-dot 0.1.0 and older
+don't raise connection alarms, and the pane warns when the gateway has one of them.
+
 #### Add device
 
 **Add device** opens a bottom drawer with three steps, **Connect**, **Points** and **Review**:
 
-- **Connect**: the protocol (under Management, the file's protocol), the device's name, unique in
-  the file it goes to, and its connection, as Device settings ask for it. On a gateway's tab, the
-  device can go to the open file when it has the protocol, another connector file of the gateway
-  with the protocol, or a new file. Under Management it goes to the open file.
+- **Connect**: the device's name, unique in the file, and its connection, as Device settings ask for
+  it. The device goes into the open file and has that file's protocol, which the step names. For
+  another protocol, open or add another file first.
 - **Points**: from the server, a library or a list. You can also leave them out: **Next** works
   without points, and **Add points** adds them to the device later.
   - *Browse server* (OPC UA) shows the newest namespace file of the device's endpoint as a tree;
@@ -273,10 +304,9 @@ The editor's dialogs that confirm something, such as deleting points, stay dialo
 - **Review** shows the connection, the points with what each becomes, or *None yet* and how to add
   them, how many alarms need a value, how many rows of a list were left out, and the file.
 
-**Add** writes the device at the end of the file as one edit and opens it. On another file of the
-gateway, that file opens with the device as a change; a new file becomes a new file on the tab.
-Nothing changes on the gateway until Install, and nothing in the repository until Save, except the
-library Save as library creates.
+**Add** writes the device at the end of the file as one edit and opens it. Nothing changes on the
+gateway until Install, and nothing in the repository until Save, except the library Save as library
+creates.
 
 #### Point lists
 
@@ -372,6 +402,24 @@ does not know, a deprecated policy without `allow_deprecated_security`, the mode
 secure policy, and `sign` or `sign_and_encrypt` with the policy `None`. The error shows at the field
 that sets the value, which may be in `[connection]` when the device takes its setting from there.
 
+An address must say what to read, as the connectors refuse the whole file for an incomplete one. The
+editor shows *Required* at each missing field:
+
+| Protocol | An address needs |
+|---|---|
+| Modbus | `table` and `address` |
+| OPC UA | `node_id`, or `namespace` and `identifier`; for a method `object_id` and `method_id` |
+| CAN bus | `message_name` and `signal_name` |
+| CANopen | `index` |
+| PROFIBUS | `direction` and `byte_offset` |
+| SNMP | `oid` or `trap` |
+| AVEVA PI | exactly one of `tag`, `path` and `web_id` |
+
+When the address comes from a library, the error shows at the device's own point with that id, or at
+the device's **Point libraries**. It is only a warning while the editor doesn't know one of the
+device's libraries. Points and devices with `enabled = false` aren't checked, as the connectors skip
+them.
+
 Grouping needs a duration, as the connectors refuse the file without one: `every` with
 `by = "sample"` (or an `aggregate`), and `window` with `by = "frame"`. The editor checks the
 grouping that applies to each enabled point, so the policy can be in `[connector]` and the duration
@@ -385,6 +433,10 @@ an aggregate uses every reading. The editor checks what applies to each enabled 
 error once, at the level that sets the later value. In one `report` table, `max_interval` must be
 longer than `min_interval`. When the two come from different levels, tedge-dot accepts the file and
 uses twice `min_interval`, so the editor only warns.
+
+In grouped output, two points of a device with the same measurement type, fragment and series
+overwrite each other's values, for example with one series for the whole device. The editor warns.
+When one of the two has aggregates, tedge-dot refuses the file, so that is an error.
 
 Every name in a device's `points_from` must be a point library that exists for the file's
 protocol: one in the repository, or one the tedge-dot packages install (see
@@ -639,8 +691,9 @@ Besides the editor's checks, the tab knows the gateway's other files and softwar
   warning, as the checks couldn't cover it; files Not on gateway are left out.
 - Point libraries count as known when tedge-dot ships them, the repository holds them or the
   gateway manages them. Another name is a warning, as the gateway may have the file anyway.
-- tedge-dot before 0.0.13 applies a changed file only after a restart, and thin-edge.io before
-  2.1 doesn't create the folder for a protocol's first library. Both are warnings.
+- tedge-dot before 0.0.13 applies a changed file only after a restart, and thin-edge.io before 2.1
+  doesn't create the folder for a protocol's first library. tedge-dot 0.1.0 and older don't raise an
+  alarm on a device's connection. All are warnings.
 - When Cumulocity reports the gateway as unavailable, the pane says since when it is offline, and an
   install waits for it to connect.
 

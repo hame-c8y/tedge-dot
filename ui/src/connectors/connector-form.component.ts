@@ -16,7 +16,7 @@ import { exportPointList } from '../shared/point-list';
 import { type PointView, contextOf, deviceLine, lookupOf, pointView } from '../shared/point-views';
 import { deviceRows, libraryRefs, removalText, withLibraryRef, withNewPoints, withoutPoints } from '../shared/points-model';
 import { type FieldProblem } from '../shared/validation';
-import { type AddDeviceResult, AddDeviceDrawerComponent, type GatewayFileChoice } from './drawers/add-device.drawer';
+import { AddDeviceDrawerComponent } from './drawers/add-device.drawer';
 import { AddPointsDrawerComponent } from './drawers/add-points.drawer';
 import { ConnectorSettingsDrawerComponent } from './drawers/connector-settings.drawer';
 import { DeviceSettingsDrawerComponent } from './drawers/device-settings.drawer';
@@ -32,9 +32,6 @@ import { saveCsv } from './points/save-csv';
 /** From this many devices on, a list on the left replaces the tabs (design.md "Layout"). */
 const LIST_FROM = 6;
 let nextPanelId = 0;
-
-/** A device added to another file of the gateway, or to a new file: the host opens that file. */
-export type DeviceForFile = AddDeviceResult;
 
 /**
  * The form view of a connector file, points first (design.md "Layout"): the devices as tabs or,
@@ -151,11 +148,9 @@ export class ConnectorFormComponent {
   readonly fileName = input('');
   /** How the host checks the file, so that the drawers check their copy the same way. */
   readonly checkOptions = input<FileCheckOptions>();
-  /** On a gateway's tab: its other connector files, Add device's other targets. */
-  readonly gatewayFiles = input<readonly GatewayFileChoice[]>([]);
   /** Whether the user may add repository entries, for Save as library. */
   readonly canAddEntries = input(false);
-  /** The device to open, by name: one Add device put in this file from another one, or the one Create from namespace was opened for. */
+  /** The device to open, by name: the one Create from namespace was opened for. */
   readonly openDevice = input<string>();
   /** On a gateway's tab: what the gateway has, for the marks of what is not installed yet. */
   readonly installed = input<Installed>();
@@ -163,8 +158,6 @@ export class ConnectorFormComponent {
   readonly write = input.required<(config: Config) => Promise<boolean>>();
   /** Add points, Browse server on device `d` (OPC UA). */
   readonly pointsFromNamespace = output<number>();
-  /** Add device chose another file of the gateway, or a new file. */
-  readonly deviceForFile = output<DeviceForFile>();
   /** Add device's Save as library created this library in the repository. */
   readonly libraryCreated = output<KnownLibrary>();
   /** The form shows `openDevice`, or a device the user chose since: the host drops it, so that a later edit doesn't open it. */
@@ -426,7 +419,6 @@ export class ConnectorFormComponent {
       host: this.gateway() ? 'tab' : 'management',
       config: this.config(),
       fileName: this.fileName(),
-      gatewayFiles: this.gatewayFiles(),
       catalog: this.catalog(),
       gatewayId: this.gateway()?.id,
       gatewayName: this.gateway()?.['name'],
@@ -438,12 +430,8 @@ export class ConnectorFormComponent {
     if (result.library) {
       this.libraryCreated.emit(result.library);
     }
-    if (result.target.kind === 'open') {
-      const index = this.devices().length;
-      this.state.edit(config => withNewDevice(config, result.device));
-      this.selectDevice(index);
-    } else {
-      this.deviceForFile.emit(result);
-    }
+    const index = this.devices().length;
+    this.state.edit(config => withNewDevice(config, result.device));
+    this.selectDevice(index);
   }
 }

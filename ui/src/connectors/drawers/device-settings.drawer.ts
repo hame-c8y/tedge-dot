@@ -3,11 +3,15 @@ import { CoreModule, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
 import { SCHEMA, getAt, protocolInfo, setAt, type Config } from '../../generated/config-builder';
+import { CONNECTION_DEFAULTS, type ConnectionWhen, connectionAlarms, connectionWhen, ownConditionText, withConnectionWhen } from '../../shared/connection-alarm';
 import { extraKeys, removeDevice } from '../../shared/form-model';
 import { deviceTypeInForce, hintFor } from '../../shared/in-force';
 import { needsDeprecatedAllowed } from '../../shared/opcua-security';
+import { type AlarmSpec, type HeldWhen, connectionAlarmsOf, withAlarms } from '../../shared/point-meta';
 import { type SignIn, TRANSPORT_KEYS, durationText, signInOf, withoutOtherChoices } from '../../shared/point-views';
-import { FORM_COLUMNS, FormFieldComponent, FormLibrariesComponent, FormState } from '../form-parts';
+import { ChoiceMemories, SwitchMemory } from '../../shared/switch-memory';
+import { FORM_COLUMNS, FormFieldComponent, FormLibrariesComponent, FormState, type InputOption } from '../form-parts';
+import { AlarmFieldsComponent } from '../points/alarm-fields.component';
 import { DeviceConnectionComponent } from '../points/device-connection.component';
 import { TransmitComponent } from '../points/transmit.component';
 import { DRAWER_COLUMNS, DrawerFrameComponent, DrawerSectionComponent } from './drawer-parts';
@@ -20,7 +24,12 @@ const SHOWN_ADDRESS_KEYS: Record<string, readonly string[]> = {
   opcua: ['endpoint', 'security_policy', 'security_mode', 'user', 'password', 'password_file', 'user_certificate', 'user_private_key', 'allow_plaintext_password', 'allow_deprecated_security', 'trust_any_server_certificate', 'namespaces'],
   modbus: ['transport', 'unit_id', ...TRANSPORT_KEYS.tcp, ...TRANSPORT_KEYS.rtu],
 };
-const KNOWN_DEVICE_KEYS = ['name', 'type', 'protocol_address', 'enabled', 'poll_interval', 'sampling_interval', 'default_mode', 'points_from', 'point', 'report', 'measurement', 'grouping', 'batch', 'max_inflight'];
+const KNOWN_DEVICE_KEYS = ['name', 'type', 'protocol_address', 'enabled', 'poll_interval', 'sampling_interval', 'default_mode', 'points_from', 'point', 'report', 'measurement', 'grouping', 'batch', 'max_inflight', 'meta'];
+const ALARM_WHEN: readonly (InputOption & { value: ConnectionWhen })[] = [
+  { value: 'not_connected', label: gettext('Not connected') },
+  { value: 'disconnected', label: gettext('Disconnected only') },
+  { value: 'degraded', label: gettext('Degraded only') },
+];
 
 /**
  * Device settings: where a device connects and what it inherits, on a copy of the file that Apply
@@ -28,12 +37,12 @@ const KNOWN_DEVICE_KEYS = ['name', 'type', 'protocol_address', 'enabled', 'poll_
  */
 @Component({
   selector: 'tdot-device-settings',
-  imports: [CoreModule, DeviceConnectionComponent, DrawerFrameComponent, DrawerSectionComponent, FormFieldComponent, FormLibrariesComponent, TransmitComponent],
+  imports: [AlarmFieldsComponent, CoreModule, DeviceConnectionComponent, DrawerFrameComponent, DrawerSectionComponent, FormFieldComponent, FormLibrariesComponent, TransmitComponent],
   providers: [FormState, { provide: FORM_COLUMNS, useValue: DRAWER_COLUMNS }],
   host: { style: 'display: contents' },
   template: `
     <tdot-drawer-frame [title]="'Device settings'" [subtitle]="name()" (cancel)="cancel()" (apply)="apply()">
-      <tdot-drawer-section [title]="'Connection'" [description]="info().label">
+      <tdot-drawer-section [title]="'Connection'" [description]="protocol() ? info().label : 'No protocol'">
         <tdot-device-connection [index]="index" [(signIn)]="signIn" />
       </tdot-drawer-section>
 
@@ -44,7 +53,39 @@ const KNOWN_DEVICE_KEYS = ['name', 'type', 'protocol_address', 'enabled', 'poll_
         @if (grouped()) {
           <tdot-field [path]="device() + '/measurement/type'" [label]="'Measurement type' | translate" [placeholder]="connectorValue('/connector/measurement/type') ?? protocol()" />
           <tdot-field [path]="device() + '/measurement/fragment'" [label]="'Measurement fragment' | translate" [placeholder]="connectorValue('/connector/measurement/fragment')" />
-          <tdot-field [path]="device() + '/measurement/point_separator'" [label]="'Point separator' | translate" [placeholder]="connectorValue('/connector/measurement/point_separator')" />
+          <tdot-field [path]="device() + '/measurement/series'" [label]="'Measurement series' | translate" [placeholder]="connectorValue('/connector/measurement/series')" [hint]="'For every point of the device' | translate" />
+        }
+      </tdot-drawer-section>
+
+      <!-- In the device's meta, for every protocol: the flow raises it from the link status. -->
+      <tdot-drawer-section [title]="'Connection alarm'" [description]="'While the device is not connected'">
+        <div class="col-xs-12 m-b-8">
+          <label class="c8y-switch" [title]="'Connection alarm' | translate">
+            <input type="checkbox" [checked]="alarms().length > 0" [attr.aria-label]="'Connection alarm' | translate" (change)="toggleAlarm($any($event.target).checked)" />
+            <span></span>
+            <span>{{ (alarms().length ? 'On' : 'Off') | translate }}</span>
+          </label>
+        </div>
+        @for (a of alarms(); track $index; let i = $index) {
+          <tdot-alarm-fields
+            class="col-xs-12"
+            [alarm]="a"
+            [defaults]="alarmDefaults"
+            [whenOptions]="alarmWhen(i, a)"
+            [when]="connectionWhen(a)"
+            [first]="i === 0"
+            [removable]="alarms().length > 1"
+            [columns]="columns"
+            [textColumns]="columns"
+            (whenChange)="setAlarm(i, withConnectionWhen(a, $any($event), whens.at(i)))"
+            (alarmChange)="setAlarm(i, { ...a, ...$event })"
+            (remove)="removeAlarm(i)"
+          />
+        }
+        @if (alarms().length) {
+          <div class="col-xs-12 m-b-8">
+            <button type="button" class="btn btn-link btn-xs p-l-0" (click)="addAlarm()"><i c8yIcon="plus-circle"></i> {{ 'Another alarm' | translate }}</button>
+          </div>
         }
       </tdot-drawer-section>
 
@@ -108,7 +149,16 @@ export class DeviceSettingsDrawerComponent extends SettingsDrawer implements OnI
   readonly otherKeys = computed(() => [
     ...extraKeys(this.state.value(this.address()) ?? {}, SHOWN_ADDRESS_KEYS[this.protocol()] ?? Object.keys(this.state.value(this.address()) ?? {})).map(k => `protocol_address.${k}`),
     ...extraKeys(this.state.value(this.device()) ?? {}, KNOWN_DEVICE_KEYS),
+    ...extraKeys(this.state.value(`${this.device()}/meta`) ?? {}, ['alarm']).map(k => `meta.${k}`),
   ]);
+  /** The alarms on the device's connection, with why the flow skips one. */
+  readonly alarms = computed<AlarmSpec[]>(() => connectionAlarms(this.copy(), this.index, this.catalog));
+  readonly alarmDefaults = CONNECTION_DEFAULTS;
+  readonly connectionWhen = connectionWhen;
+  readonly withConnectionWhen = withConnectionWhen;
+  private readonly alarmSwitch = new SwitchMemory();
+  /** What each choice of When held, for a choice back. */
+  readonly whens = new ChoiceMemories<HeldWhen>();
   private readonly advancedPaths = computed(() => [
     // Transmit writes `report` and `grouping`, and takes a deprecated `batch` along.
     ...['poll_interval', 'report', 'grouping', 'batch', 'max_inflight', 'default_mode', 'enabled'].map(k => `${this.device()}/${k}`),
@@ -165,6 +215,36 @@ export class DeviceSettingsDrawerComponent extends SettingsDrawer implements OnI
     const address: Config = this.state.value(this.address()) ?? {};
     const kept = withoutOtherChoices(this.protocol(), address, { signIn: this.signIn(), transport: this.transport() });
     this.finish(setAt(this.copy(), this.address(), Object.keys(kept).length ? kept : undefined));
+  }
+
+  /** When the alarm stands; a condition of its own is one more choice, which says what it is and stays to go back to. */
+  alarmWhen(i: number, alarm: AlarmSpec): readonly InputOption[] {
+    const own = ownConditionText(alarm, this.whens.at(i));
+    return own === undefined ? ALARM_WHEN : [...ALARM_WHEN, { value: 'other', label: own }];
+  }
+
+  /** On is an empty table, which has every default of the flow; off leaves no key. */
+  toggleAlarm(on: boolean): void {
+    const path = `${this.device()}/meta/alarm`;
+    const declares = (alarm: unknown) => connectionAlarmsOf({ meta: { alarm } }).length > 0;
+    this.state.set(path, this.alarmSwitch.turn(on, this.state.value(path), declares, () => (on ? {} : undefined)));
+  }
+
+  setAlarm(i: number, alarm: AlarmSpec): void {
+    this.writeAlarms(this.alarms().map((a, j) => (j === i ? alarm : a)));
+  }
+
+  addAlarm(): void {
+    this.writeAlarms([...this.alarms(), { when: { op: 'true' } }]);
+  }
+
+  removeAlarm(i: number): void {
+    this.whens.remove(i);
+    this.writeAlarms(this.alarms().filter((_, j) => j !== i));
+  }
+
+  private writeAlarms(alarms: readonly AlarmSpec[]): void {
+    this.state.set(`${this.device()}/meta`, withAlarms(this.state.value(this.device()) ?? {}, alarms)['meta']);
   }
 
   async deleteDevice(): Promise<void> {

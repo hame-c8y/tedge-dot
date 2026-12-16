@@ -4,7 +4,7 @@ import { gettext } from '@c8y/ngx-components/gettext';
 import { RepositoryService, RepositoryType, SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 
 import { emitToml, getAt, protocolInfo, setAt, type Config } from '../../generated/config-builder';
-import { type AddTarget, type NewDeviceDraft, type PointSource, deviceNameProblem, deviceTable, libraryNameProblem, pointSources, savedLibrary, targetsFor } from '../../shared/add-device';
+import { type NewDeviceDraft, type PointSource, deviceNameProblem, deviceTable, libraryNameProblem, pointSources, savedLibrary } from '../../shared/add-device';
 import { Latest } from '../../shared/choices';
 import { errorText } from '../../shared/errors';
 import { checkFile } from '../../shared/file-checks';
@@ -14,49 +14,37 @@ import { type NamespaceIndex, indexNamespace } from '../../shared/namespace-file
 import { type ScanChoice, scanChoices } from '../../shared/namespace-match';
 import { type PointChange, checkedPoints, clashingIds } from '../../shared/namespace-points';
 import { NamespaceService } from '../../shared/namespace.service';
-import { isValidConnectorName, normalizeName } from '../../shared/naming';
+import { normalizeName } from '../../shared/naming';
 import { type PointKind, alarmNeedsValue } from '../../shared/point-meta';
 import { LIST_PROTOCOLS, type ListRow, parsePointList } from '../../shared/point-list';
-import { type SignIn, signInOf, withoutOtherChoices } from '../../shared/point-views';
+import { type SignIn, withoutOtherChoices } from '../../shared/point-views';
 import { libraryRows } from '../../shared/points-model';
 import { suggestForPoint, withKind } from '../../shared/suggest';
 import { emitLibraryToml } from '../../shared/toml-write';
-import { FORM_COLUMNS, FormInputComponent, FormState, type InputOption, PROTOCOL_OPTIONS } from '../form-parts';
+import { FORM_COLUMNS, FormInputComponent, FormState, type InputOption } from '../form-parts';
 import { DeviceConnectionComponent } from '../points/device-connection.component';
 import { NamespaceTreeComponent } from '../points/namespace-tree.component';
 import { type NewPoint, NewPointsComponent, PointListFieldComponent, SOURCE_LABELS } from '../points/new-points.component';
 import { DRAWER_COLUMNS, DrawerFrameComponent, FillDrawerDirective } from './drawer-parts';
 import { EditorDrawer } from './editor-drawer';
 
-/** What Add device gives back: the device table, where it goes and the library it saved. */
+/** What Add device gives back: the device table, for the open file, and the library it saved. */
 export interface AddDeviceResult {
-  target: AddTarget;
   device: Config;
-  protocol: string;
-  /** For the target `new`: the new file's name, without `.toml`. */
-  fileName?: string;
   /** Save as library: the library entry created before the device. */
   library?: KnownLibrary;
 }
 
-/** A connector file of the gateway, as Add device's targets list it. */
-export interface GatewayFileChoice {
-  name: string;
-  protocol: string | undefined;
-  /** Its devices' names, for the unique name. */
-  devices?: readonly string[];
-}
-
-/** The scratch file Connect edits: the protocol and the new device's address, as device 0. */
+/** The scratch file Connect edits: the open file's protocol and the new device's address, as device 0. */
 function scratchOf(protocol: string): Config {
   return { connector: { protocol }, device: [{ name: '', protocol_address: {} }] };
 }
 
 /**
  * Add device (design.md "Add device"): Connect, Points and Review on Cumulocity's stepper, with
- * Back, Next and Add in the footer. The draft stays in the drawer until Add; Add gives the device
- * table back and the form writes it as one edit. Nothing goes to the gateway, and nothing to the
- * repository but the library Save as library creates.
+ * Back, Next and Add in the footer. The device goes into the open file, with its protocol. The draft
+ * stays in the drawer until Add; Add gives the device table back and the form writes it as one edit.
+ * Nothing goes to the gateway, and nothing to the repository but the library Save as library creates.
  */
 @Component({
   selector: 'tdot-add-device',
@@ -68,9 +56,6 @@ function scratchOf(protocol: string): Config {
       <c8y-stepper linear [disableDefaultIcons]="{ edit: true, done: false }" [customClasses]="['m-b-32']" (selectionChange)="onStep($event.selectedIndex)">
         <cdk-step [label]="'Connect' | translate" [completed]="connectDone()" [editable]="true">
           <div class="row d-flex flex-wrap">
-            @if (host !== 'management') {
-              <tdot-input [label]="'Protocol' | translate" kind="choice" [options]="protocols" [value]="protocol()" [columns]="columns" (valueChange)="setProtocol($any($event))" />
-            }
             <tdot-input
               [label]="'Name' | translate"
               [value]="name()"
@@ -80,28 +65,11 @@ function scratchOf(protocol: string): Config {
               [columns]="columns"
               (valueChange)="name.set($any($event) ?? '')"
             />
-            <tdot-input
-              [label]="'File' | translate"
-              kind="choice"
-              [options]="targetOptions()"
-              [value]="targetValue()"
-              [readonly]="host === 'management'"
-              [columns]="columns"
-              (valueChange)="targetValue.set($any($event))"
-            />
-            @if (target()?.kind === 'new') {
-              <tdot-input
-                [label]="'File name' | translate"
-                [value]="newFileName()"
-                [placeholder]="protocol() + '-' + (name().trim() || 'device')"
-                [error]="newFileName() ? newFileProblem() : undefined"
-                [live]="true"
-                [columns]="columns"
-                (valueChange)="newFileName.set($any($event) ?? '')"
-              />
-            }
           </div>
-          <p class="text-medium m-t-16 m-b-8">{{ 'Connection' | translate }}</p>
+          <p class="m-t-16 m-b-8">
+            <span class="text-medium">{{ 'Connection' | translate }}</span>
+            <span [class]="protocol() ? 'text-muted' : 'text-danger'"> · {{ protocolLabel() | translate }}</span>
+          </p>
           <div class="row d-flex flex-wrap">
             <tdot-device-connection [index]="0" [offersDeprecated]="true" [(signIn)]="signIn" />
           </div>
@@ -225,7 +193,7 @@ function scratchOf(protocol: string): Config {
               }
             </dd>
             <dt>{{ 'File' | translate }}</dt>
-            <dd>{{ targetLabel() }}</dd>
+            <dd>{{ fileLabel() | translate }}</dd>
           </dl>
           <ng-container *ngTemplateOutlet="pointList" />
           @if (error(); as e) {
@@ -268,8 +236,6 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
   config: Config = {};
   /** The open file's name without `.toml`. */
   fileName = '';
-  /** On the tab: the gateway's connector files. */
-  gatewayFiles: readonly GatewayFileChoice[] = [];
   catalog?: LibraryCatalog;
   gatewayId?: string;
   gatewayName?: string;
@@ -282,11 +248,9 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
   /** Points are optional, so the step counts as done only once it was shown. */
   readonly pointsSeen = signal(false);
   private readonly stepper = viewChild(C8yStepper);
-  readonly scratch = signal<Config>(scratchOf('opcua'));
+  readonly scratch = signal<Config>(scratchOf(''));
   readonly name = signal('');
   readonly signIn = signal<SignIn>('anonymous');
-  readonly targetValue = signal<string | undefined>(undefined);
-  readonly newFileName = signal('');
 
   readonly source = signal<PointSource>('server');
   readonly scans = signal<ScanChoice[]>([]);
@@ -306,42 +270,16 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
   readonly busy = signal(false);
   readonly error = signal<string | undefined>(undefined);
 
+  /** The file's. Without one, or with one the form doesn't know, there is nothing to ask for and Next stays off. */
   readonly protocol = this.state.protocol;
-  readonly protocolLabel = computed(() => protocolInfo(this.protocol()).label);
-  readonly protocols = PROTOCOL_OPTIONS;
+  readonly protocolLabel = computed(() => (this.protocol() ? protocolInfo(this.protocol()).label : gettext('No protocol')));
 
-  readonly openProtocol = computed(() => String(this.config['connector']?.['protocol'] ?? ''));
-  readonly targets = computed(() => targetsFor(this.host, this.protocol(), { name: this.fileName, protocol: this.openProtocol() }, this.gatewayFiles));
-  readonly targetOptions = computed<InputOption[]>(() => this.targets().map(t => ({ value: this.targetKey(t), label: this.targetText(t) })));
-  readonly target = computed<AddTarget | undefined>(() => this.targets().find(t => this.targetKey(t) === this.targetValue()) ?? this.targets()[0]);
-  readonly targetLabel = computed(() => {
-    const t = this.target();
-    return t ? (t.kind === 'new' ? `${this.newName()}.toml (new file)` : this.targetText(t)) : '';
-  });
-  /** The target file's devices, for the unique name: a new file has none. */
-  private readonly targetDevices = computed<Config | undefined>(() => {
-    const t = this.target();
-    if (t?.kind === 'open') {
-      return this.config;
-    }
-    if (t?.kind === 'file') {
-      const devices = this.gatewayFiles.find(f => f.name === t.name)?.devices ?? [];
-      return { device: devices.map(name => ({ name })) };
-    }
-    return undefined;
-  });
-  readonly nameProblem = computed(() => deviceNameProblem(this.targetDevices(), this.name()));
+  /** Under Management, a new entry can be without a name yet. */
+  readonly fileLabel = computed(() => (normalizeName(this.fileName) ? `${normalizeName(this.fileName)}.toml` : gettext('New file')));
+  readonly nameProblem = computed(() => deviceNameProblem(this.config, this.name()));
   readonly nameHint = computed(() => {
     const child = this.gatewayName ? `Child device of ${this.gatewayName}` : undefined;
     return this.name().trim() ? child : child ? `Required. ${child}` : 'Required';
-  });
-  readonly newName = computed(() => normalizeName(this.newFileName()) || `${this.protocol()}-${this.name().trim() || 'device'}`);
-  readonly newFileProblem = computed(() => {
-    const name = this.newName();
-    if (!isValidConnectorName(name)) {
-      return 'Letters, digits, ".", "_" and "-", starting with a letter or digit.';
-    }
-    return this.gatewayFiles.some(f => f.name === name) || name === this.fileName ? `Already managed: ${name}.toml` : undefined;
   });
 
   /** The checks of the scratch file, without the choices not taken: Connect shows those of its address fields. */
@@ -363,8 +301,6 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
     () =>
       !!this.protocol() &&
       !this.nameProblem() &&
-      !!this.target() &&
-      (this.target()?.kind !== 'new' || !this.newFileProblem()) &&
       !this.addressProblems().length &&
       !!this.connectionText()
   );
@@ -451,7 +387,7 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
   }
 
   ngOnInit(): void {
-    const protocol = this.openProtocol() || 'opcua';
+    const protocol = String(this.config['connector']?.['protocol'] ?? '');
     this.scratch.set(scratchOf(protocol));
     this.source.set(this.firstSource(protocol));
   }
@@ -464,21 +400,6 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
     return !!this.name().trim() || Object.keys(getAt(this.scratch(), '/device/0/protocol_address') ?? {}).length > 0 || this.points().length > 0;
   }
 
-  targetKey(t: AddTarget): string {
-    return `${t.kind}:${t.name ?? ''}`;
-  }
-
-  targetText(t: AddTarget): string {
-    switch (t.kind) {
-      case 'open':
-        return `${t.name}.toml`;
-      case 'file':
-        return `${t.name}.toml`;
-      default:
-        return 'New file';
-    }
-  }
-
   onStep(index: number): void {
     this.step.set(index);
     // The steps share one scroll area: each opens at its top.
@@ -486,20 +407,6 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
     if (index > 0) {
       this.pointsSeen.set(true);
     }
-  }
-
-  setProtocol(protocol: string): void {
-    if (protocol === this.protocol()) {
-      return;
-    }
-    this.scratch.set(scratchOf(protocol));
-    this.signIn.set(signInOf(undefined));
-    this.targetValue.set(undefined);
-    this.selection.set(new Map());
-    this.kinds.set(new Map());
-    this.library.set(undefined);
-    this.scansFor = undefined;
-    this.source.set(this.firstSource(protocol));
   }
 
   setSource(source: PointSource): void {
@@ -593,8 +500,7 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
 
   /** Add: Save as library creates the library entry first; if that fails, nothing is added. */
   async add(): Promise<void> {
-    const target = this.target();
-    if (!target || this.busy()) {
+    if (this.busy()) {
       return;
     }
     this.busy.set(true);
@@ -617,13 +523,7 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
         );
         library = { protocol: draft.protocol, name: saved.file.name, source: 'repository', config: saved.library };
       }
-      this.finish({
-        target,
-        device: deviceTable(draft),
-        protocol: draft.protocol,
-        fileName: target.kind === 'new' ? this.newName() : undefined,
-        library,
-      });
+      this.finish({ device: deviceTable(draft), library });
     } catch (e) {
       this.error.set(`The library could not be saved, so the device was not added. ${errorText(e)}`);
     } finally {

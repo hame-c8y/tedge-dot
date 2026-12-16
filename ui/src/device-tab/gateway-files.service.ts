@@ -22,6 +22,7 @@ import {
   type ConfigOp,
   type ContentSource,
   type GatewayFile,
+  type GatewayInputs,
   type Snapshot,
   connectorProtocol,
   gatewayFiles,
@@ -98,16 +99,15 @@ export class GatewayFilesService {
   private readonly baseCatalog = signal<LibraryCatalog | undefined>(undefined);
   readonly loaded = signal(false);
 
-  readonly files = computed<GatewayFile[]>(() =>
-    gatewayFiles({
-      device: this.device(),
-      operations: this.operations(),
-      snapshots: this.snapshots(),
-      drafts: this.drafts(),
-      sameAsSent: this.sameAsSent(),
-      textOf: source => this.textOf(source),
-    })
-  );
+  private readonly inputs = computed<GatewayInputs>(() => ({
+    device: this.device(),
+    operations: this.operations(),
+    snapshots: this.snapshots(),
+    drafts: new Map(),
+    sameAsSent: this.sameAsSent(),
+    textOf: source => this.textOf(source),
+  }));
+  readonly files = computed<GatewayFile[]>(() => gatewayFiles({ ...this.inputs(), drafts: this.drafts(), catalog: this.catalog() }));
 
   /** The connector files' protocols by type, from their newest texts: the list asks for them all the time. */
   private readonly protocols = computed<ReadonlyMap<string, string | undefined>>(
@@ -127,8 +127,9 @@ export class GatewayFilesService {
       return undefined;
     }
     const own: KnownLibrary[] = [];
-    for (const f of this.files()) {
-      if (f.file.kind !== 'library' || !f.source || f.status.kind === 'new') {
+    // Without the drafts, whose changes are told with this catalog.
+    for (const f of gatewayFiles(this.inputs())) {
+      if (f.file.kind !== 'library' || !f.source) {
         continue;
       }
       const text = this.textOf(f.source);
@@ -287,14 +288,8 @@ export class GatewayFilesService {
     });
   }
 
-  /** The device a file's form opens on, once: from Add device on another or a new file, or on the way back from Create from namespace. */
+  /** The device a file's form opens on, once: on the way back from Create from namespace. */
   readonly openDevice = signal<{ type: string; name: string } | undefined>(undefined);
-
-  /** A connector file's device names, from its newest text, for Add device's unique name. */
-  devicesOfFile(f: GatewayFile): string[] {
-    const devices = this.configOf(f)?.['device'];
-    return Array.isArray(devices) ? devices.map((d: { name?: unknown }) => String(d?.name ?? '')) : [];
-  }
 
   /** The devices here that use the library `f`, unsent changes included: Browse opens their servers' namespace files. */
   devicesOfLibrary(f: GatewayFile): LibraryUser[] {

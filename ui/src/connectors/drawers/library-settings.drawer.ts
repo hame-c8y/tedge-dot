@@ -3,8 +3,8 @@ import { CoreModule, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
 import type { Config } from '../../generated/config-builder';
-import { extraKeys, switchLibraryProtocol } from '../../shared/form-model';
-import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormState, PROTOCOL_OPTIONS } from '../form-parts';
+import { extraKeys, withProtocol } from '../../shared/form-model';
+import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormState, type InputOption, PROTOCOL_OPTIONS } from '../form-parts';
 import { DRAWER_COLUMNS, DrawerFrameComponent, DrawerSectionComponent } from './drawer-parts';
 import { SettingsDrawer } from './editor-drawer';
 
@@ -22,12 +22,13 @@ const KNOWN_LIBRARY_KEYS = ['protocol', 'type', 'description', 'version', 'names
         <tdot-input
           [label]="'Protocol' | translate"
           kind="choice"
-          [options]="protocols"
+          [options]="protocols()"
           [value]="protocol()"
-          [placeholder]="protocol() ? undefined : ('Not set' | translate)"
-          [readonly]="protocolFixed"
-          [hint]="(protocolFixed ? 'Fixed once saved' : 'Changes every point') | translate"
-          [error]="state.error('/library/protocol')"
+          [placeholder]="protocol() ? undefined : ('Choose a protocol' | translate)"
+          [needed]="true"
+          [readonly]="protocolFixed && !lacksProtocol"
+          [hint]="lacksProtocol ? undefined : ((protocolFixed ? 'Fixed once saved' : 'Changes every point') | translate)"
+          [error]="protocol() ? state.error('/library/protocol') : ('Required' | translate)"
           [columns]="columns"
           (valueChange)="switchTo($any($event))"
         />
@@ -50,7 +51,11 @@ export class LibrarySettingsDrawerComponent extends SettingsDrawer {
   protocolFixed = false;
 
   readonly columns = DRAWER_COLUMNS;
-  readonly protocols = PROTOCOL_OPTIONS;
+  /** Every protocol, or the one a saved library's type names, when its file has none. */
+  readonly protocols = computed<readonly InputOption[]>(() => {
+    const fixed = this.lacksProtocol ? this.checkOptions?.protocol : undefined;
+    return fixed ? [PROTOCOL_OPTIONS.find(o => o.value === fixed) ?? { value: fixed, label: fixed }] : PROTOCOL_OPTIONS;
+  });
   readonly protocol = this.state.protocol;
   readonly otherKeys = computed(() => extraKeys((this.copy()['library'] ?? {}) as Config, KNOWN_LIBRARY_KEYS));
 
@@ -60,6 +65,7 @@ export class LibrarySettingsDrawerComponent extends SettingsDrawer {
     }
     const points = Array.isArray(this.copy()['point']) ? this.copy()['point'].length : 0;
     const ok =
+      this.lacksProtocol ||
       points === 0 ||
       (await this.modal
         .confirm(gettext('Switch the protocol?'), gettext('Points get new addresses. A default ID such as temperature changes with it; IDs you chose stay.'), Status.WARNING, {
@@ -67,6 +73,8 @@ export class LibrarySettingsDrawerComponent extends SettingsDrawer {
           cancel: gettext('Cancel'),
         })
         .catch(() => false));
-    this.copy.set(ok ? switchLibraryProtocol(this.copy(), protocol) : { ...this.copy() });
+    if (ok) {
+      this.copy.set(withProtocol('library', this.config, this.copy(), protocol));
+    }
   }
 }

@@ -6,13 +6,15 @@ import type { Config } from '../../generated/config-builder';
 import type { NewKinds } from '../../shared/file-changes';
 import { type PointContext, hintFor, measurementNamesInForce } from '../../shared/in-force';
 import {
-  ALARM_SEVERITIES,
   type AlarmSpec,
+  type CardKind,
   type Condition,
   type EventSpec,
+  type HeldWhen,
   VALUE_NEEDED,
   alarmDefaults,
   alarmsOf,
+  alsoText,
   conditionOps,
   eventDefaults,
   eventsOf,
@@ -24,13 +26,18 @@ import {
   parseValues,
   startCondition,
   valueKind,
+  withAlarmOp,
   withAlarms,
+  withCard,
+  withEventOp,
   withEvents,
   withMeasurement,
-  withOp,
   withParameter,
 } from '../../shared/point-meta';
+import { listText } from '../../shared/form-model';
+import { ChoiceMemories, SwitchMemory } from '../../shared/switch-memory';
 import { FormInputComponent, FormState, type InputOption } from '../form-parts';
+import { AlarmFieldsComponent } from './alarm-fields.component';
 import { KINDS } from './points-table.component';
 
 type Op = Condition['op'];
@@ -50,10 +57,14 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
  * point-meta.ts (design.md "What a point becomes in Cumulocity"). Empty fields keep the flows'
  * defaults, shown as placeholders. When offers what the point's value can meet, and an alarm or
  * event that is skipped, or never or always raised, says so. A method shows only its card.
+ *
+ * On a point that overrides a library's, the cards show what is in force and write only what
+ * differs: an empty name shows the library's, and switching off or back on says so in the file
+ * where the library says otherwise.
  */
 @Component({
   selector: 'tdot-point-cards',
-  imports: [CoreModule, FormInputComponent],
+  imports: [AlarmFieldsComponent, CoreModule, FormInputComponent],
   template: `
     @if (isMethod()) {
       <div class="card m-b-8" [class.tdot-new]="added()?.kinds?.has('method')"><div class="card-block p-8">
@@ -70,7 +81,7 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
           <div class="card m-b-8" [class.tdot-new]="added()?.kinds?.has('measurement')"><div class="card-block p-8">
             <div class="d-flex a-i-center gap-8">
               <label class="c8y-switch" [title]="measurement().available ? '' : ('Not a number or a boolean' | translate)">
-                <input type="checkbox" [checked]="measurement().on" [disabled]="readonly() || !measurement().available" (change)="setMeasurement({ on: $any($event.target).checked })" />
+                <input type="checkbox" [checked]="measurement().on" [disabled]="readonly() || !measurement().available" (change)="toggle('measurement', $any($event.target).checked)" />
                 <span></span>
                 <span><i class="m-r-4" [c8yIcon]="kinds.measurement.icon"></i>{{ 'Measurement' | translate }}</span>
               </label>
@@ -83,11 +94,11 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
             }
             @if (measurement().on) {
               <div class="row d-flex flex-wrap m-t-8">
-                <tdot-input [label]="'Type' | translate" [value]="measurement().type" [placeholder]="names().type.value" [hint]="nameHint('type')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ type: $any($event) })" />
-                <tdot-input [label]="'Fragment' | translate" [value]="measurement().fragment ?? measurement().group" [placeholder]="names().fragment.value" [hint]="nameHint('fragment')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ fragment: $any($event) })" />
-                <tdot-input [label]="'Series' | translate" [value]="measurement().series" [placeholder]="names().series.value" [hint]="nameHint('series')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ series: $any($event) })" />
+                <tdot-input [label]="'Type' | translate" [value]="ownNames().type" [placeholder]="names().type.value" [hint]="nameHint('type')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ type: $any($event) })" />
+                <tdot-input [label]="'Fragment' | translate" [value]="ownNames().fragment ?? ownNames().group" [placeholder]="names().fragment.value" [hint]="nameHint('fragment')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ fragment: $any($event) })" />
+                <tdot-input [label]="'Series' | translate" [value]="ownNames().series" [placeholder]="names().series.value" [hint]="nameHint('series')" [error]="state.error(base() + '/meta/measurement/series')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ series: $any($event) })" />
               </div>
-              @if (measurement().group !== undefined) {
+              @if (ownNames().group !== undefined) {
                 <p class="text-warning-dark small m-b-0">{{ '"group" is deprecated: set the type and fragment.' | translate }}</p>
               }
             }
@@ -99,7 +110,7 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
           <div class="card m-b-8" [class.tdot-new]="isNew('alarm', alarms())"><div class="card-block p-8">
             <div class="d-flex a-i-center gap-8">
               <label class="c8y-switch">
-                <input type="checkbox" [checked]="alarms().length > 0" [disabled]="readonly()" (change)="toggleAlarms($any($event.target).checked)" />
+                <input type="checkbox" [checked]="alarms().length > 0" [disabled]="readonly()" (change)="toggle('alarm', $any($event.target).checked)" />
                 <span></span>
                 <span><i class="m-r-4" [c8yIcon]="kinds.alarm.icon"></i>{{ 'Alarm' | translate }}</span>
               </label>
@@ -108,58 +119,40 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
               }
             </div>
             @for (a of alarms(); track $index; let i = $index) {
-              <div class="row d-flex flex-wrap m-t-8" [class.separator-top]="i > 0">
-                <tdot-input [label]="'When' | translate" kind="choice" [options]="alarmWhen(a)" [value]="a.when.op" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: withOp(a.when, $any($event)) })" />
-                @switch (a.when.op) {
-                  @case ('true') {}
-                  @case ('above') {
-                    <ng-container *ngTemplateOutlet="threshold; context: { $implicit: a, i: i }" />
-                  }
-                  @case ('below') {
-                    <ng-container *ngTemplateOutlet="threshold; context: { $implicit: a, i: i }" />
-                  }
-                  @default {
-                    <tdot-input [label]="'Values' | translate" [value]="valuesText(a.when)" [hint]="'Comma-separated' | translate" [error]="valueError(a.when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: { op: $any(a.when.op), values: parseValues($any($event) ?? '', valueKind()) } })" />
-                  }
+              <tdot-alarm-fields
+                [alarm]="a"
+                [defaults]="alarmDefault()"
+                [whenOptions]="alarmWhen(a)"
+                [when]="a.when.op"
+                [first]="i === 0"
+                [removable]="alarms().length > 1"
+                [isNew]="isNew('alarm', alarms(), a)"
+                [readonly]="readonly()"
+                [columns]="fieldColumns"
+                textColumns="col-xs-12 col-sm-8"
+                (whenChange)="setAlarmWhen(i, $any($event))"
+                (alarmChange)="setAlarm(i, $event)"
+                (remove)="removeAlarm(i)"
+              >
+                @if (a.when.op === 'above' || a.when.op === 'below') {
+                  <tdot-input [label]="'Value' | translate" kind="number" [value]="$any(a.when).value" [error]="valueError(a.when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: $any({ ...a.when, value: $event }) })" />
+                  <tdot-input [label]="'Hysteresis' | translate" kind="number" [value]="$any(a.when).hysteresis" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: $any({ ...a.when, hysteresis: $event }) })" />
+                } @else if (a.when.op !== 'true') {
+                  <tdot-input [label]="'Values' | translate" [value]="valuesText(a.when)" [hint]="'Comma-separated' | translate" [error]="valueError(a.when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: $any({ ...a.when, values: parseValues($any($event) ?? '', valueKind()) }) })" />
                 }
-                <tdot-input [label]="'Severity' | translate" kind="choice" [options]="severities" [value]="a.severity" [placeholder]="alarmDefault().severity" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { severity: $any($event) })" />
-                <tdot-input [label]="'Text' | translate" [value]="a.text" [placeholder]="alarmDefault().text" [readonly]="readonly()" columns="col-xs-12 col-sm-8" (valueChange)="setAlarm(i, { text: $any($event) })" />
-                <tdot-input [label]="'Type' | translate" [value]="a.type" [placeholder]="alarmDefault().type" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { type: $any($event) })" />
-                <ng-container *ngTemplateOutlet="note; context: { $implicit: a }" />
-                @if (alarms().length > 1) {
-                  <div class="col-xs-12">
-                    @if (isNew('alarm', alarms(), a)) {
-                      <span class="tag tag--warning m-r-8">{{ 'New' | translate }}</span>
-                    }
-                    @if (!readonly()) {
-                      <button type="button" class="btn btn-link btn-xs text-danger p-l-0" (click)="removeAlarm(i)">{{ 'Remove alarm' | translate }}</button>
-                    }
-                  </div>
-                }
-              </div>
+              </tdot-alarm-fields>
             }
             @if (alarms().length && !readonly()) {
               <button type="button" class="btn btn-link btn-xs p-l-0" (click)="addAlarm()"><i c8yIcon="plus-circle"></i> {{ 'Another alarm' | translate }}</button>
             }
           </div></div>
         </div>
-        <!-- Skipped, or never or always raised: it doesn't keep the file from being installed. -->
-        <ng-template #note let-spec>
-          @if (spec.problem ?? spec.warning; as text) {
-            <p class="col-xs-12 small text-warning-dark"><i c8yIcon="exclamation-triangle"></i> {{ text | translate }}</p>
-          }
-        </ng-template>
-        <ng-template #threshold let-a let-i="i">
-          <tdot-input [label]="'Value' | translate" kind="number" [value]="a.when.value" [error]="valueError(a.when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: { op: a.when.op, value: $any($event), hysteresis: a.when.hysteresis } })" />
-          <tdot-input [label]="'Hysteresis' | translate" kind="number" [value]="a.when.hysteresis" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setAlarm(i, { when: { op: a.when.op, value: a.when.value, hysteresis: $any($event) } })" />
-        </ng-template>
-
         <!-- Event -->
         <div [class]="events().length ? 'col-xs-12' : cardColumns">
           <div class="card m-b-8" [class.tdot-new]="isNew('event', events())"><div class="card-block p-8">
             <div class="d-flex a-i-center gap-8">
               <label class="c8y-switch">
-                <input type="checkbox" [checked]="events().length > 0" [disabled]="readonly()" (change)="toggleEvents($any($event.target).checked)" />
+                <input type="checkbox" [checked]="events().length > 0" [disabled]="readonly()" (change)="toggle('event', $any($event.target).checked)" />
                 <span></span>
                 <span><i class="m-r-4" [c8yIcon]="kinds.event.icon"></i>{{ 'Event' | translate }}</span>
               </label>
@@ -172,12 +165,16 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
                 <tdot-input [label]="'When' | translate" kind="choice" [options]="eventWhen(e)" [value]="e.when?.op ?? 'change'" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEventWhen(i, $any($event))" />
                 @if (e.when; as when) {
                   @if (when.op === 'above' || when.op === 'below') {
-                    <tdot-input [label]="'Value' | translate" kind="number" [value]="$any(when).value" [error]="valueError(when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { when: { op: $any(when.op), value: $any($event) } })" />
+                    <tdot-input [label]="'Value' | translate" kind="number" [value]="$any(when).value" [error]="valueError(when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { when: $any({ ...when, value: $any($event) }) })" />
                   } @else if (when.op !== 'true') {
-                    <tdot-input [label]="'Values' | translate" [value]="valuesText(when)" [hint]="'Comma-separated' | translate" [error]="valueError(when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { when: { op: $any(when.op), values: parseValues($any($event) ?? '', valueKind()) } })" />
+                    <tdot-input [label]="'Values' | translate" [value]="valuesText(when)" [hint]="'Comma-separated' | translate" [error]="valueError(when)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { when: $any({ ...when, values: parseValues($any($event) ?? '', valueKind()) }) })" />
+                  }
+                  <!-- A second condition of the same event, which raises as well. -->
+                  @if (alsoText(when); as text) {
+                    <p class="col-xs-12 small text-muted m-b-24">{{ text }}</p>
                   }
                 }
-                <tdot-input [label]="'Text' | translate" [value]="e.text" [placeholder]="eventDefault().text" [readonly]="readonly()" columns="col-xs-12 col-sm-8" (valueChange)="setEvent(i, { text: $any($event) })" />
+                <tdot-input [label]="'Text' | translate" [value]="e.text" [placeholder]="eventDefaults(id(), e.when).text" [readonly]="readonly()" columns="col-xs-12 col-sm-8" (valueChange)="setEvent(i, { text: $any($event) })" />
                 <tdot-input [label]="'Type' | translate" [value]="e.type" [placeholder]="eventDefault().type" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setEvent(i, { type: $any($event) })" />
                 <div [class]="fieldColumns">
                   <label class="c8y-checkbox m-t-24">
@@ -186,7 +183,10 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
                     <span>{{ 'Every sample' | translate }}</span>
                   </label>
                 </div>
-                <ng-container *ngTemplateOutlet="note; context: { $implicit: e }" />
+                <!-- Skipped, or never or always raised: it doesn't keep the file from being installed. -->
+                @if (e.problem ?? e.warning; as text) {
+                  <p class="col-xs-12 small text-warning-dark"><i c8yIcon="exclamation-triangle"></i> {{ text | translate }}</p>
+                }
                 @if (events().length > 1 && isNew('event', events(), e)) {
                   <div class="col-xs-12">
                     <span class="tag tag--warning">{{ 'New' | translate }}</span>
@@ -202,7 +202,7 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
           <div class="card m-b-8" [class.tdot-new]="added()?.kinds?.has('parameter')"><div class="card-block p-8">
             <div class="d-flex a-i-center gap-8">
               <label class="c8y-switch">
-                <input type="checkbox" [checked]="parameter().on" [disabled]="readonly()" (change)="setParameter({ on: $any($event.target).checked })" />
+                <input type="checkbox" [checked]="parameter().on" [disabled]="readonly()" (change)="toggle('parameter', $any($event.target).checked)" />
                 <span></span>
                 <span><i class="m-r-4" [c8yIcon]="kinds.parameter.icon"></i>{{ 'Parameter' | translate }}</span>
               </label>
@@ -215,10 +215,10 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
             }
             @if (parameter().on) {
               <div class="row d-flex flex-wrap m-t-8">
-                <tdot-input [label]="'Set' | translate" [value]="listText(parameter().set)" [placeholder]="sets()[0]" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ set: $any($event) })" />
-                <tdot-input [label]="'Group' | translate" [value]="listText(parameter().group)" [placeholder]="'control'" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ group: $any($event) })" />
-                <tdot-input [label]="'Key' | translate" [value]="parameter().key" [placeholder]="id()" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ key: $any($event) })" />
-                <tdot-input [label]="'Fragment' | translate" [value]="parameter().fragment" [hint]="'Instead of the set' | translate" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ fragment: $any($event) })" />
+                <tdot-input [label]="'Set' | translate" kind="list" [value]="ownOptions().set" [placeholder]="sets().join(', ')" [hint]="optionHint('set')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ set: $any($event) })" />
+                <tdot-input [label]="'Group' | translate" kind="list" [value]="ownOptions().group" [placeholder]="listText(parameter().group ?? 'control')" [hint]="optionHint('group')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ group: $any($event) })" />
+                <tdot-input [label]="'Key' | translate" [value]="ownOptions().key" [placeholder]="parameter().key ?? id()" [hint]="optionHint('key')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ key: $any($event) })" />
+                <tdot-input [label]="'Fragment' | translate" [value]="ownOptions().fragment" [placeholder]="parameter().fragment" [hint]="optionHint('fragment') ?? ('Instead of the set' | translate)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ fragment: $any($event) })" />
               </div>
             }
           </div></div>
@@ -251,9 +251,18 @@ export class PointCardsComponent {
   readonly kinds = KINDS;
   readonly cardColumns = CARD_COLUMNS;
   readonly fieldColumns = 'col-xs-12 col-sm-4';
-  readonly severities: InputOption[] = ALARM_SEVERITIES.map(s => ({ value: s, label: s }));
-  readonly withOp = withOp;
   readonly parseValues = parseValues;
+  readonly alsoText = alsoText;
+  readonly listText = listText;
+  private readonly switches: Readonly<Record<CardKind, SwitchMemory>> = {
+    measurement: new SwitchMemory(),
+    alarm: new SwitchMemory(),
+    event: new SwitchMemory(),
+    parameter: new SwitchMemory(),
+  };
+  /** What each choice of When held, for a choice back. */
+  private readonly alarmWhens = new ChoiceMemories<HeldWhen>();
+  private readonly eventWhens = new ChoiceMemories<HeldWhen>();
 
   readonly id = computed(() => String(this.point()['id'] ?? ''));
   /** What the point's value is, which decides the conditions it can meet. */
@@ -267,11 +276,14 @@ export class PointCardsComponent {
   readonly sets = computed(() => parameterSets(this.point(), this.deviceType(), this.protocol()));
   readonly alarmDefault = computed(() => alarmDefaults(this.id()));
   readonly eventDefault = computed(() => eventDefaults(this.id()));
+  readonly eventDefaults = eventDefaults;
 
-  /** The point's own table, which every card writes. */
-  private own(): Config {
-    return this.state.value(this.base()) ?? {};
-  }
+  /** The point's own table, which every card writes; an inherited point's is the library's. */
+  private readonly own = computed<Config>(() => this.state.value(this.base()) ?? {});
+  /** The names the point sets itself: the fields show the others as what applies without them. */
+  readonly ownNames = computed(() => measurementCard(this.own()));
+  readonly ownOptions = computed(() => parameterCard(this.own()));
+  private readonly library = computed(() => (this.readonly() ? undefined : this.context().libraryPoint));
 
   private write(point: Config): void {
     this.state.set(this.base(), point);
@@ -292,13 +304,21 @@ export class PointCardsComponent {
   }
 
   nameHint(key: 'type' | 'fragment' | 'series'): string | undefined {
-    const card = this.measurement();
-    return card[key] === undefined ? hintFor(this.names()[key]) : undefined;
+    return this.ownNames()[key] === undefined ? hintFor(this.names()[key]) : undefined;
   }
 
-  setMeasurement(change: { on?: boolean; type?: string; fragment?: string; series?: string }): void {
-    const card = this.measurement();
-    this.write(withMeasurement(this.own(), { on: card.on, type: card.type, fragment: card.fragment, series: card.series, group: card.group, ...change }));
+  /** Where an option of the parameter comes from that the point doesn't set itself. */
+  optionHint(key: 'set' | 'group' | 'key' | 'fragment'): string | undefined {
+    const inherited = this.ownOptions()[key] === undefined && this.parameter()[key] !== undefined;
+    return inherited ? hintFor({ value: undefined, source: 'library', library: this.context().library }) : undefined;
+  }
+
+  toggle(kind: CardKind, on: boolean): void {
+    this.write(withCard(this.own(), kind, on, this.library(), this.switches[kind]));
+  }
+
+  setMeasurement(change: { type?: string; fragment?: string; series?: string }): void {
+    this.write(withMeasurement(this.own(), { ...this.ownNames(), on: true, ...change }, this.library()));
   }
 
   /** The conditions an alarm can have, with the one it has. */
@@ -315,44 +335,38 @@ export class PointCardsComponent {
     return !this.readonly() && needsValue(when) ? VALUE_NEEDED : undefined;
   }
 
-  toggleAlarms(on: boolean): void {
-    this.write(withAlarms(this.own(), on ? [{ when: startCondition(this.valueKind()) }] : []));
+  setAlarm(i: number, change: Partial<AlarmSpec>): void {
+    this.write(withAlarms(this.own(), this.alarms().map((a, j) => (j === i ? { ...a, ...change } : a)), this.library()));
   }
 
-  setAlarm(i: number, change: Partial<AlarmSpec>): void {
-    this.write(withAlarms(this.own(), this.alarms().map((a, j) => (j === i ? { ...a, ...change } : a))));
+  setAlarmWhen(i: number, op: Op | undefined): void {
+    if (op) {
+      this.write(withAlarms(this.own(), this.alarms().map((a, j) => (j === i ? withAlarmOp(a, op, this.alarmWhens.at(i)) : a)), this.library()));
+    }
   }
 
   addAlarm(): void {
-    this.write(withAlarms(this.own(), [...this.alarms(), { when: startCondition(this.valueKind()) }]));
+    this.write(withAlarms(this.own(), [...this.alarms(), { when: startCondition(this.valueKind()) }], this.library()));
   }
 
   removeAlarm(i: number): void {
-    this.write(withAlarms(this.own(), this.alarms().filter((_, j) => j !== i)));
-  }
-
-  toggleEvents(on: boolean): void {
-    this.write(withEvents(this.own(), on ? [{}] : []));
+    this.alarmWhens.remove(i);
+    this.write(withAlarms(this.own(), this.alarms().filter((_, j) => j !== i), this.library()));
   }
 
   setEvent(i: number, change: Partial<EventSpec>): void {
-    this.write(withEvents(this.own(), this.events().map((e, j) => (j === i ? { ...e, ...change } : e))));
+    this.write(withEvents(this.own(), this.events().map((e, j) => (j === i ? { ...e, ...change } : e)), this.library()));
   }
 
-  setEventWhen(i: number, op: string | undefined): void {
-    this.setEvent(i, { when: !op || op === 'change' ? undefined : withOp(this.events()[i].when, op as Op) });
+  setEventWhen(i: number, op: Op | 'change' | undefined): void {
+    this.write(withEvents(this.own(), this.events().map((e, j) => (j === i ? withEventOp(e, op ?? 'change', this.eventWhens.at(i)) : e)), this.library()));
   }
 
-  setParameter(change: { on?: boolean; set?: string; group?: string; key?: string; fragment?: string }): void {
-    const card = this.parameter();
-    this.write(withParameter(this.own(), { on: card.on, set: card.set, group: card.group, key: card.key, fragment: card.fragment, ...change }));
+  setParameter(change: { set?: string | string[]; group?: string | string[]; key?: string; fragment?: string }): void {
+    this.write(withParameter(this.own(), { ...this.ownOptions(), on: true, ...change }, this.library()));
   }
 
   valuesText(when: Condition): string {
     return 'values' in when ? when.values.join(', ') : '';
-  }
-
-  listText(value: string | string[] | undefined): string | undefined {
-    return Array.isArray(value) ? value.join(', ') : value;
   }
 }

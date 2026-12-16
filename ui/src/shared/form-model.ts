@@ -278,6 +278,17 @@ export function switchLibraryProtocol(library: Config, protocol: string): Config
   };
 }
 
+/**
+ * The copy of a file after a protocol was chosen. A `file` that has none gets only the key: its
+ * addresses are those of the protocol it lacks, so there is nothing to switch.
+ */
+export function withProtocol(kind: 'connector' | 'library', file: Config, copy: Config, protocol: string): Config {
+  if (!file[kind]?.protocol) {
+    return setAt(copy, `/${kind}/protocol`, protocol);
+  }
+  return kind === 'library' ? switchLibraryProtocol(copy, protocol) : switchProtocol(copy, protocol);
+}
+
 export function removeDevice(config: Config, d: number): Config {
   return withList(config, 'device', devicesOf(config).filter((_, i) => i !== d));
 }

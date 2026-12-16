@@ -1,21 +1,19 @@
 /**
  * Add device (spec "Adding a device" and "Points for a new device", design "Add device"): the
- * [[device]] table the drawer's steps Connect, Points and Review build, the check of its name, the
- * files it can go to, and Save as library.
+ * [[device]] table the drawer's steps Connect, Points and Review build, the check of its name, and
+ * Save as library.
  *
  * A device name is the device's MQTT topic level, `te/device/<name>` (contract §3.1), so it holds
  * no `/`, `+` or `#`, and it is unique in its connector file, a disabled device's included
  * (contract §3.3). A library name follows naming.ts, as Add file names a library; the device
  * references it by name in `points_from` (contract §3.4) and the library holds only `[library]`
- * and its points. A new file is the config builder's template (`newConfig`) with the device in
- * place of the template's.
+ * and its points.
  *
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
-import { newConfig, type Config, type ProtocolId } from '../generated/config-builder';
-import { type ManagedFile, isValidConnectorName, isValidName, libraryFile, normalizeName } from './naming';
+import type { Config } from '../generated/config-builder';
+import { type ManagedFile, isValidName, libraryFile, normalizeName } from './naming';
 import { LIST_PROTOCOLS } from './point-list';
-import { serviceNameOf } from './service-name';
 
 /** Where new points come from. */
 export type PointSource = 'server' | 'library' | 'list';
@@ -43,14 +41,13 @@ const NOT_IN_A_NAME = /[/+#]/;
 /** The longest file name naming.ts allows. */
 const MAX_NAME = 100;
 
-const devicesOf = (config: Config | undefined): Config[] => (Array.isArray(config?.['device']) ? config['device'] : []);
+const devicesOf = (config: Config): Config[] => (Array.isArray(config['device']) ? config['device'] : []);
 
 /**
- * "Name needed", "The file has a device of that name" (`config` is the target file, undefined
- * for a new one), or the character the name can't have. Surrounding spaces don't count, as
- * `deviceTable` drops them.
+ * "Name needed", "The file has a device of that name", or the character the name can't have.
+ * Surrounding spaces don't count, as `deviceTable` drops them.
  */
-export function deviceNameProblem(config: Config | undefined, name: string): string | undefined {
+export function deviceNameProblem(config: Config, name: string): string | undefined {
   const trimmed = name.trim();
   if (!trimmed) {
     return 'Name needed';
@@ -93,39 +90,6 @@ export function deviceTable(draft: NewDeviceDraft): Config {
 /** The config with the device appended (a new last device). */
 export function withNewDevice(config: Config, device: Config): Config {
   return { ...config, device: [...devicesOf(config), structuredClone(device)] };
-}
-
-export type TargetKind = 'open' | 'file' | 'new';
-
-export interface AddTarget {
-  kind: TargetKind;
-  /** file name without .toml, for open and file */
-  name?: string;
-}
-
-/**
- * On the tab: the open file when it has the protocol, the gateway's other connector files of the
- * protocol (in the order given, once each), a new file. Under Management: the open file only.
- */
-export function targetsFor(
-  host: 'tab' | 'management',
-  protocol: string,
-  open: { name: string; protocol: string | undefined },
-  gatewayFiles: readonly { name: string; protocol: string | undefined }[]
-): AddTarget[] {
-  if (host === 'management') {
-    return [{ kind: 'open', name: open.name }];
-  }
-  const targets: AddTarget[] = open.protocol === protocol ? [{ kind: 'open', name: open.name }] : [];
-  const listed = new Set([open.name]);
-  for (const file of gatewayFiles) {
-    if (file.protocol === protocol && !listed.has(file.name)) {
-      listed.add(file.name);
-      targets.push({ kind: 'file', name: file.name });
-    }
-  }
-  targets.push({ kind: 'new' });
-  return targets;
 }
 
 /**
@@ -178,17 +142,4 @@ export function libraryNameProblem(name: string, taken: readonly string[]): stri
       : 'Letters, digits, ".", "_" and "-", starting with a letter or digit';
   }
   return taken.includes(normalized) ? 'A point library has that name' : undefined;
-}
-
-/**
- * A new connector file of the protocol holding only the device (newConfig without its template
- * device). With the new file's name, the service name follows it (`tedge-dot-<name>`), as Add
- * file names a new file's service.
- */
-export function newFileWith(protocol: string, device: Config, fileName?: string): Config {
-  const config = newConfig(protocol as ProtocolId);
-  const name = fileName === undefined ? undefined : normalizeName(fileName);
-  const connector =
-    name && isValidConnectorName(name) ? { ...config['connector'], service_name: serviceNameOf(name) } : config['connector'];
-  return { ...config, connector, device: [structuredClone(device)] };
 }

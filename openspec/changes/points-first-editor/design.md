@@ -43,7 +43,8 @@ document; pasting points into a device that exists; changing several points at o
 deleting them; reading data on the gateway; a staged rollout behind a switch; any change on the
 gateway. Testing an OPC UA endpoint from the gateway and scanning a device before it is installed
 need new operations there, so they come in a later change with their parts of the editor; the
-user decided this on 14 December 2026.
+user decided this on 14 December 2026. Removing a declared file or its entry in the
+gateway's list is out of scope, decided on 16 December 2026.
 
 ## Decisions
 
@@ -170,7 +171,7 @@ need goes into plain modules, each with Jest tests:
 | `point-list.ts` | Parsing pasted or uploaded lists, Modbus register numbers, row checks, Export and the template |
 | `suggest.ts` | The rules that suggest what a point from a scan or a list becomes |
 | `last-values.ts` | The requests for a device's last values, matching them to points, realtime updates |
-| `add-device.ts` | The device table built from the three steps, target choices, Save as library |
+| `add-device.ts` | The device table built from the three steps, the check of its name, Save as library |
 | `layout.ts` | Whether Last value fits the table's width, and the width from which the device list shows |
 | `file-changes.ts` | The changes between two versions of a file by device and point, in a few words each, and their number |
 
@@ -178,9 +179,9 @@ The tab shows one file after another in the same form, and a row, like the shown
 its position. Without the file in it, `deviceKey` was the same for two files with as many devices,
 and a selection went on to another file's points, ready for Delete. The pane therefore passes the
 file's type, and with another one the form starts over. The form itself stays, so that the child
-devices it looked up for last values need no second request. Add device on another file names the
-device to open; the form reports when it shows it, and the pane drops the name, or every later edit
-would open that device again.
+devices it looked up for last values need no second request. The way back from Create from namespace
+names the device to open; the form reports when it shows it, and the pane drops the name, or every
+later edit would open that device again.
 
 ### Writes keep the file's layout
 
@@ -235,12 +236,128 @@ would read as no condition the form knows. Values typed into Equals get the type
 has, as `"1"` never equals 1.
 
 `conditionFindings` in `point-meta.ts` gives a missing value as a problem and a condition that never
-or always holds as a warning. A warning doesn't block, since files with such an alarm are on
-gateways today and everything else in them must stay installable. Only conditions the file itself
-declares count: an alarm of a library is fixed in the library. `checkFile` reads a point that
-patches a library's as the device gets it, for the type of its value. What was already a `problem`
-of an alarm in the model, such as a severity that isn't valid, shows at its card only, as the flows'
-README covers it and the file's other checks don't.
+or always holds as a warning. For an event the second means the same as the first: the flow takes
+the first reading as the baseline and raises an event when the condition starts to hold, so without
+`every = true` one that always holds is never raised. A warning doesn't block, since files with such
+an alarm are on gateways today and everything else in them must stay installable. Only conditions
+the file itself declares count: an alarm of a library is fixed in the library. `checkFile` reads a
+point that patches a library's as the device gets it, for the type of its value. What was already a
+`problem` of an alarm in the model, such as a severity that isn't valid, shows at its card only, as
+the flows' README covers it and the file's other checks don't.
+
+**Points that override a library's.** A device's point with the id of a library's is merged over it:
+`meta`, `transform`, `report` and `grouping` key by key, everything else as a whole. The cards first
+wrote the device's table as if it stood alone. There a removed key means "take the library's", so a
+switch did nothing, and one changed name copied the library's other names into the device.
+
+Each writer in `point-meta.ts` now gets the library's point and writes against it. Off is `false`,
+also for alarm and event: an empty list would turn the flows off as well, but `publishes_sample` in
+`measure.rs` takes only `false` as off, and grouped output would go on sending samples. An alarm or
+event is written as a table with the differences if merging it gives exactly what the card shows. A
+list comes second, since the connectors read `every` of an event only from a table. `SwitchMemory`
+keeps what each position of a switch held, so that switching back gives the first text; where the
+library already gives the result, nothing is written.
+
+A name or option of the library can be replaced but not taken out: the merge has no word for "not
+set". An alarm or event can, as the list replaces it.
+
+*Enabled* and *Publish samples* had a fixed default, so a point the library disables showed On and
+couldn't be switched on. Their default is now what applies without the key. The other fields show
+the library's value as the placeholder, from `libraryValue` in `in-force.ts`.
+
+A parameter set can also be a plain name, `parameter = "setx"`. A table of the point hides it as a
+whole, so another option has to take the name along, but only where it was in force. With a table
+that had no set, the next edit of Group would otherwise have brought the library's set back.
+
+**The address of an override.** An address is one of the keys the merge replaces as a whole. Typing
+an index on an override wrote `address = { index = 2 }`, the library's node ID was gone, and
+tedge-dot refused the file. `override-address.ts` now starts the point's own address from the
+library's, and takes it out again when it says nothing the library's doesn't. An emptied field means
+"as in the library", as everywhere on an override. Where the rest of the address stays the point's
+own, the library's value is written there again, as tedge-dot takes the address as a whole. It isn't
+while another way names the point, also one typed only in part, nor in an address the file had
+without that field. An override that leaves out a field the library has, such as its index, is
+therefore written in the TOML view. The keys of another way to name the point stay behind: `node_id`
+would win over a typed `identifier`, and AVEVA PI takes only one of its three.
+
+The two addresses can be numbered differently. A library's node IDs count in `[library] namespaces`,
+the point's own in the device's table, so they are translated, and the device's table gets what it
+lacks. Without a table, the device's own points have the server's numbers, which the editor doesn't
+know. The device then gets the library's table, as long as no other point of it depends on the
+server's numbers. Otherwise the ID is taken as it is, and the connector logs its warning about such
+points. A namespace that only this address needed goes with it.
+
+A typed text can pass the library's value on its way to another one, and the key then leaves the
+file in the middle of the word. So a field keeps what is typed until it is left.
+
+**The rest of a condition.** `when` can hold two limits, and either raises the alarm. The card shows
+one comparison and names the second below it. It kept only what it showed, so an edit of the limit
+dropped the other one. Now the rest stays, and choosing the comparison of the second limit takes its
+value over. That alone would lose the first limit for good when someone only looks at the other
+choice, so `ChoiceMemory` keeps the condition of each choice of When, as `SwitchMemory` does for a
+switch. It forgets them once the condition is edited: what was typed last then goes on into the next
+choice. The memory belongs to the open drawer.
+
+### Alarm on the connection
+
+`flows/ot-alarm` raises an alarm from a device's link status when the device's `meta.alarm` declares
+one. It is the table of a point's alarm with other defaults, and the status is a text with three
+values. So `connection-alarm.ts` builds on the functions for a point's alarm, and
+`alarm-fields.component.ts` holds the fields of both: the point's card gives it the conditions for
+the value and projects the limit, Device settings give it three choices for the status. *Raise
+after* and *Repeat after* show only there: a point's alarm can have them too, but the card names them
+under Also set, as before.
+
+On writes `alarm = {}`. `true` would read better, but the flow skips anything that isn't a table. A
+test runs the flow's own `main.js` with the empty table and with each entry the editor calls not
+valid. The flow's durations need a unit, unlike the connectors', so they have a check of their own.
+A condition of its own, such as two statuses, is one more choice of When and stays one after another
+is chosen, with the same memory.
+
+A type that a point's alarm uses too is a warning without a winner: the flow keeps the one it sees
+first, which depends on what arrives first. tedge-dot 0.1.0 is the last release without the flow's
+part, so `versionWarnings` says so for it and older ones. The package's revision doesn't count.
+
+### Measurement series of a device
+
+Device settings offered *Point separator* for a device, which the schema and tedge-dot know only for
+`[connector]`, so the field broke the file. `field-types.spec.ts` skipped a path the schema doesn't
+know; now each path of the device's, the connector's, the library's and the point's drawer has to be
+a key there. The place holds *Measurement series*, which a device can have.
+
+One series for a device with several measurements makes them overwrite each other, so
+`series-check.ts` makes the second half of `check_resolved` in `measure.rs`. tedge-dot refuses the
+file when one of the two points is aggregated and otherwise says nothing. The editor makes the first
+a problem and the second a warning. It stands at the table that gives the second point its series.
+500 generated files gave the same answer as tedge-dot 0.1.0: of 150 refused ones, the editor refused
+all, and of 350 accepted ones none.
+
+### Incomplete addresses
+
+The schema asks for an address but not for what is in it, and one incomplete address makes
+tedge-dot refuse the whole file. `address-check.ts` has the keys each protocol needs, read from the
+address parsers of both connectors. They are in the editor and not in the site's `protocols.json`:
+its form shapes have no room for "one of these", and only the editor knows the point in the end,
+with its library.
+
+Both connectors drop a point or device with `enabled = false` before they read its address, so it
+isn't checked. An address of a library shows at the point that patches it, whose fields can complete
+it. The C connector takes an empty `node_id`, which no server has, and the Rust one refuses it, so
+the editor does too. An empty `identifier` is a valid one for both. A point without any address
+needs the same keys as one with half of it, so the problem stands at those fields too, in place of
+the schema's, which names the address as a whole. The drawer has no field for that. It has none for
+a method's IDs either, which Browse gives, so a method without an address keeps the one message,
+which the drawer shows as *Address: is required*.
+
+Of 3,080 generated files with addresses of all seven protocols, with and without libraries, the
+editor and tedge-dot 0.1.0 (the C build) agree on 3,068. The other 12 are nine empty node IDs and
+three points that are switched off, whose keys the schema checks all the same.
+
+### Order of the checks
+
+The checks of several levels report a place once. They took the first finding, so a warning from one
+device could hide the problem from the next, and Install was enabled for a file tedge-dot refuses.
+`findings.ts` collects them for all these checks: a problem takes the place of a warning.
 
 ### Data reporting
 
@@ -528,8 +645,11 @@ doesn't grow while a user works on one alarm, and three points changed are three
 - Devices match by name, then by address. Points match by id, then by address, as
   `measurement-changes.ts` matches them; a renamed one says what its name was.
 - The words come from what the form shows: Alarm bearingHot added, with its condition and severity;
-  Unit °C, was K; Cyclic read every 2 s. A key the form has no field for shows its name. A password,
-  token or community shows as changed, without a value, as the Changes view masks it.
+  Unit °C, was K; Cyclic read every 2 s. An override has the words of one, Alarm off or Alarm:
+  severity minor. The libraries tell which points are overrides; while one isn't known, a point
+  without an address is taken for one, as every other point needs it. A key the form has no field
+  for shows its name. A password, token or community shows as changed, without a value, as the
+  Changes view masks it.
 - When the configs are equal but the text isn't, the one entry says Comments or layout. When a
   version can't be parsed, such as during an edit in the TOML view, the one entry says so. A comment
   changed next to other changes has no entry; the full diff is under Changes.
@@ -598,11 +718,11 @@ plugin shows.
 
 ### Values read from the file, not from its text
 
-The protocol of a file decides its icon, its checks and the files Add device offers. A search for
+The protocol of a file decides its icon, its checks and what Add device asks for. A search for
 `protocol = ` also found a comment or a device's key, so `connectorProtocol` reads
-`[connector].protocol` from the parsed file. A file that doesn't parse keeps its icon and its place
-in Add device: there, the line inside its `[connector]` table counts, and nothing outside it.
-Whether an uploaded file is a library or a connector file is decided in the same way.
+`[connector].protocol` from the parsed file. A file that doesn't parse keeps its icon: there, the
+line inside its `[connector]` table counts, and nothing outside it. Whether an uploaded file is a
+library or a connector file is decided in the same way.
 
 Scan times come with and without milliseconds or a time zone offset, which sort wrong as text. The
 newest scan is found by the parsed time (`timeOf`), with a missing or unreadable time last.
@@ -658,11 +778,21 @@ and the footer names their number beside Install and leads to them.
 
 ### Settings choices
 
-The protocol switch in Connector settings asks for confirmation and uses `switchProtocol`, as
-today. Sign-in and transport are choices whose fields replace each other. On Apply, the keys of the
-choices not taken are removed: Anonymous removes `user`, `password`, `password_file`,
-`user_certificate` and `user_private_key`; a Modbus transport removes the other transport's keys.
-Device settings show the password as a password field; the secret mask of the TOML view stays.
+The protocol switch in Connector settings asks for confirmation and uses `switchProtocol`, as today.
+Sign-in and transport are choices whose fields replace each other. On Apply, the keys of the choices
+not taken are removed: Anonymous removes `user`, `password`, `password_file`, `user_certificate` and
+`user_private_key`; a Modbus transport removes the other transport's keys. Device settings show the
+password as a password field; the secret mask of the TOML view stays.
+
+In a file without a protocol, the list showed Modbus, its first option, and choosing Modbus changed
+nothing. Now it shows Choose a protocol, which can't be chosen itself, and says Required. The
+protocol chosen is written without a question and changes nothing else: the file's addresses are
+those of the protocol it lacks, and replacing them by a template would lose them. Whether the file
+has a protocol is asked of the file the drawer opened with, so another choice before Apply replaces
+nothing either. Library settings do the same, for a saved library as well: its protocol is fixed, so
+when its file has none, the list offers the one its type names and no other. A protocol the form
+doesn't know stands in both lists by its own name, and choosing another one switches as usual. After
+Cancel in the question, the list kept the refused choice; now it shows the file's protocol again.
 
 The security is one field for two keys, so it shows the errors of both, the policy's first
 (`pairError`). A deprecated pair also needs `allow_deprecated_security`. Device settings have that
@@ -715,16 +845,23 @@ the cards, also where the table is too narrow for Last value.
 
 ### Add device
 
-Connect asks for the protocol in a dropdown with all of them, the preview ones marked, as Connector
-settings, Library settings and Add file do; the buttons of the first build hid some behind More.
+A device goes into the open file, with that file's protocol. The first builds asked for the protocol
+and the file, so that a device could also go to another file of the gateway or to a new one. That
+made the protocol look like a setting of the device. It is set once per file, though, in
+`[connector]`, and picking another one sent the device to another file without saying so. Since 16
+December 2026, by the user's decision, both fields are gone: another protocol or a new file starts
+with Add file. The protocol stands as text at the Connection heading, since it decides the fields.
+
+A file without a protocol was taken for OPC UA. Now Connect shows No protocol there, as the form of
+a point library does, and for a protocol the form doesn't know its name as the file has it. In place
+of the fields, Connect and Device settings send the user to Connector settings for the protocol. For
+one the form doesn't know, both name the TOML view instead. Next stays disabled in both, as the form
+can't write an address. A protocol the form doesn't know is valid in a file, so it isn't an error; a
+missing one is, and the file's problems name it.
 
 The drawer holds Cumulocity's stepper (`C8yStepper`) with the steps Connect, Points and Review, with
 Back, Next and Add in its footer. Its draft lives in the drawer until Add. Connect reuses the fields
-of Device settings' Connection section. The targets are the open file when it has the protocol, on
-the tab the gateway's other connector files of the protocol and a new file, which goes through Add
-file's naming. Add on another file opens that file in the pane with the device as its draft; Add on
-a new file creates the draft file first. Under Management, the protocol is the file's and the target
-is the open file.
+of Device settings' Connection section. Review names the file once more.
 
 Points are optional. The first build needed at least one, so a device of AVEVA PI, which has no
 packaged library, no list and no server to browse, could not be added at all; the same holds for a

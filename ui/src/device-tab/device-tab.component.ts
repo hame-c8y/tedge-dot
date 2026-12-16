@@ -6,16 +6,12 @@ import { AlertService, CoreModule } from '@c8y/ngx-components';
 import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
-import type { DeviceForFile } from '../connectors/connector-form.component';
 import { EditorDrawersService } from '../connectors/drawers/editor-drawer';
-import { emitToml, parseToml, type Config } from '../generated/config-builder';
 import { NamespacesCardComponent } from '../namespaces/namespaces-card.component';
-import { newFileWith, withNewDevice } from '../shared/add-device';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import type { GatewayFile } from '../shared/gateway-files';
-import { type ManagedFile, connectorFile } from '../shared/naming';
+import type { ManagedFile } from '../shared/naming';
 import { PendingFileService } from '../shared/pending-file.service';
-import { writeKeepingLayout } from '../shared/toml-write';
 import { AddFileComponent, type EntrySource } from './add-file.component';
 import { FilePaneComponent } from './file-pane.component';
 import { GatewayFilesService } from './gateway-files.service';
@@ -100,7 +96,6 @@ const OWN_ADDRESS = 'tdot-own-address';
               [file]="f"
               [handedNote]="notes()[f.file.type]"
               (removed)="selected.set(undefined)"
-              (deviceForFile)="addDeviceTo($event)"
             />
           } @else if (files.loaded() && files.files().length) {
             <c8y-ui-empty-state [icon]="'file-text'" [title]="'No file selected' | translate" [horizontal]="true"></c8y-ui-empty-state>
@@ -283,46 +278,6 @@ export class DeviceTabComponent implements OnInit {
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });
-  }
-
-  /**
-   * Add device on another connector file of the gateway: that file opens with the device in its
-   * draft, at the end; on a new file: the file is created as a draft holding only the device.
-   * Nothing goes to the gateway until Install.
-   */
-  async addDeviceTo(result: DeviceForFile): Promise<void> {
-    const name = String(result.device['name'] ?? '');
-    const now = new Date().toISOString();
-    if (result.target.kind === 'new' && result.fileName) {
-      const file = connectorFile(result.fileName);
-      const text = emitToml(newFileWith(result.protocol, result.device, result.fileName));
-      this.files.saveDraft(file.type, { text, base: '', started: now, kind: 'connector', isNew: true });
-      this.files.openDevice.set({ type: file.type, name });
-      this.open(file.type);
-      return;
-    }
-    const f = this.files.files().find(g => g.file.kind === 'connector' && g.file.name === result.target.name);
-    if (!f) {
-      return;
-    }
-    const gatewayText = f.source ? await this.files.loadText(f.source) : undefined;
-    const base = f.draft?.base ?? gatewayText;
-    const text = f.draft?.text ?? base;
-    let config: Config | undefined;
-    try {
-      config = text === undefined ? undefined : parseToml(text);
-    } catch {
-      config = undefined;
-    }
-    if (text === undefined || base === undefined || !config) {
-      this.alert.danger(`${f.file.name}.toml cannot be read, so ${name} was not added to it.`);
-      return;
-    }
-    const next = withNewDevice(config, result.device);
-    const written = writeKeepingLayout(text, next) ?? emitToml(next);
-    this.files.saveDraft(f.file.type, { ...(f.draft ?? { base, started: now, kind: 'connector' }), text: written });
-    this.files.openDevice.set({ type: f.file.type, name });
-    this.open(f.file.type);
   }
 
   protocolOf(f: GatewayFile): string | undefined {

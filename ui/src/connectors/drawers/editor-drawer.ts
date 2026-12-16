@@ -129,6 +129,11 @@ export abstract class SettingsDrawer extends EditorDrawer<Config> implements OnI
     this.copy.set(structuredClone(this.config));
   }
 
+  /** Whether the file has no protocol: one that is chosen replaces nothing then (`withProtocol`). */
+  get lacksProtocol(): boolean {
+    return !this.config[this.kind]?.protocol;
+  }
+
   /** The copy after the field at `path` was set, with what follows from it. */
   protected adjusted(next: Config, path: string): Config {
     return linkSecurity(next, path);

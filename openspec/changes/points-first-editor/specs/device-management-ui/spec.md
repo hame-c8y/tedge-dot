@@ -1,5 +1,35 @@
 ## MODIFIED Requirements
 
+### Requirement: Upload a connector file
+The OT connectors page SHALL add an existing `.toml` file to the repository, one file per upload.
+The file SHALL be checked with the checks the editor makes before saving, those on settings of
+several levels included, and SHALL become an entry whose file name is the uploaded name without
+`.toml`. A valid file SHALL be added with an optional device type. A file with a problem, or a file
+name the connector directory cannot hold, SHALL NOT be added, and SHALL be openable in the editor as
+a new entry. A warning SHALL not keep a file from being added. A point library SHALL be checked as a
+library and added as a library entry. Another TOML file without `[connector]` or `[library]` SHALL
+be refused with its reason.
+
+#### Scenario: Valid file
+- **WHEN** a user uploads `line-3.toml`, a valid connector file
+- **THEN** the repository holds an entry of type `tedge-dot-line-3` whose binary is that file
+
+#### Scenario: File with a problem
+- **WHEN** a user uploads `pump.toml` with `log_level = "loud"`
+- **THEN** the dialog names the problem, does not add the file, and offers to open it in the editor
+
+#### Scenario: Problem over two levels
+- **WHEN** a user uploads `pump.toml` with `by = "sample"` in the connector's grouping and no duration at any level
+- **THEN** the dialog names the problem and does not add the file
+
+#### Scenario: File with a warning
+- **WHEN** a user uploads a file with an alarm that can never be raised
+- **THEN** the file is added
+
+#### Scenario: Point library
+- **WHEN** a user uploads `acme-meter.toml`, a valid Modbus point library
+- **THEN** the repository holds a library entry of type `tedge-dot-points.modbus.acme-meter`
+
 ### Requirement: Form view
 The editor SHALL offer a form view and a TOML view of the same content. The form view of a connector
 file SHALL show the file's devices and, for the selected device, a table of its points, each of
@@ -202,21 +232,23 @@ differs and one for the device's settings; and one for the settings of the file 
 that isn't on the gateway yet, and content that differs in none of them, such as in a comment only,
 or that cannot be read, SHALL be one entry. On a screen narrower than 360 pixels, where the view's
 buttons have no room for it, the Changes button MAY leave the number to the button beside Install.
-The popover SHALL not show a secret's value. The points the popover lists SHALL be the ones the
-points table marks as changed, and the kinds it lists as added SHALL carry New in the point's
-drawer, until they are installed or discarded. The points of an added device or a new file SHALL
-carry neither, as the device or the file is the change. While problems of a changed file keep
-Install disabled, the pane SHALL show their number beside Install, and a click on it SHALL lead to
-them. A service name another file of the gateway uses SHALL be named above the file's content, with
-the offer of "Checks against the gateway". The pane's menu SHALL offer Replace with repository
-entry, Replace with uploaded file, Save to repository for users who can add repository entries, and
-Download. Replace with repository entry SHALL open a dialog that lists the repository entries of the
-file's type for the gateway's device type or none, newest first, with a search by name, loading more
-as the list scrolls so that any number of entries works, and that shows how a picked entry differs
-from the pane's content before Replace loads it. Loaded content SHALL be a change like any other.
-The pane SHALL name where the content came from: the entry or uploaded file a change was loaded
-from, or else the repository entry whose binary the gateway's `c8y_Configuration_<type>` links to.
-Points added from a namespace scan SHALL return to the tab as a change to the file.
+The popover SHALL not show a secret's value. For a point that overrides a library's, also with an
+address of its own, it SHALL say what the override sets, such as Alarm off. The points the popover
+lists SHALL be the ones the points table marks as changed, and the kinds it lists as added SHALL
+carry New in the point's drawer, until they are installed or discarded. The points of an added
+device or a new file SHALL carry neither, as the device or the file is the change. While problems of
+a changed file keep Install disabled, the pane SHALL show their number beside Install, and a click
+on it SHALL lead to them. A service name another file of the gateway uses SHALL be named above the
+file's content, with the offer of "Checks against the gateway". The pane's menu SHALL offer Replace
+with repository entry, Replace with uploaded file, Save to repository for users who can add
+repository entries, and Download. Replace with repository entry SHALL open a dialog that lists the
+repository entries of the file's type for the gateway's device type or none, newest first, with a
+search by name, loading more as the list scrolls so that any number of entries works, and that shows
+how a picked entry differs from the pane's content before Replace loads it. Loaded content SHALL be
+a change like any other. The pane SHALL name where the content came from: the entry or uploaded file
+a change was loaded from, or else the repository entry whose binary the gateway's
+`c8y_Configuration_<type>` links to. Points added from a namespace scan SHALL return to the tab as a
+change to the file.
 
 The page's address SHALL name the file the pane shows, so that a reload opens it again, without an
 entry in the browser's history for each file. When the address changes to another file while the tab
@@ -875,7 +907,9 @@ When no node matches the search or a filter, the tree SHALL say No node matches.
 ### Requirement: What a point becomes in Cumulocity
 The In Cumulocity section of a point's drawer SHALL show the kinds that apply to the point as cards
 and SHALL write the point's `meta` as the flows read it (`flows/README.md`), changing only the keys
-a card sets and keeping the other keys of `meta`:
+a card sets and keeping the other keys of `meta`. For a point that overrides a library's, the cards
+SHALL start from what the point has in the end and write against the library's point, as "Override
+of a library's point" describes:
 - **Measurement** SHALL be on unless `meta.measurement = false` or the point's value, after its
   map, is a text, which the flows don't send as a measurement and the card SHALL say so. It SHALL
   offer the type, fragment and series, with the names in force as placeholders, resolved as
@@ -885,29 +919,37 @@ a card sets and keeping the other keys of `meta`:
 - **Alarm** SHALL offer one card per alarm the point declares, and a way to add one, each with the
   condition, its limit or values, the hysteresis for above and below, the severity, the text, and
   under Advanced the type, with the flows' defaults as placeholders: major, `{point} is {value}` and
-  `<point>_alarm`.
+  `<point>_alarm`. A second limit the condition has SHALL show below it, such as Also below 10.
 - **Event** SHALL offer one card per event the point declares, and a way to add one, each with when
   it is raised (on every change, with which a new one starts, when a condition starts to hold, or
   for every reading), the text, and under Advanced the type, with the flows' defaults as
-  placeholders.
-- **Parameter** SHALL be on by default for a point whose access lets the connector write it, and
-  off for a read-only one, as contract §5.2 has it. Switching it off for a writable point SHALL
-  write `parameter = false`, and switching it on for a read-only point `parameter = true`, with a
-  note that Cumulocity shows its value read-only. It SHALL show the parameter set and key the point
-  updates, or its fragment, with the names in force as placeholders.
+  placeholders: `<point>_event`, and the text `{point} changed to {value}`, or `{point} is {value}`
+  with a condition.
+- **Parameter** SHALL be on by default for a point whose access lets the connector write it, and off
+  for a read-only one, as contract §5.2 has it. Switching it off for a writable point SHALL write
+  `parameter = false`, and switching it on for a read-only point `parameter = true`, with a note
+  that Cumulocity shows its value read-only. It SHALL show the parameter set and key the point
+  updates, or its fragment, with the names in force as placeholders. The set and the group SHALL
+  take several names, separated by commas, written as a list; one name SHALL stay text.
 - **Method** SHALL show for a `call_method` point, instead of the other cards, and SHALL say that
   Cumulocity calls it with a `c8y_CallMethod` operation.
 
 An alarm or event SHALL offer the conditions the point's value, after its map, can meet: while true,
 equals and not equals for a boolean; above, below, equals and not equals for a number; equals and
-not equals for a text; and all of them when the value's type isn't known. A condition the file has
-SHALL show in any case. A new alarm SHALL start with the first of these, without a limit or value. A
-missing limit or value SHALL be a problem at its field, Value needed, which keeps Install and Save
-disabled as any other. A condition that can never hold for the value's type, such as while true for
-a number, or that always holds SHALL be a warning at its card and among the file's warnings, such as
-Never raised: the value is a number, and SHALL not keep the file from being installed. A card SHALL
-also say why the flows skip its alarm or event: a type or a severity that isn't valid, or a type
-another one of the point has.
+not equals for a text; and all of them when the value's type isn't known. Another limit or value
+SHALL keep the rest of the condition, such as a second limit, the hysteresis and keys the editor
+doesn't know. Another comparison SHALL take out the former one's limit or values, and take the limit
+the rest has for it. Going back to a former choice of When SHALL give its condition back while
+nothing of the condition was edited in between, for an alarm and for an event. A condition the file
+has SHALL show in any case. A new alarm SHALL start with the first of these, without a limit or
+value. A missing limit or value SHALL be a problem at its field, Value needed, which keeps Install
+and Save disabled as any other. A condition that can never hold for the value's type, such as while
+true for a number, or that always holds SHALL be a warning at its card and among the file's
+warnings, such as Never raised: the value is a number, and SHALL not keep the file from being
+installed. An event is raised when its condition starts to hold, so one whose condition always holds
+SHALL say that it is never raised, unless it is raised for every reading. A card SHALL also say why
+the flows skip its alarm or event: a type or a severity that isn't valid, or a type another one of
+the point has.
 
 A card that is on while the file has no entry for it SHALL say why: that a measurement is on by
 default, and a parameter because of the point's access, such as `read_write`. Opening the point
@@ -948,6 +990,81 @@ several alarms or events, not that alarm or event.
 #### Scenario: Parameter without a measurement
 - **WHEN** a user switches Measurement off for `pumpSpeed`, which has `access = "read_write"`, and chooses Apply
 - **THEN** the point's `meta` holds `measurement = false`, and its row shows Parameter only
+
+#### Scenario: Condition with two limits
+- **WHEN** the point's alarm has `when = { above = 80, below = 10 }` and a user chooses Below
+- **THEN** the limit is 10, and after Apply the condition is `{ below = 10 }`
+
+#### Scenario: Comparison there and back
+- **WHEN** the point's alarm has `when = { above = 80, below = 10, hysteresis = 2 }`, and a user chooses Below and then Above without changing a limit
+- **THEN** the card shows Above 80 and Also below 10 again, and the point is as it was
+
+#### Scenario: Event that is never raised
+- **WHEN** the event of `count`, a number, has `when = { not_equals = "1" }`
+- **THEN** its card warns Never raised: the condition always holds, and with Every sample on, Always raised: the value is a number
+
+#### Scenario: Parameter in two sets
+- **WHEN** a user types `control, maintenance` into Set
+- **THEN** the text stays as typed, and after Apply the parameter has `set = ["control", "maintenance"]`
+
+### Requirement: Override of a library's point
+For a device's point that overrides a library's, the editor SHALL write only what differs from the
+library's point, so that later changes to the library still arrive:
+- Switching a card off that the library has on SHALL write `false` for `measurement`, `alarm`,
+  `event` or `parameter`; switching one on that the library has at `false` SHALL write `true` or its
+  table; and where the library already gives what is chosen, nothing SHALL be written.
+- Switching a card, *Enabled* or *Publish samples* off and on again, or on and off again, SHALL give
+  the point as it was.
+- An alarm or event SHALL be written as a table with the differences when the library's and that
+  table together give exactly what the card shows, and else as a list, which replaces the library's.
+- *Enabled* and *Publish samples* SHALL show what applies without the key: the library's value, and
+  for *Publish samples* what the point's cards and grouping need.
+- A library's parameter set that is only a name is hidden by a table of the point. Another option
+  SHALL take that name along only when it was in force before the edit.
+- An address counts as a whole. The first address field that is changed SHALL therefore start from
+  the library's address, without the keys of another way to name the point, such as `node_id` for
+  `namespace` and `identifier`. A field of the address that is emptied SHALL get the library's value
+  again, and the last field that names the point the library's way to name it, unless another way is
+  in use or the file had the address without that field. An address SHALL go out of the file again
+  when it has nothing but what the library's has, unless the file had it so before. In OPC UA, the
+  node IDs taken over SHALL be in the numbering of the device's namespace table, which gets a
+  namespace it lacks. A device without a table SHALL get the library's, unless another of its points
+  uses the server's numbers.
+
+An empty field SHALL show the library's value as its placeholder, with From `<library>` below it.
+*Publish samples* SHALL name the alarm, event or parameter that needs samples while it is off.
+
+#### Scenario: Alarm of the library switched off
+- **WHEN** the library's `temp` has an alarm, and a user switches Alarm off on the device's override and chooses Apply
+- **THEN** the device's point holds `meta = { alarm = false }`, and its row shows no alarm
+
+#### Scenario: Switched off and on again
+- **WHEN** the user switches that alarm on again and chooses Apply
+- **THEN** the device's point holds no `meta`, and the alarm is the library's
+
+#### Scenario: One value of the library's alarm changed
+- **WHEN** a user sets the severity of the library's alarm to minor on the override
+- **THEN** the device's point holds `alarm = { severity = "minor" }`, and the limit still comes from the library
+
+#### Scenario: Limit of the library taken out
+- **WHEN** the library's alarm has `above = 80` and a user chooses Below and 10 on the override
+- **THEN** the device's point holds a list with the whole alarm, as a table couldn't take `above` out
+
+#### Scenario: One field of the library's address changed
+- **WHEN** the library's `temp` has `address = { node_id = "ns=2;s=Temp" }` and a user types `2` into Index on the override
+- **THEN** the device's point holds `address = { node_id = "ns=2;s=Temp", index = 2 }`, and clearing Index takes the address out again
+
+#### Scenario: Node ID of an override's address emptied
+- **WHEN** that point has `address = { node_id = "ns=2;s=Temp", index = 2 }` in the file, and the user empties Node ID and leaves the field
+- **THEN** Node ID has `ns=2;s=Temp` again, the address is as it was, and no field says Required
+
+#### Scenario: Set name that isn't in force
+- **WHEN** the library has `parameter = "setx"`, the device's point `parameter = { key = "k" }`, and a user types `control` into Group
+- **THEN** the parameter is `{ key = "k", group = "control" }`, and typing `setx` into Set adds `set = "setx"`
+
+#### Scenario: Point the library disables
+- **WHEN** the library `pump-v2` has `enabled = false` for `spare` and a user opens its override
+- **THEN** *Enabled* is off and says From pump-v2, and switching it on writes `enabled = true`
 
 ### Requirement: Data reporting of a point
 The Data reporting section of a point's drawer SHALL offer Read by and Transmit, with the values in
@@ -1156,6 +1273,10 @@ the measurement names of grouped output. Apply SHALL change the file in the edit
 Cancel SHALL leave it unchanged; neither SHALL change anything in the repository or on the gateway.
 Another Group by SHALL take out the keys of the former policy, which the connectors refuse beside
 it. Switching the protocol SHALL ask for confirmation first, as it changes every device and point.
+For a file without a protocol, the list SHALL show that none is chosen and say Required, and
+choosing one, whichever it is, SHALL write it and change nothing else. A protocol the editor doesn't
+know SHALL stand there by its name. Library settings SHALL do the same for a library's protocol, and
+for a saved library SHALL offer only the one its type names.
 
 #### Scenario: Apply
 - **WHEN** a user sets the log level to `debug` in Connector settings and chooses Apply
@@ -1164,6 +1285,14 @@ it. Switching the protocol SHALL ask for confirmation first, as it changes every
 #### Scenario: Cancel
 - **WHEN** a user changes the service name in Connector settings and chooses Cancel
 - **THEN** the file is unchanged
+
+#### Scenario: File without a protocol
+- **WHEN** a user opens Connector settings of a file whose `[connector]` has no `protocol`, chooses Modbus and chooses Apply
+- **THEN** the list showed Choose a protocol and Required before, the TOML holds `protocol = "modbus"`, and the devices and points are unchanged
+
+#### Scenario: Unknown protocol
+- **WHEN** a file sets `protocol = "foo"`, and a user opens Connector settings
+- **THEN** Protocol shows foo, and choosing Modbus asks for confirmation first
 
 #### Scenario: Group by frame
 - **WHEN** a user sets Group by to frame and leaves Window empty
@@ -1183,14 +1312,16 @@ it. Switching the protocol SHALL ask for confirmation first, as it changes every
 
 ### Requirement: Device settings
 Device settings SHALL open from Edit on the device's line in a bottom drawer laid out like Connector
-settings, with the sections Connection, Device and Advanced:
-- **Connection**: the protocol's address. For OPC UA, the endpoint, the security as one choice,
-  and the sign-in as one of Anonymous, User and password, or Certificate, showing only the chosen
-  one's fields. For Modbus, the transport, then only its fields: the host and port for
-  TCP, the serial port and its settings for RTU, and the unit id.
+settings, with the sections Connection, Device, Connection alarm and Advanced:
+- **Connection**: the protocol's address. For OPC UA, the endpoint, the security as one choice, and
+  the sign-in as one of Anonymous, User and password, or Certificate, showing only the chosen one's
+  fields. For Modbus, the transport, then only its fields: the host and port for TCP, the serial
+  port and its settings for RTU, and the unit id. For a file without a protocol, Connector settings
+  as the place to choose it, in place of the fields.
 - **Device**: the name, unique in the file; the type, with the type the device inherits from its
   first library as placeholder; the point libraries; and in grouped output the measurement type,
-  fragment and series of its points, with the connector's as placeholders.
+  fragment and series of its points, with the connector's as placeholders, the series with the hint
+  that it is for every point of the device.
 - **Advanced**: the device's defaults for "Data reporting of a point", with the connector's as
   placeholders, saying that empty fields use the connector settings; for OPC UA the namespaces, the
   server certificate checks, deprecated security, plaintext passwords and the password file; the
@@ -1217,26 +1348,133 @@ a transport SHALL remove the keys of the other choices on Apply.
 - **WHEN** a user chooses Delete device for Pump02 and confirms
 - **THEN** the file holds no section for Pump02, and the form shows Pump01
 
+### Requirement: Alarm on a device's connection
+Device settings SHALL offer an alarm on the device's connection, in the section Connection alarm and
+for every protocol, as `flows/README.md` describes it. It SHALL be off unless the device's
+`meta.alarm` declares one. Switching it on SHALL write `alarm = {}`, with which the flow uses all its
+defaults; switching it off SHALL take the key out, and a `meta` that is empty then. Each alarm SHALL
+have:
+- **When**: Not connected, which writes no `when`, Disconnected only or Degraded only. Another
+  condition in the file SHALL show as one more choice, with its text, which SHALL stay on offer
+  after another one is chosen, until the condition is edited.
+- the severity, the text and the type, and *Raise after* and *Repeat after*, where 0 means off, with
+  the flow's defaults as placeholders: major, `Connection to {device} is {value}: {reason}`,
+  `link_alarm`, 1m and 10m.
+
+Several alarms SHALL show one below the other, with Another alarm and Remove alarm as on a point.
+`repeat_max` and other keys SHALL stay and be named.
+
+The flow skips an alarm it can't use without a message. The card and the file's warnings SHALL
+therefore say when a type, severity, condition or duration isn't valid, when the condition can never
+hold, and when the type is also that of another alarm of the device or of one of its points. These
+SHALL be warnings and not keep the file from being installed. On a gateway's tab, the pane SHALL
+also warn when the file declares such an alarm and the gateway's software list shows tedge-dot 0.1.0
+or older, which doesn't raise it.
+
+#### Scenario: Switched on
+- **WHEN** a user switches Connection alarm on for Pump01 and chooses Apply
+- **THEN** the device has `meta = { alarm = {} }`, and the flow raises `link_alarm` with severity major once Pump01 was not connected for a minute
+
+#### Scenario: Only when disconnected
+- **WHEN** a user chooses Disconnected only, the severity critical and Raise after `5m`
+- **THEN** the alarm is `{ severity = "critical", when = { equals = "disconnected" }, after = "5m" }`
+
+#### Scenario: Duration without a unit
+- **WHEN** Raise after is `30`
+- **THEN** the card and the file's warnings say that it isn't valid and that the alarm is skipped, and the file can be installed
+
+#### Scenario: Type of a point's alarm
+- **WHEN** the connection alarm and the alarm of the point `temp` have the type `hot`
+- **THEN** a warning names `temp`
+
+#### Scenario: Switched off
+- **WHEN** a user switches the alarm off, and the device's `meta` has `owner` as well
+- **THEN** `meta` keeps `owner` and has no `alarm`
+
+#### Scenario: Older tedge-dot
+- **WHEN** the file declares a connection alarm and the gateway reports tedge-dot 0.1.0
+- **THEN** the pane and Install warn that tedge-dot 0.1.0 has no connection alarms yet
+
+### Requirement: Points with the same series
+In grouped output, the editor SHALL check each device's enabled points that become measurements for
+two with the same type, fragment and series, with the names in force and the aggregates' endings. It
+SHALL be a problem when one of the two is aggregated, as tedge-dot refuses the file, and else a
+warning, as the values overwrite each other. It SHALL stand once at the table that gives the names:
+the device's or the connector's `measurement`, the point, or the device's libraries. Aggregates
+SHALL count only where the grouping in force is `sample`, and not for a point whose event is raised
+for every reading.
+
+#### Scenario: One series for the device
+- **WHEN** a user sets the measurement series `T` for a device with two measurements
+- **THEN** a warning at the series says that both get the series `T` and overwrite each other, and the file can be installed
+
+#### Scenario: Same series with aggregates
+- **WHEN** one of the two is sent as a mean
+- **THEN** it is a problem, and Install and Save are disabled
+
+### Requirement: Incomplete addresses
+The editor SHALL report an address that doesn't name what to read, as tedge-dot refuses the whole
+file for it. The problem SHALL stand at each missing field as Required, in connector files and in
+point libraries, also for a device's point without any address, except for a method, whose IDs have
+no fields, and SHALL keep Install and Save disabled. An address needs:
+- for Modbus `table` and `address`; for CAN bus `message_name` and `signal_name`; for CANopen
+  `index`; for PROFIBUS `direction` and `byte_offset`
+- for OPC UA `node_id`, or `namespace` and `identifier`, and for a method `object_id` and
+  `method_id`
+- for SNMP `oid` or `trap`, none of them empty
+- for AVEVA PI exactly one of `tag`, `path` and `web_id`
+
+A point of a device SHALL be checked with the address it has in the end. One that comes from a
+library SHALL show at the device's own point that patches it, and else where the device names the
+library. It SHALL be only a warning while the device lists a library that isn't known, which could
+replace the address. A point or device with `enabled = false` SHALL not be checked, as tedge-dot
+leaves it out first. A place that has a problem already SHALL not get a second one, and a library's
+point without any address SHALL be left alone, as it can patch another library's.
+
+#### Scenario: Array index without a node
+- **WHEN** an OPC UA point has `address = { index = 2 }`
+- **THEN** Node ID says Required, the file's problems name the point, and Install and Save are disabled
+
+#### Scenario: Node ID emptied
+- **WHEN** a user empties Node ID, the only field of the address, on a device's point that no library has
+- **THEN** Node ID says Required, and the drawer shows no other error for the address
+
+#### Scenario: Incomplete address in a library
+- **WHEN** a device inherits the point `temp` from `pump-v2`, whose address there is `{ index = 2 }`
+- **THEN** a problem at the device's libraries says that the point `temp` of `pump-v2` needs `address.node_id`
+
+#### Scenario: Two ways to name a tag
+- **WHEN** an AVEVA PI point has both `tag` and `path`
+- **THEN** Path says Only one of tag, path, and web_id
+
+### Requirement: Problems before warnings
+When a check finds a problem and a warning at the same place, the editor SHALL show the problem and
+keep Install and Save disabled, whatever the order of the devices in the file.
+
+#### Scenario: Warning first
+- **WHEN** the first device raises the Heartbeat of the connector, which is a warning, and the second sets aggregates against it, which is a problem
+- **THEN** the connector's Heartbeat shows the problem, as it does with the devices the other way round
+
 ### Requirement: Adding a device
 Add device SHALL open a bottom drawer with three steps, Connect, Points and Review, with Back and
 Next in its footer. Next SHALL be disabled until the step's required fields are set, as the user
-types, and each of these that is empty SHALL say Required. Connect SHALL ask for the protocol, in a
-list of all protocols that marks the preview ones; the device's name, unique in the target file; its
-connection, as Device settings ask for it, for every protocol; and the target: the open file when it
-has that protocol, on the OT connectors tab also another connector file of the gateway with that
-protocol, or a new file, named as Add file names one. Under Management, the protocol SHALL be the
-file's and the target the open file. Points SHALL be as "Points for a new device" describes, and
-SHALL be optional for every protocol and source, as points can be added to the device later. Only a
-problem SHALL keep Next disabled there: a point id used twice, a pasted list without a row that can
-be read, or a library name that is missing, not valid or taken. Review SHALL show the device's
-connection, its points with what each becomes in Cumulocity, or that it has none yet and how they
-are added later, how many of its alarms need a value, how many rows of a pasted list were left out,
-and the target. Each step SHALL open at its top. A choice the drawer shows as made, such as the
-transport TCP of a Modbus device, SHALL be written also when the user didn't touch it. The device
-SHALL get the namespace table of a namespace file only with points from that file. Add SHALL write
-the device at the end of the target file as one form edit and open it in the editor. Nothing SHALL
-change on the gateway until Install, and nothing in the repository until Save, except Save as
-library.
+types, and each of these that is empty SHALL say Required. The device SHALL go into the open file,
+with that file's protocol, on the OT connectors tab as under Management. Connect SHALL ask for the
+device's name, unique in the file, and its connection, as Device settings ask for it, for every
+protocol, and SHALL name the protocol as text at the connection. For a file without a protocol,
+Connect SHALL send the user to Connector settings to choose it, and for one the editor has no fields
+for it SHALL say so, both in place of the fields, and Next SHALL stay disabled. Points SHALL be as
+"Points for a new device" describes, and SHALL be optional for every protocol and source, as points
+can be added to the device later. Only a problem SHALL keep Next disabled there: a point id used
+twice, a pasted list without a row that can be read, or a library name that is missing, not valid or
+taken. Review SHALL show the device's connection, its points with what each becomes in Cumulocity,
+or that it has none yet and how they are added later, how many of its alarms need a value, how many
+rows of a pasted list were left out, and the file. Each step SHALL open at its top. A choice the
+drawer shows as made, such as the transport TCP of a Modbus device, SHALL be written also when the
+user didn't touch it. The device SHALL get the namespace table of a namespace file only with points
+from that file. Add SHALL write the device at the end of the file as one form edit and show it in
+the form. Nothing SHALL change on the gateway until Install, and nothing in the repository until
+Save, except Save as library.
 
 #### Scenario: Second pump
 - **WHEN** a user adds `Pump02` to `opcua-pump.toml` with an endpoint and the library `pump-v2`, and chooses Add
@@ -1259,12 +1497,17 @@ library.
 - **THEN** the file holds `transport = "tcp"` and the host, and the editor's checks find no problem
 
 #### Scenario: Edit after Add device
-- **WHEN** a user adds `Pump02` from `opcua-pump.toml` to `line2.toml`, then shows the first device of `line2.toml` and changes one of its points
-- **THEN** the form stays on that first device
+- **WHEN** a user adds `Pump02` to `opcua-pump.toml`, then shows `Pump01` and changes one of its points
+- **THEN** the form stays on `Pump01`
 
-#### Scenario: Other protocol
-- **WHEN** a user adds a device from `opcua-pump.toml` on the tab and picks Modbus
-- **THEN** the target offers the gateway's Modbus connector files and a new file, and not `opcua-pump.toml`
+#### Scenario: Protocol of the file
+- **WHEN** a user opens Add device in `opcua-pump.toml`, on a gateway's tab that has Modbus files as well
+- **THEN** Connect shows OPC UA at the connection and no choice of a protocol or a file, and Add puts the device into `opcua-pump.toml`
+
+#### Scenario: File without a protocol
+- **WHEN** a user opens Add device in a file whose `[connector]` has no `protocol`
+- **THEN** Connect says No protocol and to choose it in Connector settings, asks for no connection,
+  and Next stays disabled
 
 #### Scenario: Namespace file of another server
 - **WHEN** a user adds an OPC UA device whose endpoint no namespace file has, looks at another server's file in Points and goes on without a tick

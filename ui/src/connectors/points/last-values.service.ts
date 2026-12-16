@@ -142,11 +142,13 @@ export class LastValuesService {
     this.shown = name;
     this.live.unsubscribe();
     this.live = new Subscription();
+    // Also without a device: what still loads for the last one must not subscribe any more.
+    const showing = ++this.showing;
     if (name) {
       if (this.known().get(name) === false) {
         this.childIds.delete(name);
       }
-      void this.follow(name, ++this.showing);
+      void this.follow(name, showing);
     }
   }
 

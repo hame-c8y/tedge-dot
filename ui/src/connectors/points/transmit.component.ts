@@ -8,7 +8,8 @@ import { inheritedProblem } from '../../shared/grouping-check';
 import { type InForce, type PointContext, groupingInForce, reportInForce, inheritedPolicies } from '../../shared/in-force';
 import { mergePoint } from '../../shared/libraries';
 import { durationText } from '../../shared/point-views';
-import { aggregateConflict, everyEvent, raisedHeartbeat, reportNames } from '../../shared/report-check';
+import { everyEvent } from '../../shared/point-meta';
+import { aggregateConflict, raisedHeartbeat, reportNames } from '../../shared/report-check';
 import { type Inherited, type LeftModes, type Transmit, type TransmitMode, isDurationPath, limitsInterval, otherPolicyError, switchAggregates, switchTransmit, tidyDuration, transmitInForce, withTransmit } from '../../shared/transmit';
 import { FormInputComponent, FormState, type InputOption } from '../form-parts';
 

@@ -11,7 +11,7 @@ import { type InForce, type PointContext, deviceTypeInForce, groupingInForce, is
 import type { PointLookup } from './last-values';
 import type { LibraryCatalog } from './libraries';
 import { pairOf } from './opcua-security';
-import { type PointKind, alarmDefaults, alarmsOf, eventDefaults, eventsOf, parameterCard, parameterSets } from './point-meta';
+import { type PointKind, alarmDefaults, alarmsOf, eventDefaults, eventsOf, everyEvent, parameterCard, parameterSets } from './point-meta';
 import { scaleOf } from './point-list';
 import type { PointRow } from './points-model';
 import { type Transmit, formatDuration, isOff, parseDuration, readByOf, transmitInForce } from './transmit';
@@ -165,7 +165,9 @@ export function lookupOf(ctx: PointContext, point: Config, kinds: readonly Point
       : { sets: parameterSets(point, deviceType, protocol), key: card.key ?? id }
     : undefined;
   // Grouped output publishes a list of aggregates as suffixed series; a single one keeps the name.
-  const aggregate = isGrouped(ctx.config) ? groupingInForce(ctx).aggregate?.value : undefined;
+  // They count only by sample, and not for a point whose event takes every reading.
+  const grouping = isGrouped(ctx.config) && !everyEvent(point) ? groupingInForce(ctx) : undefined;
+  const aggregate = grouping?.by.value === 'sample' ? grouping.aggregate.value : undefined;
   const aggregates = Array.isArray(aggregate) ? aggregate.filter((a): a is string => typeof a === 'string') : [];
   return {
     id,

@@ -194,6 +194,25 @@ describe('lookupOf', () => {
     expect(lastValuesOf(lookup, data)).toEqual([{ kind: 'measurement', text: '47.9 °C · mean', time: '2026-12-14T10:41:00Z' }]);
   });
 
+  it('has no aggregates where they do not count: another policy, or an event for every sample', () => {
+    const lookup = (grouping: object, event?: unknown) => {
+      const config = structuredClone(FILE);
+      config['connector']['output'] = 'group';
+      config['device'][0]['grouping'] = { aggregate: ['mean', 'max'], every: '10s' };
+      const point = config['device'][0]['point'].find((p: { id: string }) => p.id === 'bearingTemp');
+      point['grouping'] = grouping;
+      point['meta'] = { ...point['meta'], event };
+      const r = deviceRows(config, 0, catalog).find(x => x.id === 'bearingTemp')!;
+      return lookupOf(contextOf(config, 0, r), r.point, r.kinds, 'pump-v2', 'opcua').aggregates;
+    };
+    expect(lookup({ by: 'sample' })).toEqual(['mean', 'max']);
+    expect(lookup({ by: 'time' })).toBeUndefined();
+    expect(lookup({ by: 'frame', window: '1s' })).toBeUndefined();
+    expect(lookup({ by: 'sample' }, { every: true })).toBeUndefined();
+    // The connectors read it only from a table.
+    expect(lookup({ by: 'sample' }, [{ every: true }])).toEqual(['mean', 'max']);
+  });
+
   it('keeps the series name for a single aggregate and in single output', () => {
     const config = structuredClone(FILE);
     config['device'][0]['grouping'] = { aggregate: ['mean', 'max'] };

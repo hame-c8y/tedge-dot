@@ -1,14 +1,12 @@
-import { emitToml, newConfig, parseToml, type Config } from '../generated/config-builder';
+import { PROTOCOL_IDS, emitToml, newConfig, parseToml, type Config } from '../generated/config-builder';
 import {
   type NewDeviceDraft,
   deviceNameProblem,
   deviceTable,
   libraryFromPoints,
   libraryNameProblem,
-  newFileWith,
   pointSources,
   savedLibrary,
-  targetsFor,
   withNewDevice,
 } from './add-device';
 import { fileChanges } from './file-changes';
@@ -103,9 +101,10 @@ describe('deviceNameProblem', () => {
     expect(deviceNameProblem(pumps, 'Pump 02')).toBeUndefined();
   });
 
-  it('checks only the name for a new file', () => {
-    expect(deviceNameProblem(undefined, 'Pump01')).toBeUndefined();
-    expect(deviceNameProblem(undefined, '')).toBe('Name needed');
+  it('checks only the name in a file without devices', () => {
+    const empty = { connector: { protocol: 'opcua' } };
+    expect(deviceNameProblem(empty, 'Pump01')).toBeUndefined();
+    expect(deviceNameProblem(empty, '')).toBe('Name needed');
   });
 });
 
@@ -152,6 +151,17 @@ describe('deviceTable and withNewDevice', () => {
     expect(config).toEqual(copy);
   });
 
+  it.each(PROTOCOL_IDS)('adds a device to a file of the protocol %s, and changes nothing else in it', protocol => {
+    const file = newConfig(protocol);
+    const given = draft({ protocol, name: 'second', protocolAddress: file['device'][0]['protocol_address'], source: 'list', library: undefined });
+    const text = writeKeepingLayout(emitToml(file), withNewDevice(file, deviceTable(given)))!;
+    const { device, ...rest } = parseToml(text);
+    const { device: before, ...was } = parseToml(emitToml(file));
+    expect(rest).toEqual(was);
+    expect(device).toEqual([...before, { name: 'second', protocol_address: before[0]['protocol_address'] }]);
+    expect(validateConnectorFile(text).fields).toEqual([]);
+  });
+
   it('starts the device list of a file without devices', () => {
     const { device: _template, ...noDevices } = newConfig('modbus');
     const next = withNewDevice(noDevices, { name: 'meter01', protocol_address: METER_ADDRESS });
@@ -164,40 +174,6 @@ describe('pointSources', () => {
     expect(pointSources('opcua')).toEqual(['server', 'library', 'list']);
     expect(pointSources('modbus')).toEqual(['library', 'list']);
     expect(pointSources('canbus')).toEqual(['library']);
-  });
-});
-
-describe('targetsFor', () => {
-  const files = [
-    { name: 'opcua-pump', protocol: 'opcua' },
-    { name: 'modbus-press', protocol: 'modbus' },
-    { name: 'opcua-line3', protocol: 'opcua' },
-    { name: 'modbus-meters', protocol: 'modbus' },
-    { name: 'broken', protocol: undefined },
-    { name: 'modbus-press', protocol: 'modbus' },
-  ];
-  const open = { name: 'opcua-pump', protocol: 'opcua' };
-
-  it("offers the open file, the gateway's other files of the protocol and a new file on the tab", () => {
-    expect(targetsFor('tab', 'opcua', open, files)).toEqual([
-      { kind: 'open', name: 'opcua-pump' },
-      { kind: 'file', name: 'opcua-line3' },
-      { kind: 'new' },
-    ]);
-  });
-
-  it("offers the gateway's Modbus files and a new file for Modbus from an OPC UA file, not the open file", () => {
-    expect(targetsFor('tab', 'modbus', open, files)).toEqual([
-      { kind: 'file', name: 'modbus-press' },
-      { kind: 'file', name: 'modbus-meters' },
-      { kind: 'new' },
-    ]);
-    expect(targetsFor('tab', 'snmp', open, files)).toEqual([{ kind: 'new' }]);
-  });
-
-  it('offers only the open file under Management', () => {
-    expect(targetsFor('management', 'opcua', open, [])).toEqual([{ kind: 'open', name: 'opcua-pump' }]);
-    expect(targetsFor('management', 'opcua', open, files)).toEqual([{ kind: 'open', name: 'opcua-pump' }]);
   });
 });
 
@@ -291,23 +267,5 @@ describe('libraryNameProblem', () => {
   it('says when a library of the protocol has the name', () => {
     expect(libraryNameProblem('pump-v1', taken)).toBe('A point library has that name');
     expect(libraryNameProblem('pump-v1.toml', taken)).toBe('A point library has that name');
-  });
-});
-
-describe('newFileWith', () => {
-  const meter = { name: 'meter01', protocol_address: METER_ADDRESS, points_from: ['em-3p-meter'] };
-
-  it("is the protocol's new file with the device in place of the template's", () => {
-    const file = newFileWith('modbus', meter);
-    const template = newConfig('modbus');
-    expect(file).toEqual({ ...template, device: [meter] });
-    expect(validateConnectorFile(emitToml(file)).fields).toEqual([]);
-  });
-
-  it("names the service after the new file's name", () => {
-    expect(newFileWith('modbus', meter, 'modbus-meters')['connector']['service_name']).toBe('tedge-dot-modbus-meters');
-    expect(newFileWith('modbus', meter, 'modbus-meters.toml')['connector']['service_name']).toBe('tedge-dot-modbus-meters');
-    // A name Add file refuses leaves the template's service name for its own check.
-    expect(newFileWith('modbus', meter, 'points.meters')['connector']['service_name']).toBe('tedge-dot-modbus');
   });
 });

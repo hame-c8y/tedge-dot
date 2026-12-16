@@ -5,18 +5,19 @@ import { gettext } from '@c8y/ngx-components/gettext';
 
 import { SCHEMA, getAt, protocolInfo, setAt, type Config } from '../../generated/config-builder';
 import { newKinds } from '../../shared/file-changes';
-import { exampleIn, extraKeys } from '../../shared/form-model';
-import { type PointContext, deviceTypeInForce, hintFor, isGrouped, pollInterval, samplingInterval } from '../../shared/in-force';
+import { displayValue, exampleIn, extraKeys } from '../../shared/form-model';
+import { type PointContext, deviceTypeInForce, hintFor, isGrouped, libraryValue, pollInterval, samplingInterval } from '../../shared/in-force';
 import type { LastValue } from '../../shared/last-values';
 import { type LibraryUser, endpointsOf, serverTypeKey, withBrowsedNode } from '../../shared/namespace-match';
 import { linkSecurity } from '../../shared/opcua-security';
-import { deprecatedMetaKeys, isMethod, otherMetaKeys } from '../../shared/point-meta';
+import { type OverriddenAddress, libraryNamespaces, withBrowsedAddress, withOverriddenAddress } from '../../shared/override-address';
+import { deprecatedMetaKeys, isMethod, kindsFromSamples, otherMetaKeys, publishesSamples, samplesByDefault } from '../../shared/point-meta';
 import { NOTHING_TAKEN, readByError, switchAccess, switchReadBy, type Switched } from '../../shared/point-switch';
 import { contextOf, durationText, readInterval, transmitOf } from '../../shared/point-views';
 import { type PointRow, deviceRows, libraryRows, overridePoint } from '../../shared/points-model';
 import { sameConfig } from '../../shared/toml-write';
 import { canSubscribe, readByOf, valuesPerDay } from '../../shared/transmit';
-import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormSectionComponent, FormShapeComponent, FormState, type InputOption } from '../form-parts';
+import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormSectionComponent, FormShapeComponent, FormState, type Inherited, type InputOption } from '../form-parts';
 import { NodeBrowserComponent } from '../points/node-browser.component';
 import { PointCardsComponent } from '../points/point-cards.component';
 import { TransmitComponent } from '../points/transmit.component';
@@ -154,7 +155,7 @@ const READ_BY: InputOption[] = [
                 <tdot-section [key]="base() + '/advanced'" title="Advanced" [detail]="advancedOpen() ? '' : 'Name, scaling, value map'" [defaultOpen]="advancedOpen()">
                   <div class="row d-flex flex-wrap">
                     <tdot-field [path]="base() + '/name'" [label]="'Name' | translate" [readonly]="readonly()" />
-                    <tdot-field [path]="base() + '/enabled'" [label]="'Enabled' | translate" kind="toggle" [fallback]="true" [readonly]="readonly()" />
+                    <tdot-field [path]="base() + '/enabled'" [label]="'Enabled' | translate" kind="toggle" [fallback]="enabledByDefault()" [readonly]="readonly()" />
                     <tdot-field [path]="base() + '/description'" [label]="'Description' | translate" [readonly]="readonly()" columns="col-xs-12" />
                     <tdot-field [path]="base() + '/transform/multiplier'" [label]="'Multiplier' | translate" kind="number" [placeholder]="'1'" [readonly]="readonly()" />
                     <tdot-field [path]="base() + '/transform/offset'" [label]="'Offset' | translate" kind="number" [placeholder]="'0'" [readonly]="readonly()" />
@@ -163,7 +164,7 @@ const READ_BY: InputOption[] = [
                       <tdot-field [path]="base() + '/word_order'" [label]="'Word order' | translate" kind="choice" [options]="byteOrders" [readonly]="readonly()" />
                     }
                     @if (grouped()) {
-                      <tdot-field [path]="base() + '/sample'" [label]="'Publish samples' | translate" kind="toggle" [readonly]="readonly()" />
+                      <tdot-field [path]="base() + '/sample'" [label]="'Publish samples' | translate" kind="toggle" [fallback]="samplesByDefault()" [hint]="samplesHint()" [readonly]="readonly()" />
                     }
                   </div>
                   @if (r.point['map'] !== undefined) {
@@ -329,6 +330,15 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
       samplingHint: this.state.value(`${this.base()}/sampling_interval`) === undefined ? hintFor(sampling, durationText) : undefined,
     };
   });
+  /** What the switches show while the point has no such key itself: the library's value, or what follows from the point. */
+  readonly enabledByDefault = computed(() => libraryValue(this.context(), '/enabled')?.value !== false);
+  readonly samplesByDefault = computed(() => samplesByDefault(this.context().point, this.context().libraryPoint));
+  /** Without samples, the flows have nothing to raise an alarm or event from, or to show as a parameter. */
+  readonly samplesHint = computed(() => {
+    const point = this.row()?.point ?? {};
+    const kinds = publishesSamples(point) ? [] : kindsFromSamples(point);
+    return kinds.length ? `Needed for ${kinds.map(k => `the ${k}`).join(', ')}` : undefined;
+  });
   readonly readByError = computed(() => {
     const readBy = this.readBy();
     return readBy === 'subscription' || readBy === 'cyclic' ? readByError(this.state.errors(), this.base(), readBy) : undefined;
@@ -374,8 +384,19 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
           this.copy.set(next);
         }
       },
-      adjust: (next, path) => (path === `${this.base()}/access` ? this.withAccess(next) : linkSecurity(next, path)),
+      inherited: path => this.libraryField(path),
+      adjust: (next, path) => (path === `${this.base()}/access` ? this.withAccess(next) : this.withAddress(linkSecurity(next, path), path)),
     });
+  }
+
+  /** The library's value of a field the override leaves empty. Transmit shows its own. */
+  private libraryField(path: string): Inherited | undefined {
+    const base = `${this.base()}/`;
+    if (!path.startsWith(base) || /^(report|grouping)\//.test(path.slice(base.length))) {
+      return undefined;
+    }
+    const found = libraryValue(this.context(), path.slice(base.length - 1));
+    return found && { text: path.endsWith('_interval') ? durationText(found.value) : displayValue(found.value), hint: hintFor(found) };
   }
 
   override ngOnInit(): void {
@@ -499,6 +520,30 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
     return setAt(next, this.base(), this.switched(switchAccess(this.protocol(), point, method ? 'method' : 'value', this.taken)));
   }
 
+  /** The library's address, while the point overrides one of the same kind: what the point's own starts from. */
+  private overridden(): OverriddenAddress | undefined {
+    const { path, own, libraryPoint, point } = this.row() ?? {};
+    const address: unknown = libraryPoint?.['address'];
+    if (this.device === undefined || !path || !own || !address || typeof address !== 'object' || isMethod(libraryPoint) !== isMethod(point)) {
+      return undefined;
+    }
+    const protocol = this.protocol();
+    return {
+      protocol,
+      device: this.device,
+      path,
+      address,
+      namespaces: libraryNamespaces(this.copy(), this.device, own['id'], protocol, this.catalog),
+      catalog: this.catalog,
+    };
+  }
+
+  private withAddress(next: Config, path: string): Config {
+    const at = `${this.base()}/address/`;
+    const of = path.startsWith(at) ? this.overridden() : undefined;
+    return of ? withOverriddenAddress(next, this.copy(), this.start(), path.slice(at.length), of) : next;
+  }
+
   private switched({ point, taken }: Switched): Config {
     this.taken = taken;
     return point;
@@ -523,7 +568,9 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
     const node = this.browser()?.node();
     const path = this.row()?.path;
     if (node && path) {
-      this.copy.update(copy => withBrowsedNode(copy, path, this.namespacesPath(), node.point, node.namespaces, node.former));
+      const of = this.overridden();
+      const next = withBrowsedNode(this.copy(), path, this.namespacesPath(), node.point, node.namespaces, node.former);
+      this.copy.set(of ? withBrowsedAddress(next, this.start(), of) : next);
       const key = this.serverNode();
       this.pickedType.set(key && node.serverType ? { key, type: `Server: ${node.serverType}` } : undefined);
     }

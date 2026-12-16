@@ -9,7 +9,8 @@
  */
 import { type Config, parseToml } from '../generated/config-builder';
 import { addressSummary, displayValue, labelOf } from './form-model';
-import { type AlarmSpec, type Condition, type EventSpec, type PointKind, alarmDefaults, alarmsOf, eventDefaults, eventsOf, kindsOf, measurementCard, parameterCard } from './point-meta';
+import { type AlarmSpec, type Condition, type EventSpec, type PointKind, alarmDefaults, alarmsOf, connectionAlarmsOf, eventDefaults, eventsOf, kindsOf, measurementCard, parameterCard } from './point-meta';
+import { type LibraryCatalog } from './libraries';
 import { type PointRow, pointAddress } from './points-model';
 import { isSecretKey } from './secrets';
 import { sameConfig } from './toml-write';
@@ -87,6 +88,8 @@ const WORDS: Readonly<Record<string, string>> = {
   'meta.measurement.fragment': 'Measurement fragment',
   'meta.measurement.series': 'Series',
   'meta.measurement.group': 'Measurement group',
+  'meta.alarm.after': 'Raise after',
+  'meta.alarm.repeat_after': 'Repeat after',
   'measurement.type': 'Measurement type',
   'measurement.fragment': 'Measurement fragment',
 };
@@ -214,8 +217,32 @@ function switchWords(before: Config, after: Config): string[] {
   return words;
 }
 
-/** A point's changes in words. */
-function pointWords(protocol: string, before: Config, after: Config): string[] {
+/** The keys of `meta` that make a point something in Cumulocity. */
+const CARD_KEYS = ['measurement', 'alarm', 'event', 'parameter'] as const;
+
+/**
+ * What a point that overrides a library's says about its kinds. The file has only what differs from
+ * the library, so these words tell what is set here, and not what the point becomes.
+ */
+function overrideWords(before: Config, after: Config): string[] {
+  return CARD_KEYS.flatMap(key => {
+    const [was, is] = [before['meta']?.[key], after['meta']?.[key]];
+    if (sameConfig(was, is)) {
+      return [];
+    }
+    if (is === undefined || typeof is === 'boolean') {
+      return [`${capital(key)} ${is === undefined ? 'as in the library' : is ? 'on' : 'off'}`];
+    }
+    if (!isTable(is)) {
+      return key === 'alarm' || key === 'event' ? specWords(key, before, after) : [keyWords(`meta.${key}`, was, is)];
+    }
+    const words = tableWords(isTable(was) ? was : {}, is, [], `meta.${key}.`);
+    return key === 'alarm' || key === 'event' ? [`${capital(key)}: ${words.map(w => w.charAt(0).toLowerCase() + w.slice(1)).join(', ')}`] : words;
+  });
+}
+
+/** A point's changes in words; one that `overrides` a library's has only what differs from it. */
+function pointWords(protocol: string, before: Config, after: Config, overrides: boolean): string[] {
   const words: string[] = [];
   const skip = ['id', 'meta.alarm', 'meta.event'];
   if (nameOf(before, 'id') !== nameOf(after, 'id')) {
@@ -224,7 +251,10 @@ function pointWords(protocol: string, before: Config, after: Config): string[] {
   const [was, is] = [pointAddress(protocol, before), pointAddress(protocol, after)];
   if (was !== is) {
     skip.push('address');
-    words.push(was ? `Address ${is || 'removed'}, was ${was}` : `Address ${is}`);
+    words.push(is ? `Address ${is}${was && `, was ${was}`}` : overrides ? 'Address as in the library' : `Address removed, was ${was}`);
+  }
+  if (overrides) {
+    return [...words, ...tableWords(before, after, [...skip, ...CARD_KEYS.map(key => `meta.${key}`)]), ...overrideWords(before, after)];
   }
   const switched = switchWords(before, after);
   // A switch that writes `measurement = false` or `parameter = true` is already told.
@@ -243,10 +273,37 @@ function newPointWords(point: Config): string[] {
   return [type ? `Added: ${type}` : 'Added', ...kinds.map(k => `${capital(k)} added`), ...specWords('alarm', { id: point['id'] }, point), ...specWords('event', { id: point['id'] }, point)];
 }
 
+/** What a new override sets, such as "Added: alarm off". */
+function overrideAdded(protocol: string, point: Config): string[] {
+  const words = pointWords(protocol, { id: point['id'] }, point, true);
+  return ['Override added', ...words];
+}
+
 // --- the changes ------------------------------------------------------------------------------
 
-/** The changes of the points of one device (`d` after the edit) or of a library (no `d`). */
-function pointChanges(protocol: string, before: readonly Config[], after: readonly Config[], device: string | undefined, d: number | undefined): FileChange[] {
+/**
+ * Whether a point of the device overrides a library's: a library that the device lists has its id.
+ * While a library isn't known, one without an address must be meant for it, as every point needs one.
+ */
+function overridesOf(device: Config, protocol: string, catalog: LibraryCatalog | undefined): (point: Config) => boolean {
+  const refs: unknown[] = Array.isArray(device['points_from']) ? device['points_from'] : [];
+  const ids = new Set(refs.flatMap(ref => tablesOf(catalog?.get(protocol, String(ref))?.config?.['point']).map(point => point['id'])));
+  return point => refs.length > 0 && (point['address'] === undefined || ids.has(point['id']));
+}
+
+/**
+ * The changes of the points of one device (`d` after the edit) or of a library (no `d`), by which
+ * points override a library's, `overridden` before and `overrides` after.
+ */
+function pointChanges(
+  protocol: string,
+  before: readonly Config[],
+  after: readonly Config[],
+  device: string | undefined,
+  d: number | undefined,
+  overridden: (point: Config) => boolean = () => false,
+  overrides = overridden
+): FileChange[] {
   const title = (point: Config) => [device, nameOf(point, 'id') || 'Point without an id'].filter(Boolean).join(' · ');
   const base = { place: 'point' as const, ...(d === undefined ? {} : { device: d }) };
   const places = matched(before, after, 'id', 'address');
@@ -255,12 +312,12 @@ function pointChanges(protocol: string, before: readonly Config[], after: readon
     ...after.flatMap((point, p): FileChange[] => {
       const old = from.get(p);
       if (!old) {
-        return [{ ...base, id: `${d}/point/${p}`, state: 'added', title: title(point), details: newPointWords(point), point: p }];
+        return [{ ...base, id: `${d}/point/${p}`, state: 'added', title: title(point), details: overrides(point) ? overrideAdded(protocol, point) : newPointWords(point), point: p }];
       }
       if (sameConfig(old, point)) {
         return [];
       }
-      const words = pointWords(protocol, old, point);
+      const words = pointWords(protocol, old, point, overridden(old) && overrides(point));
       return [{ ...base, id: `${d}/point/${p}`, state: 'changed', title: title(point), details: words.length ? words : ['Changed'], point: p }];
     }),
     ...before.flatMap((point, i): FileChange[] =>
@@ -269,8 +326,22 @@ function pointChanges(protocol: string, before: readonly Config[], after: readon
   ];
 }
 
+/** The alarm on a device's connection, which is a table as a point's alarm is. */
+function connectionWords(before: Config, after: Config): string[] {
+  const [was, is] = [before['meta']?.alarm, after['meta']?.alarm];
+  if (sameConfig(was, is)) {
+    return [];
+  }
+  const [had, has] = [before, after].map(device => connectionAlarmsOf(device).length);
+  if (!has) {
+    return had ? ['Connection alarm removed'] : [];
+  }
+  const words = isTable(is) ? tableWords(isTable(was) ? was : {}, is, [], 'meta.alarm.').map(w => w.charAt(0).toLowerCase() + w.slice(1)) : has > 1 ? [`${has} alarms`] : [];
+  return [`Connection alarm${had ? '' : ' added'}${words.length ? `: ${words.join(', ')}` : had ? ' changed' : ''}`];
+}
+
 /** The differences between two parsed versions. */
-function configChanges(before: Config, after: Config): FileChange[] {
+function configChanges(before: Config, after: Config, catalog: LibraryCatalog | undefined): FileChange[] {
   const library = isTable(after['library']) || isTable(before['library']);
   const protocol = displayValue(after[library ? 'library' : 'connector']?.['protocol']);
   const changes: FileChange[] = [];
@@ -303,11 +374,11 @@ function configChanges(before: Config, after: Config): FileChange[] {
       return;
     }
     const renamed = nameOf(was, 'name') !== nameOf(device, 'name');
-    const words = [...(renamed ? [`Renamed, was ${nameOf(was, 'name') || 'without a name'}`] : []), ...tableWords(was, device, ['name', 'point'])];
+    const words = [...(renamed ? [`Renamed, was ${nameOf(was, 'name') || 'without a name'}`] : []), ...tableWords(was, device, ['name', 'point', 'meta.alarm']), ...connectionWords(was, device)];
     if (words.length) {
       changes.push({ id: `${d}/settings`, place: 'settings', state: 'changed', title: `${name} · Device settings`, details: words, device: d });
     }
-    changes.push(...pointChanges(protocol, tablesOf(was['point']), tablesOf(device['point']), name, d));
+    changes.push(...pointChanges(protocol, tablesOf(was['point']), tablesOf(device['point']), name, d, overridesOf(was, protocol, catalog), overridesOf(device, protocol, catalog)));
   });
   old.forEach((device, i) => {
     if (places[i] === undefined) {
@@ -317,7 +388,7 @@ function configChanges(before: Config, after: Config): FileChange[] {
   return changes;
 }
 
-function compare(before: string, after: string): FileChange[] {
+function compare(before: string, after: string, catalog: LibraryCatalog | undefined): FileChange[] {
   if (before === after) {
     return [];
   }
@@ -335,22 +406,25 @@ function compare(before: string, after: string): FileChange[] {
     const points = [now, ...devices].reduce((sum, table) => sum + tablesOf(table['point']).length, 0);
     return [{ id: 'file', place: 'file', state: 'added', title: 'New file', details: [[...(now['library'] ? [] : [count(devices.length, 'device')]), count(points, 'point')].join(', ')] }];
   }
-  const changes = configChanges(old, now);
+  const changes = configChanges(old, now, catalog);
   return changes.length ? changes : text('text', 'Only comments or the layout differ');
 }
 
 /** The newest comparisons: the tab asks again for every draft whenever something on it changes. */
-const recent: { before: string; after: string; changes: readonly FileChange[] }[] = [];
+const recent: { before: string; after: string; catalog?: LibraryCatalog; changes: readonly FileChange[] }[] = [];
 const KEPT = 20;
 
-/** The places where `after` differs from `before`, in the file's order; none when the texts are equal. */
-export function fileChanges(before: string, after: string): readonly FileChange[] {
-  const known = recent.find(r => r.before === before && r.after === after);
+/**
+ * The places where `after` differs from `before`, in the file's order; none when the texts are
+ * equal. The `catalog` tells which points override a library's.
+ */
+export function fileChanges(before: string, after: string, catalog?: LibraryCatalog): readonly FileChange[] {
+  const known = recent.find(r => r.before === before && r.after === after && r.catalog === catalog);
   if (known) {
     return known.changes;
   }
-  const changes = compare(before, after);
-  recent.unshift({ before, after, changes });
+  const changes = compare(before, after, catalog);
+  recent.unshift({ before, after, catalog, changes });
   recent.length = Math.min(recent.length, KEPT);
   return changes;
 }
@@ -365,7 +439,7 @@ export interface VersionChanges {
  * What changed in the version `text` since the one before it, `older`; undefined when there is
  * none. A `text` that is undefined could not be read.
  */
-export function versionChanges(text: string | undefined, older: { text: string | undefined } | undefined): VersionChanges {
+export function versionChanges(text: string | undefined, older: { text: string | undefined } | undefined, catalog?: LibraryCatalog): VersionChanges {
   const note = (words: string): VersionChanges => ({ changes: [], note: words });
   if (text === undefined) {
     return note('Not readable');
@@ -380,7 +454,7 @@ export function versionChanges(text: string | undefined, older: { text: string |
   if (older.text === text) {
     return note('Same as the version before');
   }
-  const changes = fileChanges(older.text, text);
+  const changes = fileChanges(older.text, text, catalog);
   const only = changes.length === 1 && changes[0].place === 'text' ? changes[0] : undefined;
   return only ? note(only.id === 'unreadable' ? 'Not compared: a syntax error in this version or the one before' : only.details[0]) : { changes };
 }

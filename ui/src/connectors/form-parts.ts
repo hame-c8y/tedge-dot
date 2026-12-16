@@ -11,6 +11,7 @@ import LIBRARY_SCHEMA from '../generated/point-library.schema.json';
 import { type LibraryCatalog, type LibrarySource } from '../shared/libraries';
 import { displayValue, keysWithoutField, labelOf, listText, listValue, shapeFields, tableKeys, type FieldChoice, type FieldKind, type ShapeField } from '../shared/form-model';
 import { isSecretKey } from '../shared/secrets';
+import { SwitchMemory, switched } from '../shared/switch-memory';
 import { isDurationPath, tidyDuration } from '../shared/transmit';
 import { type FieldProblem } from '../shared/validation';
 
@@ -35,6 +36,14 @@ interface FormSource {
   missing?: () => readonly string[];
   /** Follow-up changes to a field edit at `path`, such as a mode that must follow its policy. */
   adjust?: (next: Config, path: string) => Config;
+  /** What applies while the field at `path` has no value of its own, and where it comes from. */
+  inherited?: (path: string) => Inherited | undefined;
+}
+
+/** A value a field takes from elsewhere while it has none, shown as its placeholder and hint. */
+export interface Inherited {
+  text: string;
+  hint: string;
 }
 
 /** The file being edited, shared by the form's parts. The form binds it before its parts exist. */
@@ -63,6 +72,10 @@ export class FormState {
   /** Whether the field at `path` must get a value and has none: it says Required, not yet an error. */
   missing(path: string): boolean {
     return !!this.source.missing?.().includes(path);
+  }
+
+  inherited(path: string): Inherited | undefined {
+    return this.value(path) === undefined ? this.source.inherited?.(path) : undefined;
   }
 
   hasErrorUnder(prefix: string): boolean {
@@ -182,7 +195,7 @@ export type FormFieldKind = FieldKind | 'toggle';
         @case ('choice') {
           <div class="c8y-select-wrapper">
             <select class="form-control" [id]="id()" [attr.aria-describedby]="id() + '-msg'" [disabled]="readonly()" (change)="setChoice($event)">
-              <option value="" [selected]="value() === undefined">{{ placeholder() ?? ('Not set' | translate) }}</option>
+              <option value="" [selected]="value() === undefined">{{ inForce() ?? ('Not set' | translate) }}</option>
               @for (o of choices(); track o) {
                 <option [value]="o" [selected]="o === shownChoice()">
                   {{ o }}@if (notes()[o]; as note) { ({{ note | translate }})}
@@ -204,6 +217,7 @@ export type FormFieldKind = FieldKind | 'toggle';
                 [value]="shown()"
                 [readOnly]="readonly()"
                 (input)="setText($event)"
+                (blur)="typedAt.set(undefined)"
               />
               <span class="input-group-btn">
                 <button
@@ -229,16 +243,17 @@ export type FormFieldKind = FieldKind | 'toggle';
                 [attr.aria-describedby]="id() + '-msg'"
                 [attr.inputmode]="kind() === 'integer' || kind() === 'number' ? 'decimal' : null"
                 [value]="shown()"
-                [placeholder]="placeholder() ?? (example() ? ('e.g.' | translate) + ' ' + example() : '')"
+                [placeholder]="inForce() ?? (example() ? ('e.g.' | translate) + ' ' + example() : '')"
                 [readOnly]="readonly()"
                 (input)="setText($event)"
+                (blur)="typedAt.set(undefined)"
               />
               <ng-content />
             </div>
           }
         }
       }
-      <c8y-messages [attr.id]="id() + '-msg'" [helpMessage]="(state.missing(path()) ? 'Required' : (hint() ?? (secret() && value() !== undefined ? secretHint : ''))) | translate">
+      <c8y-messages [attr.id]="id() + '-msg'" [helpMessage]="(state.missing(path()) ? 'Required' : (hint() ?? inherited()?.hint ?? (secret() && value() !== undefined ? secretHint : ''))) | translate">
         @if (error(); as e) {
           <c8y-message>{{ e }}</c8y-message>
         }
@@ -277,6 +292,9 @@ export class FormFieldComponent {
   readonly revealed = signal(false);
   readonly secretHint = gettext('Kept in the file as plain text, so everyone who can read the repository entry or the gateway\'s file sees it. A password_file on the gateway keeps it out of the file.');
   readonly value = computed(() => this.state.value(this.path()));
+  readonly inherited = computed(() => this.state.inherited(this.path()));
+  /** What an empty field shows: the value it inherits or got back when it was emptied, else the `placeholder`. */
+  readonly inForce = computed(() => this.inherited()?.text ?? ((this.shown() === '' && this.textOf(this.value())) || this.placeholder()));
   readonly error = computed(() => this.state.error(this.path()));
   /** The options, plus the current value when the file holds one the form does not offer. */
   readonly choices = computed(() => {
@@ -286,20 +304,24 @@ export class FormFieldComponent {
   });
   readonly shownChoice = computed(() => (this.value() === undefined ? '' : String(this.value())));
 
+  private readonly switches = new SwitchMemory();
   /** What is being typed, kept while it still means the stored value ("1." while typing 1.5). */
   private readonly draft = signal<string | undefined>(undefined);
+  /** The field that is typed in: its text stays until it is left, also when the file needs no value for it. */
+  readonly typedAt = signal<string | undefined>(undefined);
   readonly shown = computed(() => {
     const draft = this.draft();
     const value = this.value();
-    if (draft !== undefined && JSON.stringify(this.parse(draft)) === JSON.stringify(value)) {
+    if (draft !== undefined && (this.typedAt() === this.path() || JSON.stringify(this.parse(draft)) === JSON.stringify(value))) {
       return draft;
     }
-    return this.kind() === 'list' ? listText(value) : displayValue(value);
+    return this.textOf(value);
   });
 
   setText(event: Event): void {
     const text = (event.target as HTMLInputElement).value;
     this.draft.set(text);
+    this.typedAt.set(this.path());
     this.state.set(this.path(), this.parse(text));
   }
 
@@ -307,6 +329,8 @@ export class FormFieldComponent {
     const text = (event.target as HTMLSelectElement).value;
     const option = this.options().find(o => String(o) === text);
     this.state.set(this.path(), text === '' ? undefined : (option ?? text));
+    // Not set can give the value that was there, from the library: nothing changes, so nothing is rendered.
+    (event.target as HTMLSelectElement).value = this.shownChoice();
   }
 
   setChecked(event: Event): void {
@@ -314,8 +338,11 @@ export class FormFieldComponent {
   }
 
   setToggle(event: Event): void {
-    const on = (event.target as HTMLInputElement).checked;
-    this.state.set(this.path(), on === this.fallback() ? undefined : on);
+    this.state.set(this.path(), switched(this.value(), (event.target as HTMLInputElement).checked, this.fallback(), this.switches));
+  }
+
+  private textOf(value: unknown): string {
+    return this.kind() === 'list' ? listText(value) : displayValue(value);
   }
 
   private parse(text: string): unknown {
@@ -387,7 +414,7 @@ export class FormSectionComponent {
     }
     @if (primary()) {
       @if (state.error(base()); as e) {
-        <div class="alert alert-danger" role="alert">{{ legend() | translate }}: {{ e }}</div>
+        <div class="alert alert-danger" role="alert">{{ name() | translate }}: {{ e }}</div>
       }
       @for (t of tableErrors(); track t.key) {
         <div class="alert alert-danger" role="alert">{{ t.key }}: {{ t.error }}</div>
@@ -420,6 +447,8 @@ export class FormShapeComponent {
   readonly base = input.required<string>();
   readonly schema = input<any>();
   readonly legend = input('');
+  /** What the table's error is about: the legend, or the table's own name where the fields have none. */
+  readonly name = computed(() => this.legend() || labelOf(this.base().split('/').pop() ?? ''));
   /** Only these keys; without it, every key but `skip`. */
   readonly only = input<readonly string[]>();
   readonly skip = input<readonly string[]>([]);
@@ -612,7 +641,7 @@ let inputIds = 0;
           <div class="c8y-select-wrapper">
             <select class="form-control" [id]="id" [attr.aria-describedby]="id + '-msg'" [disabled]="readonly()" (change)="emit($event)">
               @if (placeholder() !== undefined) {
-                <option value="" [selected]="value() === undefined">{{ placeholder() }}</option>
+                <option value="" [disabled]="needed()" [selected]="shown() === ''">{{ placeholder() }}</option>
               }
               @for (o of choices(); track o.value) {
                 <option [value]="o.value" [selected]="o.value === shown()">{{ o.label | translate }}</option>
@@ -645,20 +674,33 @@ let inputIds = 0;
 export class FormInputComponent {
   readonly label = input.required<string>();
   readonly value = input<unknown>();
-  readonly kind = input<'text' | 'number' | 'password' | 'choice'>('text');
+  /** `list`: names with commas between them, one as a text and more as a list. */
+  readonly kind = input<'text' | 'number' | 'password' | 'choice' | 'list'>('text');
   readonly options = input<readonly InputOption[]>([]);
   readonly placeholder = input<string>();
   readonly hint = input<string>();
   readonly error = input<string>();
   readonly readonly = input(false);
+  /** For a choice that has to be made: the placeholder can't be chosen. */
+  readonly needed = input(false);
   /** Reports a text while it is typed, for one a button waits for, and not only when the field is left. */
   readonly live = input(false);
   readonly columns = input(inject(FORM_COLUMNS, { optional: true }) ?? FIELD_COLUMNS);
-  readonly valueChange = output<string | number | undefined>();
+  readonly valueChange = output<string | number | string[] | undefined>();
 
   readonly id = `tdot-input-${++inputIds}`;
   readonly revealed = signal(false);
-  readonly shown = computed(() => (this.value() === undefined || this.value() === null ? '' : String(this.value())));
+  /** The typed names, kept while they still mean the value, so that a comma isn't taken away. */
+  private readonly draft = signal<string | undefined>(undefined);
+  readonly shown = computed(() => {
+    const value = this.value();
+    if (this.kind() !== 'list') {
+      return value === undefined || value === null ? '' : String(value);
+    }
+    const draft = this.draft();
+    const stored = listText(value);
+    return draft !== undefined && listText(listValue(draft)) === stored ? draft : stored;
+  });
   /** The options, plus the current value when it is none of them. */
   readonly choices = computed<InputOption[]>(() => {
     const current = this.shown();
@@ -667,14 +709,22 @@ export class FormInputComponent {
   });
 
   emit(event: Event): void {
-    const text = (event.target as HTMLInputElement | HTMLSelectElement).value.trim();
-    if (text === '') {
+    const typed = (event.target as HTMLInputElement | HTMLSelectElement).value;
+    const text = typed.trim();
+    if (this.kind() === 'list') {
+      this.draft.set(typed);
+      this.valueChange.emit(listValue(text, true));
+    } else if (text === '') {
       this.valueChange.emit(undefined);
     } else if (this.kind() === 'number') {
       const n = Number(text);
       this.valueChange.emit(Number.isFinite(n) ? n : text);
     } else {
       this.valueChange.emit(text);
+    }
+    if (this.kind() === 'choice') {
+      // The value decides what the list shows, also when the change is asked about first, or not made.
+      (event.target as HTMLSelectElement).value = this.shown();
     }
   }
 }

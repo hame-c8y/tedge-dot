@@ -237,3 +237,23 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 - [x] 25.5 Allow deprecated security goes and comes back with the default pair in Connector settings; tests
 - [x] 25.6 Spec, design, user doc and release note
 - [x] 25.7 Walk 25.1 to 25.5 in the app at connector, device, point and a library's point; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 26. Second review of PR 185, and an alarm on the connection
+- [x] 26.1 The cards write against the library's point: `false` for off, `true` or the table for on, a table with the differences or a list, nothing where the library gives the same; switching back gives the first text; tests with the library's and the own value at none, on and off for every card, Enabled and Publish samples
+- [x] 26.2 The rest of a condition stays, a second limit shows, and another comparison takes its value; Set and Group take several names; tests
+- [x] 26.3 Enabled, Publish samples and the other fields of an override show the library's value; Publish samples names what needs it
+- [x] 26.4 Measurement series in place of Point separator in Device settings; a check for points with the same series; a test that every field's path is a key of the schema; tests, and the answers of tedge-dot 0.1.0 for 500 generated files
+- [x] 26.5 A problem wins over a warning at the same place, in either order of the devices; tests
+- [x] 26.6 Aggregates' endings only with `by = "sample"` in force and without `every = true`; uploads to the repository are checked as the editor checks a file; last values of a former device never arrive, also after no device; tests
+- [x] 26.7 Alarm on the connection in Device settings with the fields of the Alarm card, its warnings and its line in the list of changes; a warning for tedge-dot 0.1.0 and older; tests that run the flow itself
+- [x] 26.8 Spec, design, user doc and release note
+- [x] 26.9 Walk 26.1 to 26.4 and 26.7 in the app; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+- [x] 26.10 When goes there and back without losing the condition, for alarms, events and the connection alarm; after an edit the typed value goes along; tests
+- [x] 26.11 The address of an override starts from the library's, in the numbering of the device's namespaces, and goes when it says nothing new; tests
+- [x] 26.12 Incomplete addresses are problems at their fields for all seven protocols, in connector files and libraries; tests, and the answers of tedge-dot 0.1.0 for 3,080 generated files
+- [x] 26.13 A library's set name comes along only when it was in force; the list of changes knows an override with an address of its own; an event whose condition always holds says Never raised; the placeholder of an event's text; tests
+- [x] 26.14 Spec, design, user doc and release note
+- [x] 26.15 Walk 26.10 to 26.13 in the app; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+- [x] 26.16 Add device has no Protocol and no File field: the device goes into the open file with its protocol, which stands at the Connection heading; a file without a protocol or with an unknown one can't take a device there; the code for other targets goes; tests, spec, design and user doc
+- [x] 26.17 An emptied field of an override's address gets the library's value again; a missing address is Required at the fields it needs, and a group's error always has a name; Add device says where a file without a protocol gets one; tests, spec, design and user doc; walked in the app
+- [x] 26.18 Protocol in Connector and Library settings shows when a file has none, and the one chosen is written without touching addresses; Device settings say where to choose it, as Add device does; tests, spec, design and user doc; walked in the app

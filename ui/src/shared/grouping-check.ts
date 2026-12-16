@@ -10,6 +10,7 @@
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
 import { type Config } from '../generated/config-builder';
+import { Findings } from './findings';
 import { type InForce, groupingInForce } from './in-force';
 import { type LibraryCatalog, resolveDevice } from './libraries';
 import { contextOf } from './point-views';
@@ -72,9 +73,8 @@ function tableProblems(config: Config, table: unknown, base: string): FieldProbl
  */
 export function groupingProblems(config: Config, catalog: LibraryCatalog | undefined): { fields: FieldProblem[]; warnings: FieldProblem[] } {
   const fields = tableProblems(config, config['connector'], '/connector');
-  const warnings: FieldProblem[] = [];
+  const found = new Findings();
   const protocol = String(config['connector']?.protocol ?? '');
-  const reported = new Set<string>();
   tablesOf(config['device']).forEach((device, d) => {
     if (!isTable(device) || device['enabled'] === false) {
       return;
@@ -101,14 +101,10 @@ export function groupingProblems(config: Config, catalog: LibraryCatalog | undef
             : row.path
               ? problemAt(config, pathOf(row.own, row.path, needs.key), `Duration needed, such as ${needs.example}`)
               : problemAt(config, `${base}/points_from`, `point "${row.id}" of "${row.library}" needs grouping.${needs.key}, such as ${needs.example}`);
-      const once = row.path || source !== 'library' ? problem.path : `${problem.path} ${row.library}`;
-      if (!reported.has(once)) {
-        reported.add(once);
-        (unsure ? warnings : fields).push(problem);
-      }
+      found.add(!unsure, problem, row.path || source !== 'library' ? problem.path : `${problem.path} ${row.library}`);
     }
   });
-  return { fields, warnings };
+  return { fields: [...fields, ...found.fields], warnings: found.warnings };
 }
 
 /**

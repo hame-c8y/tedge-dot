@@ -68,6 +68,19 @@ settings of a device or the whole file, open in bottom drawers.
   switch that allows it, also in Connector settings and **Add device**.
 - The point library path takes a list of folders, and AVEVA PI's sign-in and TLS settings have fields
   of their own.
+- A point that overrides a library's shows the library's values, and holds only what differs from
+  them. Its cards, **Enabled** and **Publish samples** can be switched off and on again. Changing
+  one field of its address keeps the library's other fields.
+- **Connection alarm** in Device settings raises an alarm while a device is not connected, with a
+  severity, a text and a delay of your own. It needs a tedge-dot newer than 0.1.0, and the editor
+  warns when the gateway's is older.
+- In grouped output, a device can set one measurement series for its points. The editor warns when
+  two points would overwrite each other's values, and reports it as an error where tedge-dot refuses
+  the file.
+- An incomplete address, such as an OPC UA index without a node ID, is an error at its field, where
+  tedge-dot would refuse the whole file.
+
+- An upload to the repository gets the same checks as a file in the editor.
 
 The file format stays the same, and a form edit still keeps the file's comments and layout. Add
 device sends nothing to the gateway: a new device is installed with its file.

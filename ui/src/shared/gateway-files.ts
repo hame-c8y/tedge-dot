@@ -10,6 +10,7 @@
 import { parseToml } from '../generated/config-builder';
 import type { Draft } from './drafts';
 import { type FileChange, fileChanges } from './file-changes';
+import type { LibraryCatalog } from './libraries';
 import { missingOnGateway } from './missing-file';
 import { type ManagedFile, fileOfType } from './naming';
 
@@ -45,6 +46,8 @@ export interface GatewayInputs {
   sameAsSent?: ReadonlyMap<string, boolean>;
   /** The loaded text behind a content source. */
   textOf?: (source: ContentSource) => string | undefined;
+  /** The libraries, for the words of the changes. */
+  catalog?: LibraryCatalog;
 }
 
 export type FileStatus =
@@ -74,7 +77,7 @@ const RUNNING = new Set(['PENDING', 'EXECUTING']);
 /**
  * The protocol in a connector file's `[connector]` table. A file that doesn't parse, such as a draft
  * with a syntax error, still says it when that table has its line, so that it keeps its protocol in
- * the list and stays a target of Add device. A `protocol` of another table never counts.
+ * the list. A `protocol` of another table never counts.
  */
 export function connectorProtocol(text: string): string | undefined {
   try {
@@ -224,12 +227,12 @@ export function gatewayFiles(inputs: GatewayInputs): GatewayFile[] {
   return files.sort(compareFiles).map(file => {
     const draft = inputs.drafts.get(file.type);
     if (!supported.has(file.type)) {
-      return { file, status: { kind: 'new' }, changes: draft ? fileChanges(draft.base, draft.text) : [], draft };
+      return { file, status: { kind: 'new' }, changes: draft ? fileChanges(draft.base, draft.text, inputs.catalog) : [], draft };
     }
     const send = lastSend(inputs, file.type);
     const source = sourceOf(send, inputs.snapshots.get(file.type), inputs.sameAsSent?.get(file.type));
     const status = statusOf(file.type, inputs.operations, send, source);
-    const changes = draft ? fileChanges((source && inputs.textOf?.(source)) ?? draft.base, draft.text) : [];
+    const changes = draft ? fileChanges((source && inputs.textOf?.(source)) ?? draft.base, draft.text, inputs.catalog) : [];
     return { file, status, ...(source ? { source } : {}), changes, ...(draft ? { draft } : {}) };
   });
 }

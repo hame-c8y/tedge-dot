@@ -9,13 +9,13 @@ import { BsModalService } from 'ngx-bootstrap/modal';
 import { PopoverDirective } from 'ngx-bootstrap/popover';
 
 import { FileEditorComponent } from '../connectors/file-editor.component';
-import type { DeviceForFile } from '../connectors/connector-form.component';
 import type { Config } from '../generated/config-builder';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import type { Draft } from '../shared/drafts';
 import { fromTabParams } from '../shared/editor-context';
 import { type VersionChanges, installedOf, versionChanges } from '../shared/file-changes';
 import { type FileCheckOptions, checkFile } from '../shared/file-checks';
+import { declaresConnectionAlarm } from '../shared/connection-alarm';
 import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash, versionWarnings } from '../shared/gateway-checks';
 import type { GatewayFile } from '../shared/gateway-files';
 import { type Confirmation, type InstallResult, type Step, followPending, install } from '../shared/install-flow';
@@ -272,13 +272,11 @@ const SLOW_AFTER = 15_000;
                 [editorId]="'tdot-pane-toml'"
                 [checkOptions]="checkOptions()"
                 [gateway]="device().id ? device() : undefined"
-                [gatewayFiles]="connectorFiles()"
                 [libraryDevices]="libraryDevices()"
                 [canAddEntries]="canAdd"
                 (pointsFromNamespace)="fromNamespace($event)"
                 [openDevice]="openDevice()"
                 [installed]="installed()"
-                (deviceForFile)="deviceForFile.emit($event)"
                 (libraryCreated)="files.addLibrary($event)"
                 (deviceOpened)="files.openDevice.set(undefined)"
               />
@@ -509,8 +507,6 @@ export class FilePaneComponent {
   readonly handedNote = input<string | undefined>(undefined);
   /** The file was discarded and is gone from the list. */
   readonly removed = output<void>();
-  /** Add device chose another file of the gateway, or a new file. */
-  readonly deviceForFile = output<DeviceForFile>();
 
   readonly views: { id: View; label: string }[] = [
     { id: 'form', label: gettext('Form') },
@@ -602,12 +598,6 @@ export class FilePaneComponent {
     unknownLibrariesAsWarnings: true,
   }));
   readonly checks = computed(() => checkFile(this.file().file.kind, this.text(), this.checkOptions()));
-  /** The gateway's connector files, which Add device can add a device to. */
-  readonly connectorFiles = computed(() =>
-    this.files
-      .files()
-      .flatMap(f => (f.file.kind === 'connector' ? [{ name: f.file.name, protocol: this.files.protocolOfFile(f), devices: this.files.devicesOfFile(f) }] : []))
-  );
   /** A library's: the servers of the devices here that use it. */
   readonly libraryDevices = computed(() => this.files.devicesOfLibrary(this.file()));
   /** The device the form opens on, once. */
@@ -637,7 +627,7 @@ export class FilePaneComponent {
       f.kind === 'library' &&
       this.file().status.kind === 'new' &&
       !this.files.files().some(o => o.file.kind === 'library' && o.file.protocol === f.protocol && o.status.kind !== 'new');
-    return versionWarnings(this.device(), { firstLibraryOfProtocol: first });
+    return versionWarnings(this.device(), { firstLibraryOfProtocol: first, connectionAlarm: f.kind === 'connector' && declaresConnectionAlarm(this.checks().config) });
   });
   /** The file a change was uploaded from. */
   readonly fromUpload = computed(() => this.file().draft?.uploaded);
@@ -966,7 +956,7 @@ export class FilePaneComponent {
     const [text, before] = await Promise.all([this.files.snapshotText(h.id), older ? this.files.snapshotText(older.id) : undefined]);
     if (this.historyPick()?.id === h.id) {
       this.historyText.set(text);
-      this.versionChanges.set(versionChanges(text, older ? { text: before } : undefined));
+      this.versionChanges.set(versionChanges(text, older ? { text: before } : undefined, this.files.catalog()));
       // On a phone the version is below the dates, often out of view.
       if (matchMedia('(max-width: 767px)').matches) {
         setTimeout(() => this.version()?.nativeElement.scrollIntoView({ block: 'start' }));

@@ -1,5 +1,6 @@
 import type { Draft } from './drafts';
 import { type ConfigOp, type GatewayInputs, type Snapshot, connectorProtocol, gatewayFiles, isAfter, lastSend, libraryNeed } from './gateway-files';
+import { LibraryCatalog } from './libraries';
 
 const PUMP = 'tedge-dot-opcua-pump';
 const HOST = 'https://t1.example.com';
@@ -178,6 +179,15 @@ describe('gatewayFiles', () => {
       expect(details(() => undefined)).toEqual(['Cyclic read rate 5 s, was 2 s']);
       expect(details(() => toml('3s'))).toEqual(['Cyclic read rate 5 s, was 3 s']);
       expect(details(() => toml('5s'))).toEqual([]);
+    });
+
+    it('names the changes of an override with the libraries it is given', () => {
+      const toml = (meta: string) =>
+        `[connector]\nprotocol = "opcua"\n\n[[device]]\nname = "Pump01"\npoints_from = ["lib"]\n\n[[device.point]]\nid = "temp"\naddress = { node_id = "ns=2;s=Temp", index = 2 }\n${meta}`;
+      const drafts = new Map([[PUMP, draft(toml('meta = { alarm = false }\n'), toml(''))]]);
+      const point = [{ id: 'temp', address: { node_id: 'ns=2;s=Temp' }, meta: { alarm: {} } }];
+      const catalog = new LibraryCatalog([{ protocol: 'opcua', name: 'lib', source: 'repository', config: { library: { protocol: 'opcua' }, point } }]);
+      expect(pump({ drafts, catalog }).changes.flatMap(c => c.details)).toEqual(['Alarm off']);
     });
 
     it('lists a new file in its group', () => {

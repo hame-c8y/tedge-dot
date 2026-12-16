@@ -16,8 +16,7 @@ import { packagedClash, serviceNameOf, setServiceName } from '../shared/service-
 import { secretRanges } from '../shared/secrets';
 import { emitLibraryToml, writeKeepingLayout } from '../shared/toml-write';
 import { TOML_LANGUAGE_ID, tomlLanguage } from '../shared/toml-language';
-import { ConnectorFormComponent, type DeviceForFile } from './connector-form.component';
-import type { GatewayFileChoice } from './drawers/add-device.drawer';
+import { ConnectorFormComponent } from './connector-form.component';
 import { LibraryFormComponent } from './library-form.component';
 
 const MARKER_OWNER = 'tedge-dot';
@@ -82,13 +81,11 @@ export interface FormEdit {
             [revision]="revision()"
             [fileName]="fileName()"
             [checkOptions]="checkOptions()"
-            [gatewayFiles]="gatewayFiles()"
             [canAddEntries]="canAddEntries()"
             [openDevice]="openDevice()"
             [installed]="installed()"
             [write]="write"
             (pointsFromNamespace)="pointsFromNamespace.emit($event)"
-            (deviceForFile)="deviceForFile.emit($event)"
             (libraryCreated)="libraryCreated.emit($event)"
             (deviceOpened)="deviceOpened.emit()"
           />
@@ -223,8 +220,6 @@ export class FileEditorComponent {
   readonly checkOptions = input<FileCheckOptions>();
   /** The gateway, when the host knows it (its OT connectors tab): last values and device states need it. */
   readonly gateway = input<IManagedObject>();
-  /** On a gateway's tab: its connector files, which Add device can add a device to. */
-  readonly gatewayFiles = input<readonly GatewayFileChoice[]>([]);
   /** On a gateway's tab, for a library: the devices there that use it, for Browse. */
   readonly libraryDevices = input<readonly LibraryUser[]>([]);
   /** Whether the user may add repository entries, for Add device's Save as library. */
@@ -243,8 +238,6 @@ export class FileEditorComponent {
   readonly serviceNameSet = output<string>();
   /** Add points from a namespace scan: for a connector file, to the device with this index. */
   readonly pointsFromNamespace = output<number | undefined>();
-  /** Add device chose another file of the gateway, or a new file: the host opens it with the device. */
-  readonly deviceForFile = output<DeviceForFile>();
   /** Add device's Save as library created this library in the repository. */
   readonly libraryCreated = output<KnownLibrary>();
   /** The form shows `openDevice`, or a device the user chose since. */

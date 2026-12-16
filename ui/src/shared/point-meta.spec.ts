@@ -720,6 +720,12 @@ describe('conditions a value can meet', () => {
     expect(alarm('float32', 'when = { equals = true, below = 5 }')).toBeUndefined();
     expect(event('float32', '')).toBeUndefined();
     expect(event('float32', 'when = { equals = true }')).toBe('Never raised: the value is a number');
+    // ot-event raises one when its condition starts to hold: always is never, unless it counts every value.
+    expect(event('uint16', 'when = { not_equals = "1" }')).toBe('Never raised: the condition always holds');
+    expect(event('uint16', 'every = false, when = { not_equals = "1" }')).toBe('Never raised: the condition always holds');
+    expect(event('uint16', 'every = true, when = { not_equals = "1" }')).toBe('Always raised: the value is a number');
+    expect(event('uint16', 'every = true, when = { equals = "1" }')).toBe('Never raised: the value is a number');
+    expect(event('uint16', 'when = { not_equals = ["1", 2] }')).toBeUndefined();
     // A value map's output counts, and a point whose value isn't known gets no warning.
     expect(alarmsOf(point('[[point]]\nid = "s"\ndatatype = "uint16"\nmap = { cases = [{ from = 1, to = "ON" }] }\nmeta.alarm = { when = { equals = "ON" } }\n'))[0].warning).toBeUndefined();
     expect(alarmsOf({ id: 'x', meta: { alarm: {} } })[0].warning).toBeUndefined();

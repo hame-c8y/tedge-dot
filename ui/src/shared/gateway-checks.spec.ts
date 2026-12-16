@@ -93,6 +93,17 @@ describe('versions', () => {
     expect(versionWarnings(gateway('0.0.20', '2.1.0'), { firstLibraryOfProtocol: true })).toEqual([]);
     expect(versionWarnings({}, { firstLibraryOfProtocol: true })).toEqual([]);
   });
+
+  it('warn of a connection alarm on a tedge-dot without them', () => {
+    for (const version of ['0.1.0', '0.1.0-1', '0.0.23', '0.1.0~rc1']) {
+      expect(versionWarnings(gateway(version, '2.1.0'), { connectionAlarm: true })).toEqual([`tedge-dot ${version} has no connection alarms yet.`]);
+      expect(versionWarnings(gateway(version, '2.1.0'))).toEqual([]);
+    }
+    for (const version of ['0.1.1', '0.1.1-1', '0.1.1~dev5', '0.2.0', '1.0.0']) {
+      expect(versionWarnings(gateway(version, '2.1.0'), { connectionAlarm: true })).toEqual([]);
+    }
+    expect(versionWarnings({}, { connectionAlarm: true })).toEqual([]);
+  });
 });
 
 describe('offlineSince', () => {

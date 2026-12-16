@@ -170,7 +170,7 @@ describe("a patch that changes a library's point between a value and a method", 
       name: 'machine',
       source: 'repository' as LibrarySource,
       config: parseToml(
-        '[library]\nprotocol = "opcua"\n\n[[point]]\nid = "fail"\naccess = "call_method"\naddress = { object_id = "ns=2;s=M", method_id = "ns=2;s=M.Fail" }\n\n[[point]]\nid = "running"\ndatatype = "bool"\naddress = { node_id = "ns=2;s=Running" }\n\n[[point]]\nid = "bare"\nname = "Bare"\n\n[[point]]\nid = "untyped"\naddress = { node_id = "ns=2;s=Untyped" }\n\n[[point]]\nid = "setting"\naddress = { node_id = "ns=2;s=Setting" }\nmeta = { parameter = true }\n'
+        '[library]\nprotocol = "opcua"\n\n[[point]]\nid = "fail"\naccess = "call_method"\naddress = { object_id = "ns=2;s=M", method_id = "ns=2;s=M.Fail" }\n\n[[point]]\nid = "running"\ndatatype = "bool"\naddress = { node_id = "ns=2;s=Running" }\n\n[[point]]\nid = "untyped"\naddress = { node_id = "ns=2;s=Untyped" }\n\n[[point]]\nid = "setting"\naddress = { node_id = "ns=2;s=Setting" }\nmeta = { parameter = true }\n'
       ),
     },
   ]);
@@ -212,7 +212,7 @@ describe("a patch that changes a library's point between a value and a method", 
   });
 
   it("leaves the patch's own keys to the check of the keys", () => {
-    expect(check('running', 'call_method', libraries, 'datatype = "bool"\n').map(p => p.path)).toEqual([`${at}/datatype`]);
+    expect(check('running', 'call_method', libraries, 'datatype = "bool"\n').map(p => p.path)).toEqual([`${at}/datatype`, `${at}/address/object_id`, `${at}/address/method_id`]);
     expect(check('fail', 'read', libraries, METHOD).map(p => p.path)).toEqual([`${at}/address/object_id`, `${at}/address/method_id`]);
   });
 
@@ -225,7 +225,6 @@ describe("a patch that changes a library's point between a value and a method", 
     expect(check('running', 'read_write')).toEqual([]);
     expect(check('running', '')).toEqual([]);
     expect(check('fail', 'call_method')).toEqual([]);
-    expect(check('bare', 'read')).toEqual([]);
     expect(check('running', 'call_method', new LibraryCatalog([])).filter(p => p.path.endsWith('/access'))).toEqual([]);
   });
 });

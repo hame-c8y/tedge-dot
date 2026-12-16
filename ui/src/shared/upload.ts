@@ -2,8 +2,8 @@
  * Uploading an existing connector file or point library: what the file becomes in the repository,
  * and whether it can be added as it is.
  */
+import { checkFile } from './file-checks';
 import { type FileKind, type ManagedFile, connectorFile, isValidConnectorName, isValidName, isValidProtocol, libraryFile, normalizeName } from './naming';
-import { validateConnectorFile, validateLibraryFile } from './validation';
 
 export type UploadStatus = 'ready' | 'problems' | 'syntax' | 'not-connector' | 'bad-name';
 
@@ -21,10 +21,14 @@ export interface UploadCheck {
   file?: ManagedFile;
 }
 
-/** Checks one uploaded file the way the editor checks a file before saving. */
+/**
+ * Checks one uploaded file the way the editor checks a file before saving. Warnings don't keep it
+ * from being added. The point libraries it names are not looked up here, so what only they decide
+ * is a warning, too.
+ */
 export function checkUpload(source: string, text: string): UploadCheck {
   const fileName = normalizeName(source);
-  const connector = validateConnectorFile(text);
+  const connector = checkFile('connector', text);
   // A file that does not parse tells it by its table headers, so it still opens in the right editor.
   const isLibrary = connector.config
     ? connector.config['library'] !== undefined && connector.config['connector'] === undefined
@@ -51,7 +55,7 @@ export function checkUpload(source: string, text: string): UploadCheck {
       return { source, fileName, kind: 'library', status: 'problems', reason: 'The [library] table names no protocol.' };
     }
     const file = libraryFile(protocol, fileName);
-    const library = validateLibraryFile(text);
+    const library = checkFile('library', text);
     if (library.fields.length) {
       return { source, fileName, kind: file.kind, file, status: 'problems', reason: problemText(library.fields) };
     }

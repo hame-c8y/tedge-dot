@@ -26,6 +26,19 @@ describe('checkUpload', () => {
     expect(check.reason).toMatch(/^1 problem, for example connector › log_level/);
   });
 
+  it('reports what the connectors refuse beyond the schema, and adds a file with warnings', () => {
+    const file = (connector: string, point: string) =>
+      `[connector]\nprotocol = "opcua"\noutput = "group"\n${connector}\n[[device]]\nname = "M"\nprotocol_address = { endpoint = "opc.tcp://127.0.0.1:4840" }\n${['a', 'b']
+        .map(id => `[[device.point]]\nid = "${id}"\ndatatype = "float64"\naddress = { node_id = "ns=2;s=${id}" }\n${point}\n`)
+        .join('')}`;
+    const refused = checkUpload('x.toml', file('grouping = { by = "sample" }', ''));
+    expect([refused.status, refused.reason]).toEqual(['problems', expect.stringContaining('Duration needed')]);
+    expect(checkUpload('x.toml', file('', 'meta.measurement.series = "T"'))).toMatchObject({ status: 'ready', reason: '' });
+    const library = (point: string) => `[library]\nprotocol = "opcua"\n[[point]]\nid = "a"\ndatatype = "float64"\naddress = { node_id = "ns=2;s=a" }\n${point}\n`;
+    expect(checkUpload('x.toml', library('meta.alarm = { when = { above = "" } }')).status).toBe('problems');
+    expect(checkUpload('x.toml', library('grouping = { by = "sample" }')).status).toBe('ready');
+  });
+
   it('adds a point library as a library of its protocol', () => {
     const check = checkUpload('acme-meter.toml', read('demo', 'points.d', 'modbus', 'demo-sim.toml'));
     expect(check.status).toBe('ready');

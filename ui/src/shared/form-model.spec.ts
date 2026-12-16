@@ -30,6 +30,7 @@ import {
   shapeFields,
   splitList,
   switchProtocol,
+  withProtocol,
   uniqueId,
 } from './form-model';
 import { validateConnectorFile, validateLibraryFile } from './validation';
@@ -225,6 +226,32 @@ describe('switchProtocol', () => {
     const next = switchProtocol(config, 'modbus');
     expect(next.connector.sampling_interval).toBeUndefined();
     expect(next.device[0].point[0].subscribe).toBeUndefined();
+  });
+});
+
+describe('withProtocol', () => {
+  const FILE = '[connector]\nservice_name = "x"\n\n[[device]]\nname = "Pump01"\nprotocol_address = { transport = "tcp", host = "10.0.0.7" }\n\n[[device.point]]\nid = "flow"\ndatatype = "float32"\naddress = { table = "holding", address = 7 }\n';
+
+  it('adds only the key to a file without a protocol, whichever is chosen and chosen again', () => {
+    const file = parseToml(FILE);
+    for (const protocol of PROTOCOL_IDS) {
+      const once = withProtocol('connector', file, file, protocol);
+      expect(once).toEqual({ ...file, connector: { ...file['connector'], protocol } });
+      expect(withProtocol('connector', file, once, 'modbus')).toEqual({ ...file, connector: { ...file['connector'], protocol: 'modbus' } });
+    }
+    expect(validateConnectorFile(emitToml(withProtocol('connector', file, file, 'modbus'))).fields).toEqual([]);
+    expect(withProtocol('connector', {}, {}, 'snmp')).toEqual({ connector: { protocol: 'snmp' } });
+    const library = parseToml('[library]\ntype = "t"\n\n[[point]]\nid = "flow"\naddress = { node_id = "ns=2;s=F" }\n');
+    expect(withProtocol('library', library, library, 'opcua')).toEqual({ ...library, library: { type: 't', protocol: 'opcua' } });
+  });
+
+  it('switches a file that has one, also an unknown one', () => {
+    for (const protocol of ['opcua', 'foo']) {
+      const file = parseToml(FILE.replace('[connector]', `[connector]\nprotocol = "${protocol}"`));
+      expect(withProtocol('connector', file, file, 'modbus')).toEqual(switchProtocol(file, 'modbus'));
+    }
+    const library = newLibrary('opcua');
+    expect(withProtocol('library', library, library, 'canbus')).toEqual(switchLibraryProtocol(library, 'canbus'));
   });
 });
 

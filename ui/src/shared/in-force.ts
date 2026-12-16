@@ -11,7 +11,7 @@
  * resolves on its own.
  */
 import { groupingOf, levelNaming, type LevelNaming } from '../generated/batch';
-import { type Config } from '../generated/config-builder';
+import { type Config, getAt } from '../generated/config-builder';
 import { type LibraryCatalog, resolveDevice } from './libraries';
 
 /** Where a value in force comes from. */
@@ -321,6 +321,20 @@ export function libraryPointOf(
   const { point: _own, ...device } = deviceOf(config, d);
   const found = resolveDevice(device, protocolOf(config), catalog).inherited.find(p => p.point['id'] === id);
   return found && { point: found.point, library: found.library };
+}
+
+/**
+ * The library's value of a field of a point that overrides a library's, by the field's path in the
+ * point, such as `/unit` or `/transform/offset`: what the point gets while its own is empty. An
+ * address counts as a whole (contract §3.4), so one of its own leaves nothing of the library's.
+ */
+export function libraryValue(ctx: PointContext, path: string): InForce | undefined {
+  const { own, lib, library } = levelsOf(ctx);
+  if (path.startsWith('/address/') && own['address'] !== undefined) {
+    return undefined;
+  }
+  const value = getAt(lib, path);
+  return value === undefined || isTable(value) ? undefined : { value, source: 'library', library };
 }
 
 const HINTS: Record<Exclude<Source, 'library' | 'default'>, string> = {
