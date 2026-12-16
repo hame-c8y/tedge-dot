@@ -1,10 +1,11 @@
-import { Component, OnInit, computed, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, signal, untracked } from '@angular/core';
 import { CoreModule, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
 import { SCHEMA, getAt, protocolInfo, setAt, type Config } from '../../generated/config-builder';
 import { extraKeys, removeDevice } from '../../shared/form-model';
 import { deviceTypeInForce, hintFor } from '../../shared/in-force';
+import { needsDeprecatedAllowed } from '../../shared/opcua-security';
 import { type SignIn, TRANSPORT_KEYS, durationText, signInOf, withoutOtherChoices } from '../../shared/point-views';
 import { FORM_COLUMNS, FormFieldComponent, FormLibrariesComponent, FormState } from '../form-parts';
 import { DeviceConnectionComponent } from '../points/device-connection.component';
@@ -124,6 +125,16 @@ export class DeviceSettingsDrawerComponent extends SettingsDrawer implements OnI
       ? 'Cyclic read rate, sampling interval, transmit, namespaces, certificate checks, requests in flight, password file, disable the device'
       : 'Cyclic read rate, transmit, requests in flight, default value mode, disable the device'
   );
+
+  constructor() {
+    super();
+    // A deprecated security waits for the switch in Advanced.
+    effect(() => {
+      if (needsDeprecatedAllowed(this.state.errors(), this.address())) {
+        untracked(() => this.state.open(`${this.device()}/advanced`));
+      }
+    });
+  }
 
   override ngOnInit(): void {
     super.ngOnInit();

@@ -81,6 +81,16 @@ export function switchAccess(protocol: string, point: Config, to: 'value' | 'met
 }
 
 /**
+ * An error that no field of Read by shows, for the choice itself: of `subscribe`, or of the interval
+ * that the other choice uses, with its key.
+ */
+export function readByError(errors: ReadonlyMap<string, string>, base: string, readBy: 'subscription' | 'cyclic'): string | undefined {
+  const other = readBy === 'subscription' ? 'poll_interval' : 'sampling_interval';
+  const message = errors.get(`${base}/${other}`);
+  return errors.get(`${base}/subscribe`) ?? (message && `${other}: ${message}`);
+}
+
+/**
  * The point read the other way, without the interval only the former way uses: a connector takes
  * a `poll_interval` for the sampling interval of a subscription that has none of its own.
  * `libraryPoint` is the point it patches, as for `withReadBy`.

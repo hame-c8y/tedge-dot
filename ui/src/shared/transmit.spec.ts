@@ -13,8 +13,16 @@ import {
   formatDuration,
   isDurationPath,
   isOff,
+  isOn,
+  limitsInterval,
+  type LeftModes,
+  type LeftPolicies,
+  otherPolicyError,
   parseDuration,
   readByOf,
+  switchGroupBy,
+  switchAggregates,
+  switchTransmit,
   tidyDuration,
   type Transmit,
   transmitInForce,
@@ -150,8 +158,10 @@ describe('transmitInForce', () => {
     });
     const held = pumpFile('', 'grouping = { by = "sample", every = "1s" }');
     expect(transmitOf(held)).toEqual({ mode: 'interval', every: '1s', aggregates: [] });
-    // By sample without every is no policy the connectors accept; an aggregate under by = "time" is ignored.
-    expect(transmitOf(pumpFile('', '', 'grouping = { by = "sample" }')).mode).toBe('every');
+    // Without its every yet: the choice stays, and the checks report what is missing.
+    expect(transmitOf(pumpFile('', '', 'grouping = { by = "sample" }'))).toEqual({ mode: 'interval', aggregates: [] });
+    expect(transmitOf(pumpFile('', '', 'grouping = { aggregate = "mean" }'))).toEqual({ mode: 'interval', aggregates: ['mean'] });
+    // An aggregate under by = "time" is ignored.
     expect(transmitOf(pumpFile('grouping = { aggregate = "mean", every = "1s" }', 'grouping = { by = "time" }')).mode).toBe('every');
   });
 });
@@ -317,6 +327,235 @@ describe('withTransmit', () => {
   });
 });
 
+describe('switchTransmit', () => {
+  /** The file after Transmit of bearingTemperature is set to each of `modes` in turn in the drawer; `edit` runs between two. */
+  const choose = (config: Config, modes: Transmit['mode'] | Transmit['mode'][], edit = (c: Config) => c) => {
+    let left: LeftModes = new Map();
+    return [modes].flat().reduce((file, mode, i) => {
+      const at = i ? edit(file) : file;
+      const ctx = ctxOf(at);
+      const next = switchTransmit(ctx.point, transmitOf(at), mode, groupingInForce(ctx), inheritedPolicies(ctx), left);
+      left = next.left;
+      return setAt(at, '/device/0/point/0', next.table);
+    }, config);
+  };
+  const isList = (step: object): step is readonly string[] => Array.isArray(step);
+  /** The file after clicks on modes and aggregates, with edits between them. */
+  const clicks = (config: Config, ...steps: (Transmit['mode'] | readonly string[] | Partial<Transmit>)[]) => {
+    let left: LeftModes = new Map();
+    return steps.reduce<Config>((file, step) => {
+      const ctx = ctxOf(file);
+      const current = transmitOf(file);
+      if (typeof step !== 'string' && !isList(step)) {
+        return apply(file, { ...current, ...step });
+      }
+      const next = typeof step === 'string'
+        ? switchTransmit(ctx.point, current, step, groupingInForce(ctx), inheritedPolicies(ctx), left)
+        : switchAggregates(ctx.point, current, step, inheritedPolicies(ctx), left);
+      left = next.left;
+      return setAt(file, '/device/0/point/0', next.table);
+    }, config);
+  };
+  /** The file after its Every field is cleared. */
+  const clear = (config: Config) => apply(config, { ...transmitOf(config), every: undefined });
+
+  it('starts every interval with 1m when no table sets a duration', () => {
+    const config = choose(pumpFile(), 'interval');
+    expect(pointOf(config)['grouping']).toEqual({ by: 'sample', every: '1m' });
+    expect(transmitOf(config)).toEqual({ mode: 'interval', every: '1m', aggregates: [] });
+  });
+
+  it('starts with 1m also when the choice came without a duration before', () => {
+    expect(pointOf(choose(pumpFile('grouping = { by = "sample" }'), ['change', 'interval']))['grouping']).toEqual({ every: '1m' });
+    expect(pointOf(choose(pumpFile('', '', 'batch = { aggregate = "mean" }'), ['every', 'interval']))).toMatchObject({ grouping: { aggregate: 'mean', every: '1m' } });
+  });
+
+  it('keeps the duration in force, inherited or own', () => {
+    expect(pointOf(choose(pumpFile('grouping = { every = "30s" }'), 'interval'))['grouping']).toEqual({ by: 'sample' });
+    expect(pointOf(choose(pumpFile('', '', 'grouping = { every = "30s" }'), 'interval'))['grouping']).toEqual({ by: 'sample', every: '30s' });
+  });
+
+  it('takes an inherited interval back when a point leaves its own choice', () => {
+    const connector = 'grouping = { aggregate = ["mean", "max"], every = "10s" }';
+    const config = choose(pumpFile(connector, '', 'grouping = { by = "time" }'), 'interval');
+    expect(pointOf(config)).toEqual(pointOf(pumpFile(connector)));
+  });
+
+  it('leaves the change filters behind for every interval: it has no field for them', () => {
+    const own = choose(pumpFile('', '', 'report = { deadband = 2, debounce = "5s", max_interval = "1h" }'), 'interval');
+    expect(pointOf(own)['report']).toEqual({ max_interval: '1h' });
+    const inherited = choose(pumpFile('report = { on_change = true, deadband = 2 }'), 'interval');
+    expect(pointOf(inherited)['report']).toEqual({ on_change: false, deadband: 0 });
+    expect(validateConnectorFile(emitToml(inherited)).fields).toEqual([]);
+  });
+
+  it('gives the file back when other choices are taken back, inherited or own', () => {
+    const files = [
+      pumpFile(),
+      pumpFile('report = { max_interval = "30m" }'),
+      pumpFile('report = { deadband = 2 }'),
+      pumpFile('grouping = { by = "sample", every = "10s" }'),
+      pumpFile('', 'grouping = { aggregate = ["mean", "max"], every = "10s" }'),
+      pumpFile('', '', 'report = { min_interval = "5s" }'),
+      pumpFile('', '', 'report = { deadband = "2%", debounce = "5s", max_interval = "1h" }'),
+      pumpFile('', '', 'grouping = { aggregate = "mean", every = "10s" }'),
+      pumpFile('report = { max_interval = "30m" }', '', 'report = { max_interval = "0" }\n  grouping = { aggregate = "mean", every = "10s" }'),
+      pumpFile('', '', 'batch = { group_by = "sample", every = "30s" }'),
+    ];
+    for (const config of files) {
+      const mode = transmitOf(config).mode;
+      const others = (['every', 'change', 'interval'] as const).filter(m => m !== mode);
+      for (const way of [[others[0]], [others[1]], others, [...others].reverse()]) {
+        expect(choose(config, [...way, mode])).toEqual(config);
+      }
+    }
+  });
+
+  it('does not bring back a key that the policy refuses', () => {
+    expect(pointOf(choose(pumpFile('', '', 'grouping = { by = "time", every = "1m" }'), ['interval', 'every']))['grouping']).toEqual({ by: 'time' });
+  });
+
+  it('keeps an edit of At most every and Heartbeat, which two choices share', () => {
+    const edit = (c: Config) => apply(c, { ...transmitOf(c), max_interval: '2h' });
+    const config = choose(pumpFile('', '', 'report = { deadband = 2, max_interval = "1h" }'), ['every', 'change'], edit);
+    expect(pointOf(config)['report']).toEqual({ deadband: 2, max_interval: '2h' });
+  });
+
+  it('keeps At most every and Heartbeat over aggregates, which take them out', () => {
+    const config = pumpFile('', '', 'report = { max_interval = "30m" }');
+    expect(pointOf(clicks(config, 'interval', ['mean']))).not.toHaveProperty('report');
+    expect(pointOf(clicks(config, 'interval', ['mean'], 'change'))['report']).toEqual({ on_change: true, max_interval: '30m' });
+    expect(clicks(config, 'interval', ['mean'], 'change', 'every')).toEqual(config);
+    expect(clicks(config, 'interval', ['mean'], 'every')).toEqual(config);
+    // An edit under the choice in between counts, also when the aggregates come back first.
+    expect(pointOf(clicks(config, 'change', { max_interval: '2h' }, 'interval', ['mean'], 'every'))['report']).toEqual({ max_interval: '2h' });
+    expect(pointOf(clicks(config, 'interval', ['mean'], 'every', { max_interval: '2h' }, 'interval', 'change'))['report']).toEqual({ on_change: true, max_interval: '2h' });
+  });
+
+  it('keeps At most every of every interval, which has its field, too', () => {
+    const config = pumpFile('', '', 'report = { min_interval = "1h", max_interval = "2h" }');
+    const held = clicks(config, 'interval', { min_interval: '20s' });
+    expect(pointOf(held)['report']).toEqual({ min_interval: '20s', max_interval: '2h' });
+    expect(pointOf(clicks(config, 'interval', { min_interval: '20s' }, 'every'))['report']).toEqual({ min_interval: '20s', max_interval: '2h' });
+    expect(pointOf(clicks(config, 'interval', { min_interval: undefined }, 'every'))['report']).toEqual({ max_interval: '2h' });
+    expect(pointOf(clicks(config, 'interval', 'every', { min_interval: '5s' }, 'interval'))['report']).toEqual({ min_interval: '5s', max_interval: '2h' });
+  });
+
+  it('brings the report policy back when the last aggregate goes', () => {
+    const config = pumpFile('', '', 'report = { min_interval = "20s" }\n  grouping = { by = "sample", every = "1m" }');
+    expect(pointOf(clicks(config, ['mean']))).not.toHaveProperty('report');
+    expect(clicks(config, ['mean'], ['mean', 'max'], ['max'], [])).toEqual(config);
+    const inherited = pumpFile('report = { max_interval = "30m" }', '', 'grouping = { by = "sample", every = "1m" }');
+    expect(pointOf(clicks(inherited, ['mean']))['report']).toEqual({ max_interval: '0' });
+    expect(clicks(inherited, ['mean'], [])).toEqual(inherited);
+    // An inherited aggregate can't go: `last` stands in, and the report policy stays off.
+    const aggregated = clicks(pumpFile('grouping = { aggregate = "mean", every = "1m" }\nreport = { min_interval = "5s" }', '', 'report = { min_interval = "0" }'), []);
+    expect(pointOf(aggregated)).toMatchObject({ grouping: { aggregate: 'last' }, report: { min_interval: '0' } });
+  });
+
+  it('clears the duration back to the inherited one, and to none without one', () => {
+    const inherits = clear(pumpFile('grouping = { by = "sample", every = "30s" }', '', 'grouping = { every = "5s" }'));
+    expect(pointOf(inherits)).not.toHaveProperty('grouping');
+    expect(transmitOf(inherits)).toMatchObject({ mode: 'interval', every: '30s' });
+    const none = clear(pumpFile('', '', 'grouping = { by = "sample", every = "5s" }'));
+    expect(pointOf(none)['grouping']).toEqual({ by: 'sample' });
+    expect(transmitOf(none)).toEqual({ mode: 'interval', aggregates: [] });
+    expect(pointOf(clear(pumpFile('', '', 'grouping = { aggregate = "mean", every = "5s" }')))['grouping']).toEqual({ aggregate: 'mean' });
+  });
+});
+
+describe('the deadband', () => {
+  const set = (deadband: unknown) => getAt(apply(pumpFile(), { mode: 'change', deadband } as Transmit), '/device/0/point/0/report');
+
+  it('is a number, or a percentage as text', () => {
+    expect(set('5')).toEqual({ deadband: 5 });
+    expect(set('0.5')).toEqual({ deadband: 0.5 });
+    expect(set('2%')).toEqual({ deadband: '2%' });
+    expect(set(' 2.5 % ')).toEqual({ deadband: '2.5%' });
+  });
+
+  it('keeps other text for the check to report, once', () => {
+    for (const text of ['abc', '-2%', '-1', '0,5', '2.%']) {
+      const config = apply(pumpFile(), { mode: 'change', deadband: text });
+      expect(getAt(config, '/device/0/point/0/report/deadband')).toBe(text);
+      expect(validateConnectorFile(emitToml(config)).fields.map(f => [f.path, f.message])).toEqual([
+        ['/device/0/point/0/report/deadband', 'A number from 0, or a percentage such as 2%'],
+      ]);
+    }
+  });
+});
+
+describe('every reading', () => {
+  it('takes at most every and a heartbeat, and is every reading with them', () => {
+    const config = apply(pumpFile('report = { max_interval = "1h" }'), { mode: 'every', min_interval: '5s', max_interval: '30m' });
+    expect(pointOf(config)['report']).toEqual({ min_interval: '5s', max_interval: '30m' });
+    expect(transmitOf(config)).toEqual({ mode: 'every', min_interval: '5s', max_interval: '30m' });
+    expect(apply(config, { mode: 'every' })).toEqual(pumpFile('report = { max_interval = "1h" }'));
+  });
+});
+
+describe('switchGroupBy', () => {
+  /** The connector's grouping after Group by is set to each of `choices` in turn. */
+  const groupBy = (connector: string, ...choices: (string | undefined)[]) => {
+    let left: LeftPolicies = new Map();
+    return choices.reduce<Config>((table, by) => {
+      const next = switchGroupBy(table, by, left);
+      left = next.left;
+      return next.table;
+    }, pumpFile(connector)['connector']);
+  };
+
+  it('starts sample with 1m, and frame without a window', () => {
+    expect(groupBy('', 'sample')['grouping']).toEqual({ by: 'sample', every: '1m' });
+    expect(groupBy('', 'frame')['grouping']).toEqual({ by: 'frame' });
+    expect(groupBy('grouping = { every = "10s" }', 'sample')['grouping']).toEqual({ by: 'sample', every: '10s' });
+  });
+
+  it('leaves no key of the former policy', () => {
+    const sample = 'grouping = { by = "sample", every = "10s", aggregate = "mean" }';
+    expect(groupBy(sample, 'time')['grouping']).toEqual({ by: 'time' });
+    expect(groupBy(sample, 'frame')['grouping']).toEqual({ by: 'frame' });
+    expect(groupBy(sample, undefined)).not.toHaveProperty('grouping');
+    expect(groupBy('grouping = { by = "frame", window = "1s" }', 'sample')['grouping']).toEqual({ by: 'sample', every: '1m' });
+  });
+
+  it('brings back what a policy had when the choice is taken back', () => {
+    for (const connector of ['', 'grouping = { by = "sample", every = "10s", aggregate = "mean" }', 'grouping = { by = "frame", window = "1s" }', 'grouping = { by = "time" }']) {
+      const own = pumpFile(connector)['connector'].grouping;
+      for (const other of ['time', 'frame', 'sample', undefined].filter(by => by !== own?.by)) {
+        expect(groupBy(connector, other, own?.by)['grouping']).toEqual(own);
+      }
+    }
+    expect(groupBy('grouping = { aggregate = "mean", every = "10s" }', 'frame', 'time', 'sample')['grouping']).toEqual({ aggregate: 'mean', every: '10s' });
+  });
+
+  it('does not bring back a key the policy refuses', () => {
+    expect(groupBy('grouping = { by = "time", every = "1m" }', 'frame', 'time')['grouping']).toEqual({ by: 'time' });
+  });
+
+  it('writes the older batch as grouping', () => {
+    const connector = groupBy('batch = { group_by = "sample", every = "10s" }', 'time');
+    expect(connector).not.toHaveProperty('batch');
+    expect(connector['grouping']).toEqual({ by: 'time' });
+  });
+});
+
+describe('otherPolicyError', () => {
+  const errors = new Map([
+    ['/connector/grouping/every', 'does not apply to by = "time"'],
+    ['/connector/report/debounce', 'bad'],
+    ['/device/0/grouping/by', 'wrong'],
+  ]);
+
+  it('names a key without a field in the chosen mode', () => {
+    expect(otherPolicyError(errors, '/connector', 'change')).toBe('grouping.every: does not apply to by = "time"');
+    expect(otherPolicyError(errors, '/connector', 'interval')).toBe('report.debounce: bad');
+    expect(otherPolicyError(errors, '/device/0', 'every')).toBe('grouping.by: wrong');
+    expect(otherPolicyError(errors, '/device/0', 'every', ['grouping/by'])).toBeUndefined();
+    expect(otherPolicyError(errors, '/device/0/point/0', 'every')).toBeUndefined();
+  });
+});
+
 describe('valuesPerDay', () => {
   it('counts every interval times the aggregates', () => {
     expect(valuesPerDay('2s', { mode: 'interval', every: '10s', aggregates: ['mean', 'min', 'max'] })).toBe(25_920);
@@ -395,5 +634,31 @@ describe('durations', () => {
     expect(isOff('deadband', '0%')).toBe(true);
     expect(isOff('deadband', '2%')).toBe(false);
     expect(isOff('debounce', undefined)).toBe(true);
+  });
+});
+
+describe('isOn', () => {
+  it('is a report value in effect: not an off value, and not what the schema refuses', () => {
+    for (const [key, value] of [['on_change', true], ['deadband', 0.5], ['deadband', '2%'], ['min_interval', '10s'], ['debounce', '500 ms']] as const) {
+      expect([key, value, isOn(key, value)]).toEqual([key, value, true]);
+    }
+    for (const [key, value] of [['on_change', false], ['deadband', 0], ['deadband', '0%'], ['deadband', 'abc'], ['min_interval', '0'], ['max_interval', '0s'], ['debounce', 'soon'], ['deadband', undefined]] as const) {
+      expect([key, value, isOn(key, value)]).toEqual([key, value, false]);
+    }
+  });
+});
+
+describe('limitsInterval', () => {
+  const held = { mode: 'interval', every: '1m', aggregates: [] } as const;
+
+  it('shows At most every under Every interval while a value is set or in force', () => {
+    expect(limitsInterval({ ...held, aggregates: [], min_interval: '10s' }, undefined)).toBe(true);
+    expect(limitsInterval({ ...held, aggregates: [], min_interval: '10s' }, '10s')).toBe(true);
+    // Switched off here: the field stays, so that this can be undone.
+    expect(limitsInterval({ ...held, aggregates: [], min_interval: '0' }, '0')).toBe(true);
+    expect(limitsInterval({ ...held, aggregates: [] }, undefined)).toBe(false);
+    expect(limitsInterval({ ...held, aggregates: [], min_interval: '0' }, undefined)).toBe(false);
+    expect(limitsInterval({ ...held, aggregates: ['mean'], min_interval: '10s' }, '10s')).toBe(false);
+    expect(limitsInterval({ mode: 'every', min_interval: '10s' }, '10s')).toBe(false);
   });
 });

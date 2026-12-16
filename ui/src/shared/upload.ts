@@ -24,8 +24,12 @@ export interface UploadCheck {
 /** Checks one uploaded file the way the editor checks a file before saving. */
 export function checkUpload(source: string, text: string): UploadCheck {
   const fileName = normalizeName(source);
-  // Also for a file that does not parse, so it opens in the right editor.
-  const kind: FileKind = /^\s*\[\s*library\s*\]/m.test(text) && !/^\s*\[\s*connector\s*\]/m.test(text) ? 'library' : 'connector';
+  const connector = validateConnectorFile(text);
+  // A file that does not parse tells it by its table headers, so it still opens in the right editor.
+  const isLibrary = connector.config
+    ? connector.config['library'] !== undefined && connector.config['connector'] === undefined
+    : /^\s*\[\s*library\s*\]/m.test(text) && !/^\s*\[\s*connector\s*\]/m.test(text);
+  const kind: FileKind = isLibrary ? 'library' : 'connector';
   const badName = {
     source,
     fileName,
@@ -36,7 +40,6 @@ export function checkUpload(source: string, text: string): UploadCheck {
   if (!isValidName(fileName)) {
     return badName;
   }
-  const connector = validateConnectorFile(text);
   if (connector.syntax) {
     return { source, fileName, kind, status: 'syntax', reason: `Syntax error on line ${connector.syntax.line}: ${connector.syntax.message}` };
   }

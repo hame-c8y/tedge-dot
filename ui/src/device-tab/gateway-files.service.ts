@@ -23,6 +23,7 @@ import {
   type ContentSource,
   type GatewayFile,
   type Snapshot,
+  connectorProtocol,
   gatewayFiles,
   isAfter,
   lastSend,
@@ -106,6 +107,17 @@ export class GatewayFilesService {
       sameAsSent: this.sameAsSent(),
       textOf: source => this.textOf(source),
     })
+  );
+
+  /** The connector files' protocols by type, from their newest texts: the list asks for them all the time. */
+  private readonly protocols = computed<ReadonlyMap<string, string | undefined>>(
+    () =>
+      new Map(
+        this.files().flatMap(f => {
+          const text = f.file.kind === 'connector' ? (f.draft?.text ?? this.textOf(f.source)) : undefined;
+          return text === undefined ? [] : [[f.file.type, connectorProtocol(text)] as const];
+        })
+      )
   );
 
   /** The libraries a file on this gateway may reference: the catalog plus the gateway's own. */
@@ -307,11 +319,7 @@ export class GatewayFilesService {
 
   /** A file's protocol: a library's from its type, a connector file's from its newest text. */
   protocolOfFile(f: GatewayFile): string | undefined {
-    if (f.file.kind === 'library') {
-      return f.file.protocol;
-    }
-    const text = f.draft?.text ?? this.textOf(f.source);
-    return text ? /^\s*protocol\s*=\s*["']([^"']+)["']/m.exec(text)?.[1] : undefined;
+    return f.file.kind === 'library' ? f.file.protocol : this.protocols().get(f.file.type);
   }
 
   draft(type: string): Draft | undefined {

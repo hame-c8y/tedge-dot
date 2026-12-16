@@ -262,8 +262,8 @@ interface ConnectorChoice {
             <div class="card-header separator"><div class="card-title">{{ 'Address space' | translate }}</div></div>
             <div class="card-block p-b-0">
               <div class="d-flex gap-8 m-b-8">
-                <input class="form-control" [placeholder]="'Search name or path' | translate" [ngModel]="filterText()" (ngModelChange)="filterText.set($event)" />
-                <select class="form-control" style="max-width: 10em" [ngModel]="filterClass()" (ngModelChange)="filterClass.set($event)">
+                <input class="form-control" [placeholder]="'Search name or path' | translate" [attr.aria-label]="'Search name or path' | translate" [ngModel]="filterText()" (ngModelChange)="filterText.set($event)" />
+                <select class="form-control" style="max-width: 10em" [attr.aria-label]="'Node class' | translate" [ngModel]="filterClass()" (ngModelChange)="filterClass.set($event)">
                   <option value="">{{ 'All classes' | translate }}</option>
                   @for (c of nodeClasses; track c) {
                     <option [value]="c">{{ c }}</option>
@@ -279,7 +279,7 @@ interface ConnectorChoice {
                   <input type="checkbox" [checked]="filterWritable()" (change)="filterWritable.set(!filterWritable())" /><span></span>
                   <span>{{ 'Writable' | translate }}</span>
                 </label>
-                <input class="form-control input-sm" style="max-width: 10em" [placeholder]="'Data type' | translate" [ngModel]="filterType()" (ngModelChange)="filterType.set($event)" />
+                <input class="form-control input-sm" style="max-width: 10em" [placeholder]="'Data type' | translate" [attr.aria-label]="'Data type' | translate" [ngModel]="filterType()" (ngModelChange)="filterType.set($event)" />
               </div>
             </div>
             @if (!rows().length) {
@@ -295,7 +295,7 @@ interface ConnectorChoice {
                 </span>
                 @if (pointCount(row.id); as n) {
                   <label class="c8y-checkbox m-0" (click)="$event.stopPropagation()">
-                    <input type="checkbox" [checked]="state(row.id) === 'all'" [indeterminate]="state(row.id) === 'some'" (change)="toggle(row.id)" />
+                    <input type="checkbox" [checked]="state(row.id) === 'all'" [indeterminate]="state(row.id) === 'some'" [attr.aria-label]="node(row.id)?.display_name || node(row.id)?.browse_name || row.id" (change)="toggle(row.id)" />
                     <span></span>
                   </label>
                 } @else {

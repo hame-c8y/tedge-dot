@@ -59,6 +59,16 @@ settings of a device or the whole file, open in bottom drawers.
   as a value with a node ID of its own. Where tedge-dot would refuse the new access, such as a
   method in place of a library's value, the editor says so.
 
+- *Transmit* and *Group by* start with the duration they need or ask for it, and the editor reports
+  a grouping without one before Install, where tedge-dot would refuse the whole file. The deadband
+  also takes a percentage such as `2%`, and Every reading has *At most every* and *Heartbeat*, too.
+  Where aggregates meet a report policy from another level, which tedge-dot refuses as well, the
+  editor says what is still on and offers *Switch off*.
+- An OPC UA security that isn't accepted says why at its field, and a deprecated one shows the
+  switch that allows it, also in Connector settings and **Add device**.
+- The point library path takes a list of folders, and AVEVA PI's sign-in and TLS settings have fields
+  of their own.
+
 The file format stays the same, and a form edit still keeps the file's comments and layout. Add
 device sends nothing to the gateway: a new device is installed with its file.
 

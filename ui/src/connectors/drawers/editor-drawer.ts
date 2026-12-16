@@ -121,12 +121,17 @@ export abstract class SettingsDrawer extends EditorDrawer<Config> implements OnI
       config: () => this.copy(),
       problems: () => this.checks().fields,
       apply: next => this.copy.set(next),
-      adjust: linkSecurity,
+      adjust: (next, path) => this.adjusted(next, path),
     });
   }
 
   ngOnInit(): void {
     this.copy.set(structuredClone(this.config));
+  }
+
+  /** The copy after the field at `path` was set, with what follows from it. */
+  protected adjusted(next: Config, path: string): Config {
+    return linkSecurity(next, path);
   }
 
   protected unapplied(): boolean {

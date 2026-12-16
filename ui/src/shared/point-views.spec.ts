@@ -145,6 +145,10 @@ describe('what the table shows', () => {
     expect(transmitText({ mode: 'change' })).toBe('On change');
     expect(transmitText({ mode: 'interval', every: '10s', aggregates: ['mean', 'min', 'max'] })).toBe('Mean, min, max per 10 s');
     expect(transmitText({ mode: 'interval', every: '10s' })).toBe('Grouped per 10 s');
+    expect(transmitText({ mode: 'interval', aggregates: ['mean'] })).toBe('Every interval');
+    expect(transmitText({ mode: 'change', deadband: '2%', max_interval: '1h' })).toBe('Deadband 2% or every 1 h');
+    expect(transmitText({ mode: 'change', deadband: '0%' })).toBe('On change');
+    expect(transmitText({ mode: 'every', min_interval: '5s' })).toBe('At most every 5 s');
   });
 
   it('builds a view of each row', () => {

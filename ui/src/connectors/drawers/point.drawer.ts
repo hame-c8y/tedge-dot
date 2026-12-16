@@ -11,7 +11,7 @@ import type { LastValue } from '../../shared/last-values';
 import { type LibraryUser, endpointsOf, serverTypeKey, withBrowsedNode } from '../../shared/namespace-match';
 import { linkSecurity } from '../../shared/opcua-security';
 import { deprecatedMetaKeys, isMethod, otherMetaKeys } from '../../shared/point-meta';
-import { NOTHING_TAKEN, switchAccess, switchReadBy, type Switched } from '../../shared/point-switch';
+import { NOTHING_TAKEN, readByError, switchAccess, switchReadBy, type Switched } from '../../shared/point-switch';
 import { contextOf, durationText, readInterval, transmitOf } from '../../shared/point-views';
 import { type PointRow, deviceRows, libraryRows, overridePoint } from '../../shared/points-model';
 import { sameConfig } from '../../shared/toml-write';
@@ -134,6 +134,7 @@ const READ_BY: InputOption[] = [
                         kind="choice"
                         [options]="subscribable() ? readByOptions : cyclicOnly"
                         [value]="readBy()"
+                        [error]="readByError()"
                         [readonly]="readonly() || !subscribable()"
                         (valueChange)="setReadBy($any($event))"
                       />
@@ -327,6 +328,10 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
       sampling: durationText(sampling.value),
       samplingHint: this.state.value(`${this.base()}/sampling_interval`) === undefined ? hintFor(sampling, durationText) : undefined,
     };
+  });
+  readonly readByError = computed(() => {
+    const readBy = this.readBy();
+    return readBy === 'subscription' || readBy === 'cyclic' ? readByError(this.state.errors(), this.base(), readBy) : undefined;
   });
   readonly perDay = computed(() => valuesPerDay(readInterval(this.protocol(), this.context(), this.row()?.point ?? {})?.value, transmitOf(this.context())));
   readonly alsoSet = computed(() => {

@@ -29,6 +29,11 @@ describe('picker context', () => {
     ]);
   });
 
+  it('compares times and not text, and puts a file without a time last', () => {
+    const mixed = [{ id: 'none' }, { id: 'earlier', lastUpdated: '2026-12-12T11:00:00+01:00' }, { id: 'later', lastUpdated: '2026-12-12T10:30:00Z' }];
+    expect(scansFor(mixed, { kind: 'library', protocol: 'opcua', fileName: 'acme' }).map(s => s.id)).toEqual(['later', 'earlier', 'none']);
+  });
+
   it('offers only scans of the file\'s protocol', () => {
     const mixed = [
       ...stored,

@@ -3,7 +3,7 @@ import { CoreModule } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
 import { protocolInfo } from '../../generated/config-builder';
-import { pairHint, pairOf, securityPairs, withPair } from '../../shared/opcua-security';
+import { pairError, pairHint, pairOf, securityPairs, withPair } from '../../shared/opcua-security';
 import type { SignIn } from '../../shared/point-views';
 import { FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, type InputOption } from '../form-parts';
 
@@ -27,9 +27,13 @@ import { FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, 
           [options]="pairs"
           [value]="pair()"
           [placeholder]="pairPlaceholder()"
+          [error]="pairError()"
           [columns]="columns()"
           (valueChange)="setPair($any($event))"
         />
+        @if (offersDeprecated() && deprecated()) {
+          <tdot-field [path]="address() + '/allow_deprecated_security'" [label]="'Allow deprecated security' | translate" kind="check" [columns]="columns()" />
+        }
         <fieldset class="col-xs-12 m-b-8">
           <legend class="small text-medium m-b-4">{{ 'Sign in' | translate }}</legend>
           <div class="d-flex flex-wrap gap-16">
@@ -86,6 +90,8 @@ export class DeviceConnectionComponent {
   /** The device's index in the state's config. */
   readonly index = input.required<number>();
   readonly signIn = model<SignIn>('anonymous');
+  /** Whether a deprecated pair brings the switch that allows it: Device settings have it in Advanced. */
+  readonly offersDeprecated = input(false);
   readonly columns = input('col-xs-12 col-sm-6 col-md-4');
 
   readonly pairs: InputOption[] = securityPairs().map(p => ({ value: p.value, label: p.deprecated ? `${p.label} (deprecated)` : p.label }));
@@ -105,11 +111,17 @@ export class DeviceConnectionComponent {
   readonly address = computed(() => `/device/${this.index()}/protocol_address`);
   readonly transport = computed<'tcp' | 'rtu'>(() => (this.state.value(`${this.address()}/transport`) === 'rtu' ? 'rtu' : 'tcp'));
   readonly pair = computed(() => pairOf(this.state.value(this.address()))?.value);
+  readonly deprecated = computed(() => !!pairOf(this.state.value(this.address()))?.deprecated);
+  readonly pairError = computed(() => pairError(this.state.errors(), this.address()));
   readonly pairPlaceholder = computed(() => pairHint(this.state.config(), this.index()));
 
   setPair(value: string | undefined): void {
     const pair = securityPairs().find(p => p.value === value);
-    this.state.set(this.address(), withPair(this.state.value(this.address()) ?? {}, pair));
+    const address = withPair(this.state.value(this.address()) ?? {}, pair);
+    if (this.offersDeprecated() && !pair?.deprecated) {
+      delete address['allow_deprecated_security']; // its switch goes
+    }
+    this.state.set(this.address(), address);
   }
 
   setTransport(transport: 'tcp' | 'rtu'): void {

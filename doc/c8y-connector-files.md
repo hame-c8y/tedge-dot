@@ -183,8 +183,13 @@ cards. The sections:
     with a `c8y_CallMethod` operation.
 - **Data reporting**, for points with a value: *Read by* (Subscription or Cyclic read for OPC UA,
   the poll interval for the other protocols) with its interval, and *Transmit*: Every reading, On
-  change (with a deadband, a minimum interval, a debounce and a heartbeat), or, in grouped output,
-  Every interval with the aggregates mean, min, max and last. The drawer estimates how many values a
+  change (with a deadband and a debounce), or, in grouped output, Every interval with the aggregates
+  mean, min, max and last. Every reading and On change also have *At most every* and a heartbeat.
+  Every interval without aggregates shows *At most every* while one is set or inherited, as it holds
+  back those values, too. Aggregates need every reading: choosing them switches both off, and when
+  the device or the connector sets one later, the drawer says so and offers *Switch off*. The
+  deadband is a number in the point's unit, or a percentage such as `2%`. Every interval starts with
+  `1m` unless the device or the connector sets a duration. The drawer estimates how many values a
   day that sends. Changing *Read by* takes the interval of the former choice out of the point. An
   interval is a number with `ms`, `s`, `m` or `h`, such as `10s`; the form drops a space between
   them.
@@ -216,8 +221,10 @@ each section's title on the left of its fields:
 - *Connector settings*: the service (protocol, service name, log level), the data reporting
   defaults, which each point can change for itself, the protocol's `[connection]` settings (for OPC
   UA the client, with the default security as one choice), and Advanced: the output, requests in
-  flight, the MQTT broker, timeouts, the point library path, and the measurement names of grouped
-  output.
+  flight, the MQTT broker, timeouts, the point library path (folders, separated by commas), and the
+  measurement names of grouped output. *Group by* shows the duration its policy needs: *Window* for
+  frame, *Every* for sample. A deprecated default security shows the switch that allows it, and the
+  switch goes with it when you choose another one.
 - *Device settings*: the connection (for OPC UA the endpoint, the security as one choice of policy
   and mode, and the sign-in: anonymous, user and password, or certificate; for Modbus the transport
   and only its fields), the device's name, type and point libraries in order, and Advanced, which
@@ -364,6 +371,20 @@ connector spec §3.3](connectors/opcua-connector-spec.md#33-policy-and-mode)): a
 does not know, a deprecated policy without `allow_deprecated_security`, the mode `none` with a
 secure policy, and `sign` or `sign_and_encrypt` with the policy `None`. The error shows at the field
 that sets the value, which may be in `[connection]` when the device takes its setting from there.
+
+Grouping needs a duration, as the connectors refuse the file without one: `every` with
+`by = "sample"` (or an `aggregate`), and `window` with `by = "frame"`. The editor checks the
+grouping that applies to each enabled point, so the policy can be in `[connector]` and the duration
+at each device or point. The error shows once, where the policy is set. In a point library it is
+only a warning, because the device that uses the library can set the duration. A key of another
+policy, such as `every` with `by = "time"`, and a duration out of range (`every` from 100 ms to 1 h,
+`window` from 1 ms to 60 s) are errors, too.
+
+A point with aggregates can't have a report policy, such as an `on_change` or a `max_interval`, since
+an aggregate uses every reading. The editor checks what applies to each enabled point and shows the
+error once, at the level that sets the later value. In one `report` table, `max_interval` must be
+longer than `min_interval`. When the two come from different levels, tedge-dot accepts the file and
+uses twice `min_interval`, so the editor only warns.
 
 Every name in a device's `points_from` must be a point library that exists for the file's
 protocol: one in the repository, or one the tedge-dot packages install (see

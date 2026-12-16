@@ -38,7 +38,7 @@ export function validateConnectorFile(text: string): ValidationResult {
   } catch (e) {
     return { syntax: syntaxError(e), fields: [] };
   }
-  const fields = validateConfig(config).map(f => ({ ...worded(f), label: describePointer(config, f.path) }));
+  const fields = worded(validateConfig(config)).map(f => ({ ...f, label: describePointer(config, f.path) }));
   return { fields, config };
 }
 
@@ -66,15 +66,32 @@ export function validateLibraryFile(text: string): ValidationResult {
       seen.set(id, index);
     }
   });
-  return { fields: fields.map(f => ({ ...worded(f), label: describePointer(config, f.path) })), config };
+  return { fields: worded(fields).map(f => ({ ...f, label: describePointer(config, f.path) })), config };
 }
 
 /** The schema's messages of a duration that isn't one, which quote its pattern. */
 const DURATION_MESSAGES = ['duration', 'report_duration'].map(name => `must match pattern "${SCHEMA.$defs[name].pattern}"`);
 
-/** A field's error, with a duration's form in words in place of its pattern. */
-function worded(error: FieldError): FieldError {
-  return DURATION_MESSAGES.includes(error.message) ? { ...error, message: 'A number with ms, s, m or h' } : error;
+/** The fields that take one of two forms: the schema reports each form they don't have, and then both. */
+const EITHER: readonly (readonly [path: RegExp, message: string])[] = [
+  [/\/report\/deadband$/, 'A number from 0, or a percentage such as 2%'],
+  [/\/(grouping|batch)\/aggregate$/, 'mean, min, max or last, or a list of them'],
+];
+
+/** The errors in words: what a duration is in place of its pattern, and one for a field of two forms. */
+function worded(errors: readonly FieldError[]): FieldError[] {
+  const said = new Set<string>();
+  return errors.flatMap(error => {
+    const either = EITHER.find(([path]) => path.test(error.path))?.[1];
+    if (!either) {
+      return [DURATION_MESSAGES.includes(error.message) ? { ...error, message: 'A number with ms, s, m or h' } : error];
+    }
+    if (said.has(error.path)) {
+      return [];
+    }
+    said.add(error.path);
+    return [{ ...error, message: either }];
+  });
 }
 
 export function isValid(result: ValidationResult): boolean {

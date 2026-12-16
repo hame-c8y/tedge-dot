@@ -9,7 +9,7 @@ import { PROTOCOL_IDS, coerce, getAt, protocolInfo, setAt, type Config } from '.
 import { helpForPath } from '../generated/help';
 import LIBRARY_SCHEMA from '../generated/point-library.schema.json';
 import { type LibraryCatalog, type LibrarySource } from '../shared/libraries';
-import { displayValue, extraKeys, labelOf, shapeFields, splitList, type FieldChoice, type FieldKind, type ShapeField } from '../shared/form-model';
+import { displayValue, keysWithoutField, labelOf, listText, listValue, shapeFields, tableKeys, type FieldChoice, type FieldKind, type ShapeField } from '../shared/form-model';
 import { isSecretKey } from '../shared/secrets';
 import { isDurationPath, tidyDuration } from '../shared/transmit';
 import { type FieldProblem } from '../shared/validation';
@@ -104,6 +104,11 @@ export class FormState {
     }
   }
 
+  /** Opens a section, also one the user closed: it holds what a problem asks for. */
+  open(key: string): void {
+    this.toggled.set(new Map(this.toggled()).set(key, true));
+  }
+
   set(path: string, value: unknown): void {
     this.edit(config => {
       const next = setAt(config, path, value);
@@ -142,7 +147,7 @@ export class FormHelpComponent {
   readonly title = input<string>();
 }
 
-export type FormFieldKind = FieldKind | 'toggle' | 'list';
+export type FormFieldKind = FieldKind | 'toggle';
 
 /** One field: text, number, choice, switch, switch with a default, or a comma-separated list. */
 @Component({
@@ -255,6 +260,8 @@ export class FormFieldComponent {
   readonly hint = input<string>();
   /** The value in force when the field is empty, shown as the placeholder. */
   readonly placeholder = input<string>();
+  /** For a list that may also be one text: a single entry is written as text. */
+  readonly single = input(false);
   /** For a toggle: the value an absent key means. */
   readonly fallback = input(false);
   readonly columns = input(inject(FORM_COLUMNS, { optional: true }) ?? FIELD_COLUMNS);
@@ -287,7 +294,7 @@ export class FormFieldComponent {
     if (draft !== undefined && JSON.stringify(this.parse(draft)) === JSON.stringify(value)) {
       return draft;
     }
-    return this.kind() === 'list' && Array.isArray(value) ? value.join(', ') : displayValue(value);
+    return this.kind() === 'list' ? listText(value) : displayValue(value);
   });
 
   setText(event: Event): void {
@@ -313,8 +320,7 @@ export class FormFieldComponent {
 
   private parse(text: string): unknown {
     if (this.kind() === 'list') {
-      const items = splitList(text);
-      return items.length ? items : undefined;
+      return listValue(text, this.single());
     }
     return coerce(isDurationPath(this.path()) ? tidyDuration(text) : text, this.kind());
   }
@@ -383,12 +389,17 @@ export class FormSectionComponent {
       @if (state.error(base()); as e) {
         <div class="alert alert-danger" role="alert">{{ legend() | translate }}: {{ e }}</div>
       }
+      @for (t of tableErrors(); track t.key) {
+        <div class="alert alert-danger" role="alert">{{ t.key }}: {{ t.error }}</div>
+      }
     }
     <div class="row d-flex flex-wrap">
       @for (f of fields(); track f.key) {
         <tdot-field
           [path]="base() + '/' + f.key"
+          [label]="f.label"
           [kind]="f.kind"
+          [single]="!!f.single"
           [options]="f.options ?? []"
           [notes]="f.notes ?? {}"
           [example]="f.placeholder"
@@ -426,7 +437,14 @@ export class FormShapeComponent {
       .filter(f => (only ? only.includes(f.key) : !skip.includes(f.key)))
       .map(f => (choices[f.key] ? { ...f, kind: 'choice', placeholder: undefined, ...choices[f.key] } : f));
   });
-  readonly extra = computed(() => extraKeys(this.state.value(this.base()), this.allFields().map(f => f.key)));
+  readonly extra = computed(() => keysWithoutField(this.state.value(this.base()), [...this.allFields().map(f => f.key), ...this.skip()]));
+  /** The error of a table in the table as a whole, such as a text in its place. */
+  readonly tableErrors = computed(() =>
+    tableKeys(this.schema()).flatMap(key => {
+      const error = this.state.error(`${this.base()}/${key}`);
+      return error ? [{ key, error }] : [];
+    })
+  );
 }
 
 const LIBRARY_SOURCE: Record<LibrarySource, string> = {
@@ -499,7 +517,7 @@ const LIBRARY_SOURCE: Record<LibrarySource, string> = {
         </ul>
       }
       <div class="c8y-select-wrapper">
-        <select class="form-control" [id]="selectId()" [disabled]="!available().length" (change)="pick($event)">
+        <select class="form-control" [id]="selectId()" [attr.aria-describedby]="selectId() + '-msg'" [disabled]="!available().length" (change)="pick($event)">
           <option value="" selected>
             {{ (available().length ? 'Add a point library' : refs().length ? 'No other library for this protocol' : 'No library for this protocol') | translate }}
           </option>
@@ -508,7 +526,7 @@ const LIBRARY_SOURCE: Record<LibrarySource, string> = {
           }
         </select>
       </div>
-      <c8y-messages [helpMessage]="'Applied in this order, then the points of the device itself. A point with an ID that exists patches it.' | translate">
+      <c8y-messages [attr.id]="selectId() + '-msg'" [helpMessage]="'Applied in this order, then the points of the device itself. A point with an ID that exists patches it.' | translate">
         @if (error(); as e) {
           <c8y-message>{{ e }}</c8y-message>
         }

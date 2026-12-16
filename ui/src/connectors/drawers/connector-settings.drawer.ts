@@ -2,10 +2,12 @@ import { Component, computed } from '@angular/core';
 import { CoreModule, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
-import { SCHEMA, protocolInfo, type Config } from '../../generated/config-builder';
+import { groupingOf } from '../../generated/batch';
+import { SCHEMA, getAt, protocolInfo, type Config } from '../../generated/config-builder';
 import { OUTPUTS, POLICIES } from '../../generated/form-options';
 import { switchProtocol } from '../../shared/form-model';
-import { pairOf, securityPairs, withPair } from '../../shared/opcua-security';
+import { pairError, pairOf, securityPairs, switchDefaultPair } from '../../shared/opcua-security';
+import { type LeftPolicies, switchGroupBy } from '../../shared/transmit';
 import { FORM_COLUMNS, FormFieldComponent, FormInputComponent, FormShapeComponent, FormState, type InputOption, PROTOCOL_OPTIONS } from '../form-parts';
 import { TransmitComponent } from '../points/transmit.component';
 import { DRAWER_COLUMNS, DrawerFrameComponent, DrawerSectionComponent } from './drawer-parts';
@@ -13,8 +15,8 @@ import { SettingsDrawer } from './editor-drawer';
 
 const CONNECTOR = SCHEMA.properties.connector.properties;
 const DEPRECATED_OUTPUT: Record<string, string> = { samples: 'single', measurements: 'group' };
-/** The `[connection]` keys of OPC UA that the security choice writes. */
-const SECURITY_KEYS = ['security_policy', 'security_mode'];
+/** The `[connection]` keys of OPC UA that the security choice and the switch next to it write. */
+const SECURITY_KEYS = ['security_policy', 'security_mode', 'allow_deprecated_security'];
 
 /**
  * Connector settings: what applies to the whole file, on a copy that Apply writes as one edit
@@ -55,10 +57,10 @@ const SECURITY_KEYS = ['security_policy', 'security_mode'];
           <tdot-field path="/connector/sampling_interval" [label]="'Sampling interval' | translate" [placeholder]="'As the rate' | translate" />
         }
         <tdot-transmit base="/connector" [grouped]="grouped()" [columns]="columns" />
-        @if (grouped()) {
-          <tdot-field path="/connector/grouping/by" [label]="'Group by' | translate" kind="choice" [options]="policies" />
-          @if (state.value('/connector/grouping/by') === 'frame') {
-            <tdot-field path="/connector/grouping/window" [label]="'Window' | translate" example="500ms" />
+        @if (grouped() || groupsItself()) {
+          <tdot-field [path]="groupingPath() + (older() ? '/group_by' : '/by')" [label]="'Group by' | translate" kind="choice" [options]="policies" [placeholder]="groupByPlaceholder()" />
+          @if (grouping()['by'] === 'frame') {
+            <tdot-field [path]="groupingPath() + '/window'" [label]="'Window' | translate" example="500ms" [hint]="windowHint()" />
           }
         }
       </tdot-drawer-section>
@@ -72,9 +74,13 @@ const SECURITY_KEYS = ['security_policy', 'security_mode'];
               [options]="pairs"
               [value]="pair()"
               [placeholder]="'None' | translate"
+              [error]="pairError()"
               [columns]="columns"
               (valueChange)="setPair($any($event))"
             />
+            @if (showsDeprecated()) {
+              <tdot-field path="/connection/allow_deprecated_security" [label]="'Allow deprecated security' | translate" kind="check" />
+            }
           }
           <tdot-shape class="col-xs-12" base="/connection" [schema]="info().connection" [skip]="protocol() === 'opcua' ? securityKeys : []" />
         </tdot-drawer-section>
@@ -92,7 +98,7 @@ const SECURITY_KEYS = ['security_policy', 'security_mode'];
         <tdot-field path="/connector/max_inflight_total" [label]="'Requests in flight in total' | translate" kind="integer" [placeholder]="'32'" />
         <tdot-field path="/mqtt/host" [label]="'MQTT host' | translate" [placeholder]="'127.0.0.1'" />
         <tdot-field path="/mqtt/port" [label]="'MQTT port' | translate" kind="integer" [placeholder]="'1883'" />
-        <tdot-field path="/connector/point_library_path" [label]="'Point library path' | translate" [placeholder]="'Default' | translate" />
+        <tdot-field path="/connector/point_library_path" [label]="'Point library path' | translate" kind="list" [placeholder]="'Default' | translate" [hint]="'Folders, separated by commas' | translate" />
         <tdot-field path="/connector/operation_timeout" [label]="'Operation timeout' | translate" />
         <tdot-field path="/connector/stall_timeout" [label]="'Stall timeout' | translate" />
         @if (grouped()) {
@@ -129,10 +135,24 @@ export class ConnectorSettingsDrawerComponent extends SettingsDrawer {
   readonly info = computed(() => protocolInfo(this.protocol()));
   readonly connector = computed<Config>(() => this.copy()['connector'] ?? {});
   readonly grouped = computed(() => ['group', 'measurements'].includes(this.connector()['output']));
+  /** The connector's own grouping, which some files have under its older name `batch`. */
+  readonly grouping = computed<Config>(() => groupingOf(this.connector()) ?? {});
+  readonly older = computed(() => this.connector()['grouping'] === undefined && this.connector()['batch'] !== undefined);
+  readonly groupingPath = computed(() => (this.older() ? '/connector/batch' : '/connector/grouping'));
+  /** In single output, too, a policy must be complete (grouping-check.ts): its fields show. */
+  readonly groupsItself = computed(() => this.grouping()['by'] !== undefined || this.grouping()['window'] !== undefined);
+  readonly windowHint = computed(() =>
+    this.grouping()['window'] === undefined && !this.state.error(`${this.groupingPath()}/window`) ? gettext('Needed here or at each point') : undefined
+  );
+  /** An aggregate without `by` groups by sample. */
+  readonly groupByPlaceholder = computed(() => (this.grouping()['by'] === undefined && this.grouping()['aggregate'] !== undefined ? 'sample' : undefined));
   readonly deprecatedOutput = computed(() => DEPRECATED_OUTPUT[this.connector()['output']]);
   readonly outputs = computed(() => (this.deprecatedOutput() ? [...OUTPUTS, this.connector()['output']] : OUTPUTS));
   readonly hasConnection = computed(() => Object.keys(this.info()?.connection?.properties ?? {}).length > 0 || this.copy()['connection'] !== undefined);
   readonly connectionTitle = computed(() => (this.protocol() === 'opcua' ? 'OPC UA client' : 'Connection'));
+  /** The switch a deprecated pair needs; it stays while it is on, as the devices use it too. */
+  readonly showsDeprecated = computed(() => !!pairOf(this.copy()['connection'])?.deprecated || this.state.value('/connection/allow_deprecated_security') !== undefined);
+  readonly pairError = computed(() => pairError(this.state.errors(), '/connection'));
   readonly pair = computed(() => pairOf(this.copy()['connection'])?.value);
   readonly serviceHint = computed(() =>
     this.fileName && this.connector()['service_name'] === `tedge-dot-${this.fileName}` ? 'From the file name' : undefined
@@ -151,6 +171,20 @@ export class ConnectorSettingsDrawerComponent extends SettingsDrawer {
   readonly advancedOpen = computed(
     () => this.advancedPaths.some(p => this.state.value(p) !== undefined && !(p === '/mqtt' && this.isDefaultMqtt())) || this.state.hasErrorAt(this.advancedPaths)
   );
+
+  /** Whether a deprecated default security took its switch along. */
+  private leftAllowed = false;
+  /** What Group by left behind, for a choice taken back before Apply. */
+  private left: LeftPolicies = new Map();
+
+  protected override adjusted(next: Config, path: string): Config {
+    if (path !== '/connector/grouping/by' && path !== '/connector/batch/group_by') {
+      return super.adjusted(next, path);
+    }
+    const { table, left } = switchGroupBy(this.connector(), getAt(next, path), this.left);
+    this.left = left;
+    return { ...next, connector: table };
+  }
 
   /** A new file's `[mqtt]` with the defaults doesn't open Advanced. */
   private isDefaultMqtt(): boolean {
@@ -180,6 +214,8 @@ export class ConnectorSettingsDrawerComponent extends SettingsDrawer {
 
   setPair(value: string | undefined): void {
     const pair = securityPairs().find(p => p.value === value);
-    this.state.set('/connection', withPair(this.copy()['connection'] ?? {}, pair));
+    const { table, left } = switchDefaultPair(this.copy()['connection'] ?? {}, pair, this.config['connection']?.allow_deprecated_security, this.leftAllowed);
+    this.leftAllowed = left;
+    this.state.set('/connection', table);
   }
 }

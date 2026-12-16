@@ -103,7 +103,7 @@ function scratchOf(protocol: string): Config {
           </div>
           <p class="text-medium m-t-16 m-b-8">{{ 'Connection' | translate }}</p>
           <div class="row d-flex flex-wrap">
-            <tdot-device-connection [index]="0" [(signIn)]="signIn" />
+            <tdot-device-connection [index]="0" [offersDeprecated]="true" [(signIn)]="signIn" />
           </div>
         </cdk-step>
 

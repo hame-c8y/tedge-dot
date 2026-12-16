@@ -12,23 +12,29 @@ builder's help text for each field. It SHALL show a schema error at the field it
 mark where that field is: the point's row, the device's tab or list entry, or the button that opens
 the drawer. It SHALL add and remove devices and points, and SHALL switch the protocol in Connector
 settings. Keys the form does not show SHALL be kept, and SHALL be listed read-only as "Also set,
-kept as is" in the Advanced fold of the point, device or connector settings they belong to. A form
-edit SHALL change only the text it concerns, keeping the file's comments and layout, and Apply in a
-drawer SHALL be one such edit. A key added to a table SHALL go below the table's last key, above the
-comments that stand before the next table, so that a comment above a point stays with the point, and
-taking the key out again SHALL give the file's text as it was. When an edit cannot be written that
-way, the editor SHALL ask before it rewrites the whole file in the config builder's layout. Files
-SHALL open in the form unless the form cannot read them. The form SHALL be the same on a gateway's
-OT connectors tab and in the editor under Management, except for what needs a gateway: last values,
-device states and scans.
+kept as is" in the Advanced fold of the point, device or connector settings they belong to, or below
+the fields of the protocol's table they stand in. A field SHALL write the type its key has in the
+contract schema and the protocol's shapes: a list as an array, and the keys of a table in a table,
+such as `auth` of AVEVA PI, as fields of their own. A form edit SHALL change only the text it
+concerns, keeping the file's comments and layout, and Apply in a drawer SHALL be one such edit. A
+key added to a table SHALL go below the table's last key, above the comments that stand before the
+next table, so that a comment above a point stays with the point, and taking the key out again SHALL
+give the file's text as it was. When an edit cannot be written that way, the editor SHALL ask before
+it rewrites the whole file in the config builder's layout. Files SHALL open in the form unless the
+form cannot read them. The form SHALL be the same on a gateway's OT connectors tab and in the editor
+under Management, except for what needs a gateway: last values, device states and scans.
 
-For OPC UA, a device's security SHALL be one choice of policy and mode together, in Device
-settings, and the default for all devices one such choice in Connector settings: *Not set* first,
-then the pairs both connector builds accept, with the deprecated policies last and marked. A pair
-the file holds that is not in the list SHALL stay selectable. The hint SHALL say which policy and
-mode apply when the choice is not set. Choosing a pair SHALL write both `security_policy` and
-`security_mode`, and *Not set* SHALL remove both. An error about either key SHALL be shown at the
-security choice.
+For OPC UA, a device's security SHALL be one choice of policy and mode together, in Device settings,
+and the default for all devices one such choice in Connector settings: *Not set* first, then the
+pairs both connector builds accept, with the deprecated policies last and marked. A pair the file
+holds that is not in the list SHALL stay selectable. The hint SHALL say which policy and mode apply
+when the choice is not set. Choosing a pair SHALL write both `security_policy` and `security_mode`,
+and *Not set* SHALL remove both. An error about either key SHALL be shown at the security choice,
+the policy's before the mode's. A deprecated pair needs `allow_deprecated_security`: Connector
+settings and Add device SHALL show its switch below the choice while such a pair is chosen. Switched
+on there, the key SHALL go when a pair that is not deprecated is chosen, and in Connector settings
+SHALL come back with a deprecated one; a key the file had before SHALL stay, with its switch. Device
+settings SHALL open Advanced, which holds the switch, while the key is missing.
 
 #### Scenario: Editing a field
 - **WHEN** a user changes a Modbus device's port to `5020` in Device settings and chooses Apply
@@ -87,6 +93,18 @@ security choice.
 #### Scenario: Deprecated policy opens the settings
 - **WHEN** a user chooses `Basic256` with Sign for a device without `allow_deprecated_security`
 - **THEN** Device settings show the error at the security choice and open their Advanced fold, with the switch that allows deprecated security
+
+#### Scenario: Deprecated default for all devices
+- **WHEN** a user chooses `Basic256` with Sign as the default security in Connector settings
+- **THEN** the error shows at Default security with the switch Allow deprecated security below it, and switching it on writes `allow_deprecated_security = true` to `[connection]` and ends the problem
+
+#### Scenario: Deprecated policy for a new device
+- **WHEN** a user chooses `Basic256` with Sign in Add device
+- **THEN** Connect shows the error and the switch, Next is disabled until the switch is on, and choosing a pair that is not deprecated takes the switch and its key away
+
+#### Scenario: Deprecated default taken back
+- **WHEN** a user chooses `Basic256` with Sign as the default security, switches Allow deprecated security on and then chooses `Basic256Sha256` with Sign
+- **THEN** `allow_deprecated_security` is out of the file, and comes back when the user chooses `Basic256` again before Apply
 
 ### Requirement: Library references
 A device's `points_from` SHALL only name libraries that exist for the file's protocol: repository
@@ -942,20 +960,42 @@ force as placeholders:
   default of 2 s, and for the sampling interval the poll interval in force when no level sets one.
   Changing Read by SHALL take the interval of the former choice out of the point, as the connector
   would still use it, and changing it back before Apply SHALL bring it back.
-- **Transmit**: Every reading, or On change (`report` with `on_change`) with the deadband, at most
-  once per interval and the settle time, each with a heartbeat (`max_interval`); and in grouped
-  output (`[connector] output = "group"`) one value every interval, held or as aggregates (mean;
-  mean, min and max; mean, min, max and last), as `grouping` by sample. The interval SHALL be the
-  one the file sets, also when it uses the older key `batch`. Since the connectors refuse aggregates
-  with a `report` policy, choosing aggregates SHALL also switch off the report policy the point
-  inherits.
+- **Transmit**: Every reading, or On change (`report` with `on_change`) with the deadband and the
+  settle time, both with At most every (`min_interval`) and a heartbeat (`max_interval`); and in
+  grouped output (`[connector] output = "group"`) one value every interval, held or as aggregates
+  (mean; mean, min and max; mean, min, max and last), as `grouping` by sample. Transmit SHALL show
+  Every interval whenever the grouping in force is by sample, with or without a duration, and the
+  duration SHALL be the one the file sets, also when it uses the older key `batch`. Choosing Every
+  interval SHALL keep the duration in force and, without one, SHALL start with 1m. Until the drawer
+  closes or shows another point, a choice taken back SHALL bring back what it held, and At most
+  every and the heartbeat, which the choices share, SHALL stay as they were last set. At most every
+  also holds back what Every interval sends: without aggregates its field SHALL show there while the
+  table sets it or a value is in force, so that it can be seen and switched off. Since the
+  connectors refuse aggregates with a `report` policy, choosing aggregates SHALL also switch off the
+  report policy, own or inherited, and leaving them SHALL bring it back.
 
 Every field for a duration, also in the settings drawers, SHALL drop spaces, so that `10 s` becomes
 `10s` in the file. For anything that is no duration, it SHALL say A number with ms, s, m or h.
 
-The section SHALL say how many values a day the choice sends at most. The point's other grouping
-keys SHALL be in its Advanced fold. A method point SHALL have no Data reporting section, since the
-connectors refuse its keys there.
+The deadband SHALL take a number from 0 or a percentage such as `2%`; a number SHALL stay a number
+in the file, and other text SHALL be a problem at the field. Grouping by sample needs `every`, and
+grouping by frame needs `window`; the connectors refuse a file where a point has neither its own nor
+an inherited one. The editor SHALL check this on the grouping in force for each enabled point and
+SHALL report it once, at the level that chose the policy, and at the field there. Clearing the
+duration where one is inherited SHALL go back to that one, and where none is inherited it SHALL be
+this problem, which keeps Install and Save disabled. In a point library, whose device may set the
+duration, it SHALL be a warning. A key that the policy at its level refuses, and a duration out of
+the connectors' range, SHALL be problems, too. The same goes for what only the levels together
+decide about `report`: aggregates with a report policy in force at an enabled point, unless the
+point's event is raised on every sample, SHALL be a problem, once, at the level that set the later
+of the two. The drawer SHALL then name the report settings that are still on below the aggregates,
+with a button that switches them off there. A heartbeat that is not longer than At most every in the
+same table SHALL be a problem at the heartbeat. Where the two come from different levels, the
+connectors accept the file and use twice At most every; the editor SHALL only warn, and the
+heartbeat's field SHALL say which value is used. A problem of a `report` or `grouping` key without a
+field in the drawer SHALL be shown at Transmit, with the key. The section SHALL say how many values
+a day the choice sends at most. The point's other grouping keys SHALL be in its Advanced fold. A
+method point SHALL have no Data reporting section, since the connectors refuse its keys there.
 
 #### Scenario: Interval from the device
 - **WHEN** Pump01 sets `sampling_interval = "2s"`, and `bearingTemperature` sets no interval
@@ -992,6 +1032,58 @@ connectors refuse its keys there.
 #### Scenario: Subscription with a poll interval
 - **WHEN** a point without `subscribe` has `poll_interval = "5s"` in the file, and no level sets a sampling interval
 - **THEN** Read by shows Subscription with the placeholder 5 s and the hint From the poll interval
+
+#### Scenario: First choice of Every interval
+- **WHEN** the file sets `output = "group"` and no grouping, and a user sets Transmit of `flow` to Every interval and chooses Apply
+- **THEN** the drawer shows Every with 1m, and the point holds `grouping = { by = "sample", every = "1m" }`
+
+#### Scenario: Duration cleared
+- **WHEN** a user clears Every of a point, and no other level sets `every`
+- **THEN** the field says Duration needed, such as 1m, and Install is disabled until it has one
+
+#### Scenario: Duration cleared with one inherited
+- **WHEN** a point holds `every = "7s"`, its device holds `every = "20s"`, and a user clears Every in the point's drawer
+- **THEN** the field shows 20 s as its placeholder, and the editor reports no problem
+
+#### Scenario: Policy without a duration
+- **WHEN** the file sets `[connector] grouping = { by = "sample" }`, and none of its 24 points has an `every`
+- **THEN** the editor reports one problem, `connector › grouping › every`, and Connector settings show it at Every
+
+#### Scenario: Duration at the device
+- **WHEN** the file sets `[connector] grouping = { by = "sample" }`, and each device sets `grouping = { every = "10s" }`
+- **THEN** the editor reports no problem
+
+#### Scenario: Choice taken back
+- **WHEN** a user sets a deadband of 2% under On change, then chooses Every interval and then On change again
+- **THEN** the deadband shows 2% again
+
+#### Scenario: Deadband as a percentage
+- **WHEN** a user enters `2 %` as the deadband of `flow` and chooses Apply
+- **THEN** the point holds `deadband = "2%"`, and for `5` it holds the number `5`
+
+#### Scenario: Every reading with limits
+- **WHEN** a point has `report = { min_interval = "10s", max_interval = "1h" }`
+- **THEN** Transmit shows Every reading with At most every 10s and Heartbeat 1h, and the section says up to 8,640 values a day
+
+#### Scenario: At most every under Every interval
+- **WHEN** the connector sets `report = { min_interval = "10s" }`, and a user sets Transmit of `flow` to Every interval
+- **THEN** At most every shows with the placeholder 10 s, and `0` there switches it off for the point
+
+#### Scenario: Report policy after aggregates
+- **WHEN** `flow` holds `grouping = { aggregate = "mean", every = "10s" }`, and a user then sets At most every of its device to 10s
+- **THEN** the editor reports one problem, `device "Pump01" › point "flow" › grouping › aggregate`, Install is disabled, and the drawer of `flow` says that At most every is still on, with Switch off
+
+#### Scenario: Last aggregate taken out
+- **WHEN** a point under Every interval has At most every 20s, and a user ticks mean and then unticks it
+- **THEN** At most every shows 20s again
+
+#### Scenario: Heartbeat shorter than At most every
+- **WHEN** a user sets At most every to 1h and Heartbeat to 30m for `flow`
+- **THEN** Heartbeat says Must be longer than At most every, and Install is disabled
+
+#### Scenario: Shorter heartbeat from the connector
+- **WHEN** the connector sets `report = { max_interval = "30m" }`, and a user sets At most every of `flow` to 1h
+- **THEN** Heartbeat shows 30 min as its placeholder and says that 2 h is used, and the editor warns and keeps Install enabled
 
 ### Requirement: Values in force
 In a point's drawer and the settings drawers, an empty field SHALL show as its placeholder the value
@@ -1055,13 +1147,15 @@ Connector settings SHALL open from the editor in a bottom drawer, with the secti
 left and the fields on the right, and SHALL hold what applies to the whole file: Service (the
 protocol, the service name, with From the file name while it is `tedge-dot-<file name>`, and the log
 level), Data reporting defaults (those of "Data reporting of a point" for every device and point,
-saying that each point can set its own, and in grouped output how a device's readings are grouped),
-the protocol's shared settings from `[connection]` (for OPC UA the client's application name and
-URI, the connect and request timeouts, and the default security), and in Advanced the output, the
-requests in flight, the MQTT broker, the timeouts and the measurement names of grouped output. Apply
-SHALL change the file in the editor as one edit, and Cancel SHALL leave it unchanged; neither SHALL
-change anything in the repository or on the gateway. Switching the protocol SHALL ask for
-confirmation first, as it changes every device and point.
+saying that each point can set its own, and Group by: how a device's readings are grouped, with
+Window for frame and Every for sample, in grouped output and wherever the file sets a policy), the
+protocol's shared settings from `[connection]` (for OPC UA the client's application name and URI,
+the connect and request timeouts, and the default security), and in Advanced the output, the
+requests in flight, the MQTT broker, the timeouts, the point library path as a list of folders, and
+the measurement names of grouped output. Apply SHALL change the file in the editor as one edit, and
+Cancel SHALL leave it unchanged; neither SHALL change anything in the repository or on the gateway.
+Another Group by SHALL take out the keys of the former policy, which the connectors refuse beside
+it. Switching the protocol SHALL ask for confirmation first, as it changes every device and point.
 
 #### Scenario: Apply
 - **WHEN** a user sets the log level to `debug` in Connector settings and chooses Apply
@@ -1070,6 +1164,22 @@ confirmation first, as it changes every device and point.
 #### Scenario: Cancel
 - **WHEN** a user changes the service name in Connector settings and chooses Cancel
 - **THEN** the file is unchanged
+
+#### Scenario: Group by frame
+- **WHEN** a user sets Group by to frame and leaves Window empty
+- **THEN** Window says Duration needed, such as 500ms, and Install is disabled until it has one
+
+#### Scenario: Another policy
+- **WHEN** the file sets `grouping = { by = "sample", every = "1m", aggregate = "mean" }`, and a user sets Group by to time and chooses Apply
+- **THEN** the TOML holds `grouping = { by = "time" }`
+
+#### Scenario: Point library path
+- **WHEN** a user enters `/etc/a, /etc/b` as the point library path and chooses Apply
+- **THEN** the TOML holds `point_library_path = [ "/etc/a", "/etc/b" ]`, and the editor reports no problem
+
+#### Scenario: Table in the connection settings
+- **WHEN** an AVEVA PI file sets `auth = { method = "basic", realm = "plant" }`, and a user sets Auth method to bearer and chooses Apply
+- **THEN** the TOML holds `auth = { method = "bearer", realm = "plant" }`, and Connector settings list `auth.realm` under Also set
 
 ### Requirement: Device settings
 Device settings SHALL open from Edit on the device's line in a bottom drawer laid out like Connector
@@ -1450,7 +1560,9 @@ The points SHALL be a tab stop named Points, with one row as the current one: th
 opened last, or the first. The up and down arrow keys SHALL make the previous or next row the
 current one without opening it, and Enter SHALL open its point. The table SHALL mark the current row
 while the points have the focus, and a screen reader SHALL hear the point's id and place, such as
-"status, 2 / 24". Each row's checkbox, Edit and Delete SHALL be named after its point.
+"status, 2 / 24". Each row's checkbox, Edit and Delete SHALL be named after its point. In a
+namespace file's tree, each checkbox SHALL be named after its node, and every field, filter and
+upload SHALL have a name.
 
 In a point's drawer, the arrows SHALL be buttons named Previous point and Next point. After either,
 the focus SHALL stay on the button, also at the first and the last point, and a screen reader SHALL

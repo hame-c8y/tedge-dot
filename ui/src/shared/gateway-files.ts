@@ -7,6 +7,7 @@
  *
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
+import { parseToml } from '../generated/config-builder';
 import type { Draft } from './drafts';
 import { type FileChange, fileChanges } from './file-changes';
 import { missingOnGateway } from './missing-file';
@@ -69,6 +70,28 @@ export interface GatewayFile {
 }
 
 const RUNNING = new Set(['PENDING', 'EXECUTING']);
+
+/**
+ * The protocol in a connector file's `[connector]` table. A file that doesn't parse, such as a draft
+ * with a syntax error, still says it when that table has its line, so that it keeps its protocol in
+ * the list and stays a target of Add device. A `protocol` of another table never counts.
+ */
+export function connectorProtocol(text: string): string | undefined {
+  try {
+    const protocol: unknown = parseToml(text)['connector']?.['protocol'];
+    return typeof protocol === 'string' && protocol ? protocol : undefined;
+  } catch {
+    let table = '';
+    for (const line of text.split('\n')) {
+      table = /^\s*\[+\s*([^\]]*?)\s*\]/.exec(line)?.[1] ?? table;
+      const protocol = table === 'connector' ? /^\s*protocol\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(line) : null;
+      if (protocol) {
+        return protocol[1] ?? protocol[2];
+      }
+    }
+    return undefined;
+  }
+}
 
 /** An ISO time in milliseconds, 0 for a missing or unreadable one. */
 export function timeOf(value: string | undefined): number {

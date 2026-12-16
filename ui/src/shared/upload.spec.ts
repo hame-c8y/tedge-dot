@@ -33,6 +33,12 @@ describe('checkUpload', () => {
     expect(check.kind).toBe('library');
   });
 
+  it('reads what a file is from its tables, however they are written', () => {
+    const library = 'library.protocol = "modbus"\npoint = [{ id = "a" }]\n';
+    expect(checkUpload('bad name!.toml', library)).toMatchObject({ status: 'bad-name', kind: 'library' });
+    expect(checkUpload('bad name!.toml', 'connector.protocol = "modbus"\nnote = """\n[library]\n"""\n')).toMatchObject({ status: 'bad-name', kind: 'connector' });
+  });
+
   it('tells a broken library from a broken connector file', () => {
     expect(checkUpload('x.toml', '[library]\nprotocol = "modbus\n').kind).toBe('library');
     expect(checkUpload('x.toml', '[connector]\nprotocol = "modbus\n').kind).toBe('connector');

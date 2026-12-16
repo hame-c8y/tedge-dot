@@ -1,5 +1,5 @@
 import type { Draft } from './drafts';
-import { type ConfigOp, type GatewayInputs, type Snapshot, gatewayFiles, isAfter, lastSend, libraryNeed } from './gateway-files';
+import { type ConfigOp, type GatewayInputs, type Snapshot, connectorProtocol, gatewayFiles, isAfter, lastSend, libraryNeed } from './gateway-files';
 
 const PUMP = 'tedge-dot-opcua-pump';
 const HOST = 'https://t1.example.com';
@@ -283,5 +283,25 @@ describe('libraryNeed', () => {
   it('follows a first send of the library that has not finished', () => {
     const running = [libSend('7', '2026-12-12T10:00:00Z', 'PENDING')];
     expect(libraryNeed(meter({ operations: running }), running)).toEqual({ kind: 'follow', operationId: '7' });
+  });
+});
+
+describe('connectorProtocol', () => {
+  it('is the one of [connector], also when another table has a protocol', () => {
+    expect(connectorProtocol('[connector]\nprotocol = "opcua"\n')).toBe('opcua');
+    expect(connectorProtocol('[mqtt]\nprotocol = "tls"\n\n[connector]\nprotocol = "modbus"\n')).toBe('modbus');
+    expect(connectorProtocol('[connector]\nservice_name = "x"\n\n[[device]]\nname = "D"\nprotocol_address = { }\n[device.extra]\nprotocol = "tcp"\n')).toBeUndefined();
+    expect(connectorProtocol('connector.protocol = "snmp"\n')).toBe('snmp');
+    expect(connectorProtocol('connector = { protocol = "modbus" }\n')).toBe('modbus');
+    expect(connectorProtocol('[connector]\nlabel = """\nprotocol = "opcua"\n"""\nprotocol = "modbus"\n')).toBe('modbus');
+    expect(connectorProtocol('')).toBeUndefined();
+    expect(connectorProtocol('[connector]\nprotocol = 5\n')).toBeUndefined();
+  });
+
+  it('is still known for a file with a syntax error, from that table only', () => {
+    expect(connectorProtocol('[connector]\nprotocol = "opcua" # the server\n\n[[device]]\nname = "Pump01\n')).toBe('opcua');
+    expect(connectorProtocol("[ connector ]\n  protocol = 'modbus'\n\n[[device]\n")).toBe('modbus');
+    expect(connectorProtocol('[mqtt]\nprotocol = "tls"\n\n[connector]\nname = "x\n')).toBeUndefined();
+    expect(connectorProtocol('[mqtt]\nprotocol = "tls"\n\n[connector]\nprotocol = "opcua"\nname = "x\n')).toBe('opcua');
   });
 });

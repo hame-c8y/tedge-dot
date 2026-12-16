@@ -1,6 +1,6 @@
 import { METHOD_ADDRESS_KEYS, parseToml, setAt, validateConfig, type Config } from '../generated/config-builder';
 import { samplingInterval } from './in-force';
-import { NOTHING_TAKEN, switchAccess, switchReadBy } from './point-switch';
+import { NOTHING_TAKEN, readByError, switchAccess, switchReadBy } from './point-switch';
 import { readByOf } from './transmit';
 
 const FILE = `
@@ -95,5 +95,18 @@ describe('switchReadBy', () => {
     const { point, taken } = switchReadBy('opcua', { id: 'flow', poll_interval: '1m' }, 'subscription', NOTHING_TAKEN, library);
     expect(point).toEqual({ id: 'flow', subscribe: true });
     expect(switchReadBy('opcua', point, 'cyclic', taken, library).point).toEqual({ id: 'flow', poll_interval: '1m' });
+  });
+});
+
+describe('readByError', () => {
+  const at = '/device/0/point/0';
+  const bad = 'A number with ms, s, m or h';
+
+  it('is an error the fields next to Read by do not show', () => {
+    const poll = new Map([[`${at}/poll_interval`, bad]]);
+    expect(readByError(poll, at, 'subscription')).toBe(`poll_interval: ${bad}`);
+    expect(readByError(poll, at, 'cyclic')).toBeUndefined();
+    expect(readByError(new Map([[`${at}/subscribe`, 'must be boolean']]), at, 'cyclic')).toBe('must be boolean');
+    expect(readByError(new Map([['/device/0/point/1/subscribe', 'must be boolean']]), at, 'cyclic')).toBeUndefined();
   });
 });

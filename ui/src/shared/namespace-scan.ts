@@ -4,6 +4,7 @@
  *
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
+import { timeOf } from './gateway-files';
 import { SCAN_OPERATION } from './namespace-file';
 
 /** What the dialog asks for. Empty fields fall back to the gateway's defaults. */
@@ -118,5 +119,5 @@ export interface ExistingScan {
 export function currentScan<T extends ExistingScan>(stored: readonly T[], gatewayId: string, device: string): T | undefined {
   return stored
     .filter(s => s.meta?.gatewayId === gatewayId && s.meta?.device === device)
-    .sort((a, b) => String(b.meta?.scannedAt ?? b.lastUpdated ?? '').localeCompare(String(a.meta?.scannedAt ?? a.lastUpdated ?? '')))[0];
+    .sort((a, b) => timeOf(b.meta?.scannedAt ?? b.lastUpdated) - timeOf(a.meta?.scannedAt ?? a.lastUpdated))[0];
 }

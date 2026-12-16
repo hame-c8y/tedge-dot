@@ -116,6 +116,16 @@ export function pairOf(table: Config | undefined): SecurityPair | undefined {
   return securityPair(policy?.name ?? String(rawPolicy), modeText, policy?.deprecated ?? false);
 }
 
+/** The error of the pair set in the table at `base`, the policy's before the mode's. */
+export function pairError(errors: ReadonlyMap<string, string>, base: string): string | undefined {
+  return errors.get(`${base}/security_policy`) ?? errors.get(`${base}/security_mode`);
+}
+
+/** Whether the pair set in the table at `base` only waits for `allow_deprecated_security`. */
+export function needsDeprecatedAllowed(errors: ReadonlyMap<string, string>, base: string): boolean {
+  return !!errors.get(`${base}/security_policy`)?.includes('allow_deprecated_security');
+}
+
 /** The table with both keys written for `pair`, or both removed for undefined. */
 export function withPair(table: Config, pair: SecurityPair | undefined): Config {
   const { security_policy: _policy, security_mode: _mode, ...rest } = table;
@@ -127,6 +137,24 @@ export function withPair(table: Config, pair: SecurityPair | undefined): Config 
     delete next['security_mode'];
   }
   return next;
+}
+
+/**
+ * `[connection]` with another default pair. Allow deprecated security counts for every device, so
+ * when it was switched on for a deprecated pair it goes with that pair (`left`), and comes back with
+ * one; `saved` is its value in the file, which stays.
+ */
+export function switchDefaultPair(connection: Config, pair: SecurityPair | undefined, saved: unknown, left: boolean): { table: Config; left: boolean } {
+  const table = withPair(connection, pair);
+  const on = connection['allow_deprecated_security'] === true;
+  if (pair?.deprecated) {
+    return { table: left && !on ? { ...table, allow_deprecated_security: true } : table, left: false };
+  }
+  if (!on || saved === true || !pairOf(connection)?.deprecated) {
+    return { table, left };
+  }
+  const { allow_deprecated_security: _on, ...rest } = table;
+  return { table: saved === undefined ? rest : { ...rest, allow_deprecated_security: saved }, left: true };
 }
 
 /**

@@ -112,7 +112,7 @@ export interface EntrySource {
                       <tdot-entry-list [scope]="entryScope()" [selectedId]="entry()?.id" maxHeight="200px" (picked)="entry.set($event)" (listed)="onEntriesListed($event)" />
                     }
                     @case ('upload') {
-                      <input type="file" accept=".toml,text/plain" class="form-control" (change)="onUpload($any($event.target))" />
+                      <input type="file" accept=".toml,text/plain" class="form-control" [attr.aria-label]="'File' | translate" (change)="onUpload($any($event.target))" />
                     }
                     @case ('copy') {
                       <div class="d-flex gap-8">

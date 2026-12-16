@@ -35,6 +35,18 @@ describe('scanChoices', () => {
     expect(choices.map(c => c.id)).toEqual(['3', '2', '1']);
   });
 
+  it('compares times and not text, and puts a scan without a readable time last', () => {
+    const at = (id: string, scannedAt: string) => ({ id, meta: meta('opc.tcp://a:4840', scannedAt) });
+    const mixed = [
+      at('unreadable', 'yesterday'),
+      at('11:00+01:00', '2026-12-12T11:00:00+01:00'),
+      at('10:30Z', '2026-12-12T10:30:00Z'),
+      at('10:30:00.5Z', '2026-12-12T10:30:00.500Z'),
+      { id: 'none' },
+    ];
+    expect(scanChoices(mixed, 'opcua', []).map(c => c.id)).toEqual(['10:30:00.5Z', '10:30Z', '11:00+01:00', 'unreadable', 'none']);
+  });
+
   it('names a scan by its device', () => {
     expect(scanChoices(stored, 'opcua', [])[1]).toMatchObject({ name: 'Mixer', endpoint: 'opc.tcp://10.0.4.30:4840', matches: false });
   });

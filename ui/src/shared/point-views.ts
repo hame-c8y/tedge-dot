@@ -14,7 +14,7 @@ import { pairOf } from './opcua-security';
 import { type PointKind, alarmDefaults, alarmsOf, eventDefaults, eventsOf, parameterCard, parameterSets } from './point-meta';
 import { scaleOf } from './point-list';
 import type { PointRow } from './points-model';
-import { type Transmit, formatDuration, parseDuration, readByOf, transmitInForce } from './transmit';
+import { type Transmit, formatDuration, isOff, parseDuration, readByOf, transmitInForce } from './transmit';
 
 export interface PointTag {
   kind: PointKind;
@@ -128,19 +128,21 @@ export function reportingText(protocol: string, ctx: PointContext, point: Config
 /** What a transmit choice sends, in a few words. */
 export function transmitText(t: Transmit, grouping?: Record<string, InForce>): string {
   if (t.mode === 'interval') {
-    const every = durationText(t.every);
     const names = t.aggregates ?? [];
+    if (t.every === undefined) {
+      return 'Every interval'; // without its duration yet
+    }
+    const every = durationText(t.every);
     return names.length ? `${capitalize(names.join(', '))} per ${every}` : `Grouped per ${every}`;
   }
   const heartbeat = parseDuration(t.max_interval) ? ` or every ${durationText(t.max_interval)}` : '';
   if (t.mode === 'change') {
-    const deadband = Number(t.deadband);
-    return (t.deadband !== undefined && deadband > 0 ? `Deadband ${t.deadband}` : 'On change') + heartbeat;
+    return (!isOff('deadband', t.deadband) ? `Deadband ${t.deadband}` : 'On change') + heartbeat;
   }
   if (grouping?.['by']?.value === 'frame' && grouping['window']?.value !== undefined) {
     return `Grouped within ${durationText(grouping['window'].value)}`;
   }
-  return 'Every reading';
+  return parseDuration(t.min_interval) ? `At most every ${durationText(t.min_interval)}` : 'Every reading';
 }
 
 function capitalize(text: string): string {

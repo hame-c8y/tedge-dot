@@ -250,16 +250,59 @@ Cyclic read is `subscribe = false` and shows the poll interval. Points the proto
 (SNMP traps, CAN frames) show Received. `form-model.ts`'s `isPushed`, which knows only OPC UA, is
 extended to these cases.
 
-Transmit maps to `report` and `grouping`, resolved key by key as the connectors do. Every reading
-is no `report` policy in force; On change is `report.on_change = true` with `deadband`,
-`min_interval` and `debounce`; the heartbeat is `max_interval` in both. Every interval, in grouped
-output only, is `grouping = { every = …, aggregate = … }` with `by = "sample"` implied. As the
+Transmit maps to `report` and `grouping`, resolved key by key as the connectors do. On change is a
+`report` in force with `on_change`, `deadband` or `debounce`; Every reading is one without them, and
+both have `min_interval` (At most every) and `max_interval` (Heartbeat). Every interval is
+`grouping.by = "sample"` in force, also where an `aggregate` without `by` implies it, and with or
+without `every`. It is offered in grouped output, and wherever the file already has it. As the
 connectors refuse a point whose effective policy has both an aggregate and a report policy, the
 drawer writes an off value (`"0"`, `false`, `0`) for each `report` key the point inherits when the
-user chooses aggregates, and removes those off values when the user leaves aggregates. Values a day
-are 86,400 s divided by the shortest interval that bounds the choice (the sampling or poll
-interval, `min_interval`, or `every`), times the number of aggregates; a heartbeat adds nothing to
-the maximum.
+user chooses aggregates, and puts the table's `report` back when the user leaves aggregates in the
+same drawer. Values a day are 86,400 s divided by the shortest interval that bounds the choice (the
+sampling or poll interval, `min_interval`, or `every`), times the number of aggregates; a heartbeat
+adds nothing to the maximum.
+
+**A policy needs its duration.** Every interval first wrote `by = "sample"` alone. The drawer then
+fell back to another choice, no field appeared, the checks found nothing, and tedge-dot refused the
+whole file. Now the choice follows `by`, and starts with 1m when no level sets a duration. A value
+that shows is better than an empty field with an error on the first choice.
+
+`grouping-check.ts` makes the connectors' check (`GroupBy::from_table`, `check_values`) on the
+grouping in force for each enabled point. The contract schema can't: whether `every` is missing
+depends on all levels. The problem stands at the level that chose the policy, since that is where
+the duration is usually meant, and once for all its points. A library point's choice is reported at
+the device's point that patches it, or else at `points_from`. In a library it is a warning, as the
+device may set the duration. The check is in the plugin and not in `site/src/lib`, which the plugin
+copies: the docs site's config builder uses that, too, and this change leaves it alone.
+
+A choice taken back before Apply brings back what it held, as Read by does. Leaving On change for
+Every interval switches the change filters off, since they would go on holding values back without a
+field that says so. At most every isn't left behind: it limits Every interval as well, so its field
+shows there while a value is set or in force. It stays visible while it is edited, until another
+choice or point, as a field that vanishes when it is cleared can't be corrected. At most every and
+Heartbeat belong to every choice that shows them, so the last edit counts. Aggregates take both out;
+what they held is kept apart (`switchAggregates`) and comes back with the last aggregate or another
+choice. A key the policy refuses is never brought back. Group by in Connector settings works the
+same way.
+
+**A report policy and aggregates.** The drawer switches the report policy off when the user chooses
+aggregates, but a level above can set one later, and tedge-dot then refuses the whole file.
+`report-check.ts` makes the two checks that need the levels together: aggregates with a report
+policy (`check_resolved` in `measure.rs`) and Heartbeat against At most every (`report.rs`). The
+first stands at the level that set the later of the two values, since that edit made the conflict
+and that drawer can undo it. The drawer names the settings still on and offers Switch off, as under
+aggregates no field shows them.
+
+For the second, the connectors make a difference: in one table a Heartbeat that isn't longer is
+refused, but between levels they accept the file and raise the Heartbeat to twice At most every
+(contract §5.3). An error would block files that run, such as a connector with a Heartbeat of 30m
+and one slow point with At most every 1h. So that is a warning, and Heartbeat says the value used.
+
+**Errors without a field.** The drawer shows one choice's fields, but an error can be about another
+key, such as `window` at a point. `otherPolicyError` shows it at Transmit with its key.
+
+**Deadband** is a text field, as the contract takes a number or a percentage. The estimate leaves it
+out, as it can't know how often a value changes.
 
 ### Values in force
 
@@ -553,6 +596,17 @@ next step, and a group picked during the check ends it.
 "[object Object]". `errorText` takes the server's message, or the HTTP status, for every error the
 plugin shows.
 
+### Values read from the file, not from its text
+
+The protocol of a file decides its icon, its checks and the files Add device offers. A search for
+`protocol = ` also found a comment or a device's key, so `connectorProtocol` reads
+`[connector].protocol` from the parsed file. A file that doesn't parse keeps its icon and its place
+in Add device: there, the line inside its `[connector]` table counts, and nothing outside it.
+Whether an uploaded file is a library or a connector file is decided in the same way.
+
+Scan times come with and without milliseconds or a time zone offset, which sort wrong as text. The
+newest scan is found by the parsed time (`timeOf`), with a missing or unreadable time last.
+
 ### Confirmations stay modals
 
 Delete device, Delete of points, the protocol switch, rewriting a file and dropping changes ask
@@ -609,6 +663,23 @@ today. Sign-in and transport are choices whose fields replace each other. On App
 choices not taken are removed: Anonymous removes `user`, `password`, `password_file`,
 `user_certificate` and `user_private_key`; a Modbus transport removes the other transport's keys.
 Device settings show the password as a password field; the secret mask of the TOML view stays.
+
+The security is one field for two keys, so it shows the errors of both, the policy's first
+(`pairError`). A deprecated pair also needs `allow_deprecated_security`. Device settings have that
+switch in Advanced, which opens for it. Connector settings and Add device had none, so the error
+named a key the user couldn't set there; they show the switch below the choice.
+
+The switch counts for every device, so one turned on for a default that was only tried must not stay
+in the file unseen. `switchDefaultPair` takes it out with the pair and puts it back with another
+deprecated one. What the file had before stays, since a device may rely on it. Device settings
+always show the switch, so there it stays as the user set it.
+
+The fields of a protocol's table come from its shape (`shapeFields`). It knew only text, numbers,
+choices and switches, so a list or a table got a text field, and every entry broke the file. Lists
+are now fields with commas, and a table gives its own fields, such as Auth method. A list that the
+protocol also takes as one text, as SNMP's `trap`, is written as text with one entry. A table whose
+keys the shape doesn't say, Modbus' `serial`, has no field and is listed under Also set.
+`field-types.spec.ts` compares every field of the drawers and of the protocols with the schema.
 
 ### Many devices
 

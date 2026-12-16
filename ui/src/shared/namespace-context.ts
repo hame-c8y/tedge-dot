@@ -6,6 +6,7 @@
  * Plain TypeScript, without Angular, so it is unit-tested as it is; PickerContextService
  * (picker-context.service.ts) holds the context between the editor and the picker.
  */
+import { timeOf } from './gateway-files';
 import type { NamespaceMetadata } from './namespace-file';
 import type { FileKind } from './naming';
 
@@ -47,7 +48,7 @@ export function scansFor(stored: readonly StoredNamespace[], context: Pick<Picke
   const sameProtocol = stored.filter(s => scanProtocol(s.meta) === context.protocol);
   const fits = context.kind === 'connector' && context.device ? sameProtocol.filter(s => s.meta?.device === context.device) : sameProtocol;
   const rank = (s: StoredNamespace) => (context.kind === 'connector' && s.meta?.connectorFile === context.fileName ? 0 : 1);
-  return [...fits].sort((a, b) => rank(a) - rank(b) || String(b.lastUpdated ?? '').localeCompare(String(a.lastUpdated ?? '')));
+  return [...fits].sort((a, b) => rank(a) - rank(b) || timeOf(b.lastUpdated) - timeOf(a.lastUpdated));
 }
 
 /** The protocol of a stored namespace file; files without metadata are OPC UA scans (format 1). */

@@ -16,6 +16,10 @@ import {
   commentLines,
   displayValue,
   extraKeys,
+  keysWithoutField,
+  listText,
+  listValue,
+  tableKeys,
   isPushed,
   labelOf,
   pointSummary,
@@ -92,12 +96,43 @@ describe('shapeFields and extraKeys', () => {
 
   it('a shape without properties has no fields', () => {
     expect(shapeFields({ type: 'object' })).toEqual([]);
+    // A table the shape doesn't describe has no field: a text in its place would break the file.
+    expect(shapeFields(protocolInfo('modbus').connection)).toEqual([]);
+    expect(tableKeys(protocolInfo('modbus').connection)).toEqual(['serial']);
     expect(shapeFields(undefined)).toEqual([]);
   });
 
   it('lists the keys the form has no field for', () => {
     expect(extraKeys({ host: 'a', vendor_flag: true }, ['host', 'port'])).toEqual(['vendor_flag']);
     expect(extraKeys(undefined, ['host'])).toEqual([]);
+  });
+
+  it('give a table in the table its own fields, with its name', () => {
+    const fields = shapeFields(protocolInfo('aveva-pi').connection);
+    expect(fields.map(f => [f.key, f.label, f.kind])).toEqual([
+      ['auth/method', 'Auth method', 'choice'],
+      ['auth/username', 'Auth username', 'text'],
+      ['auth/password_file', 'Auth password file', 'text'],
+      ['auth/token_file', 'Auth token file', 'text'],
+      ['auth/cert_file', 'Auth cert file', 'text'],
+      ['auth/key_file', 'Auth key file', 'text'],
+      ['tls/ca_file', 'TLS CA file', 'text'],
+      ['tls/insecure_skip_verify', 'Skip TLS certificate check', 'check'],
+    ]);
+    const keys = fields.map(f => f.key);
+    expect(keysWithoutField({ auth: { method: 'basic', realm: 'x' }, tls: {}, retries: 3 }, keys)).toEqual(['retries', 'auth.realm']);
+    expect(keysWithoutField(undefined, keys)).toEqual([]);
+  });
+
+  it('write a list as an array, and a single entry as text where the protocol takes that', () => {
+    const trap = shapeFields(protocolInfo('snmp').address).find(f => f.key === 'trap')!;
+    expect([trap.kind, trap.single]).toEqual(['list', true]);
+    expect(listText(['1.3.6.1', '1.3.6.2'])).toBe('1.3.6.1, 1.3.6.2');
+    expect(listText('1.3.6.1')).toBe('1.3.6.1');
+    expect(listValue('1.3.6.1', true)).toBe('1.3.6.1');
+    expect(listValue('1.3.6.1, 1.3.6.2', true)).toEqual(['1.3.6.1', '1.3.6.2']);
+    expect(listValue('/etc/tedge/points')).toEqual(['/etc/tedge/points']);
+    expect(listValue(' , ')).toBeUndefined();
   });
 });
 

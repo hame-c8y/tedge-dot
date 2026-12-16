@@ -1,17 +1,19 @@
 /**
  * The editor's checks of one file, for the editor page and a gateway's OT connectors tab: the
  * schema of its kind, the protocol a saved library must keep, the point libraries a connector file
- * references, with what a point's method address needs from them, and the conditions of alarms and
- * events.
+ * references, with what a point's method address needs from them, the grouping its points end up
+ * with, and the conditions of alarms and events.
  *
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
 import { type Config, METHOD_ADDRESS_KEYS, getAt } from '../generated/config-builder';
 import { type LibraryCatalog, badReferences, resolveDevice } from './libraries';
+import { groupingProblems, libraryGroupingProblems } from './grouping-check';
 import type { FileKind } from './naming';
 import { conditionFindings } from './point-meta';
 import { refusedAfterPatch } from './point-switch';
 import { type PointRow, deviceRows, libraryRows } from './points-model';
+import { libraryReportProblems, reportProblems } from './report-check';
 import { type FieldProblem, type ValidationResult, describePointer, validateConnectorFile, validateLibraryFile } from './validation';
 
 export interface FileChecks extends ValidationResult {
@@ -38,10 +40,12 @@ export function checkFile(kind: FileKind, text: string, options: FileCheckOption
       return { ...result, warnings: [] };
     }
     const conditions = conditionProblems(result.config, libraryRows(result.config));
+    const grouping = libraryGroupingProblems(result.config);
+    const report = libraryReportProblems(result.config);
     return {
       ...result,
-      fields: [...result.fields, ...protocolProblems(result.config, options.protocol), ...conditions.fields],
-      warnings: [...methodWarnings(result.config), ...conditions.warnings],
+      fields: [...result.fields, ...protocolProblems(result.config, options.protocol), ...grouping.fields, ...report.fields, ...conditions.fields],
+      warnings: [...methodWarnings(result.config), ...grouping.warnings, ...report.warnings, ...conditions.warnings],
     };
   }
   const result = validateConnectorFile(text);
@@ -53,15 +57,19 @@ export function checkFile(kind: FileKind, text: string, options: FileCheckOption
   const asWarning = (b: { path: boolean }) => !!options.unknownLibrariesAsWarnings && !b.path;
   const devices: Config[] = Array.isArray(config['device']) ? config['device'] : [];
   const conditions = conditionProblems(config, devices.flatMap((device, d) => (hasConditions(device) ? deviceRows(config, d, options.catalog) : [])));
+  const grouping = groupingProblems(config, options.catalog);
+  const report = reportProblems(config, options.catalog);
   return {
     ...result,
     fields: [
       ...result.fields,
       ...bad.filter(b => !asWarning(b)).map(b => b.problem),
       ...(options.catalog ? [...methodProblems(config, options.catalog), ...accessProblems(config, options.catalog)] : []),
+      ...grouping.fields,
+      ...report.fields,
       ...conditions.fields,
     ],
-    warnings: [...bad.filter(asWarning).map(b => b.problem), ...conditions.warnings],
+    warnings: [...bad.filter(asWarning).map(b => b.problem), ...grouping.warnings, ...report.warnings, ...conditions.warnings],
   };
 }
 

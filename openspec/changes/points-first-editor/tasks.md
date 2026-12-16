@@ -215,3 +215,25 @@ Sections 11 to 14 replace the panel and the table that 3.2, 3.3, 7.1, 9.2, 9.3, 
 - [x] 23.3 From Create from namespace, the file opens on the device the points went to, else on the one the page was opened from, on the tab and under Management; tests
 - [x] 23.4 Spec, design, user doc and release note
 - [x] 23.5 Walk 23.1 to 23.3 in the app, with every way back; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 24. Review comments of PR 185, and the same mistakes elsewhere
+- [x] 24.1 Every interval follows `by` in force, starts with 1m when no level sets a duration, and stays in the list once left; clearing goes back to an inherited duration; tests
+- [x] 24.2 Check of the grouping in force: `every` for sample, `window` for frame, once at the level that chose the policy; keys another policy has, and durations out of range; a warning in a library; tests with the cases of twelve files that tedge-dot 0.1.0 was run with
+- [x] 24.3 Group by in Connector settings: Window and Every with their errors, the former policy's keys go, a policy taken back comes back; tests
+- [x] 24.4 Security shows the errors of policy and mode; the switch for deprecated security is in reach in Device settings, Connector settings and Add device; tests
+- [x] 24.5 Deadband takes a number or a percentage; At most every and Heartbeat also for Every reading; tests
+- [x] 24.6 Node checkboxes, the filters of Create from namespace and the upload in Add file have names; a test reads the templates for fields without one
+- [x] 24.7 The protocol of a connector file and the kind of an uploaded file come from the parsed file; tests
+- [x] 24.8 Scans are sorted by parsed time, without a time last; tests
+- [x] 24.9 An error of a key without a field shows at Transmit or Read by; tests
+- [x] 24.10 Spec, design, user doc and release note
+- [x] 24.11 Walk 24.1 to 24.6 and 24.9 in the app: first choice, there and back, cleared, applied and reopened, at connector, device, point and library; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`
+
+## 25. Rules that only the levels together decide, and field types
+- [x] 25.1 Check of the report policy in force: aggregates with a report policy once at the level of the later value, Heartbeat against At most every as an error in one table and a warning between levels; tests, and the answers of tedge-dot 0.1.0 for 900 generated files
+- [x] 25.2 The drawer names the report settings that are still on under aggregates, with Switch off; Heartbeat says the value used when it is raised
+- [x] 25.3 At most every shows under Every interval while it is set or in force; it and Heartbeat keep their last edit over other choices and aggregates; tests
+- [x] 25.4 Fields for lists and for tables in a protocol's table; the point library path is a list; a test compares every field with the schema's type
+- [x] 25.5 Allow deprecated security goes and comes back with the default pair in Connector settings; tests
+- [x] 25.6 Spec, design, user doc and release note
+- [x] 25.7 Walk 25.1 to 25.5 in the app at connector, device, point and a library's point; `tsc --noEmit`, `jest` and `ng build` pass in `ui/`

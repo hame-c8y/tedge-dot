@@ -34,7 +34,7 @@ import { type Selection, checkState, pointKeysOf, pointKeysTaken, toggleNode } f
           }
           @if (mode() === 'check') {
             <label class="c8y-checkbox m-r-4" [title]="takes(row.id) ? '' : ('No points' | translate)">
-              <input type="checkbox" [checked]="stateOf(row.id) === 'all'" [indeterminate]="stateOf(row.id) === 'some'" [disabled]="!takes(row.id)" (change)="check(row.id)" />
+              <input type="checkbox" [checked]="stateOf(row.id) === 'all'" [indeterminate]="stateOf(row.id) === 'some'" [disabled]="!takes(row.id)" [attr.aria-label]="nameOf(row.id)" (change)="check(row.id)" />
               <span></span>
             </label>
           }

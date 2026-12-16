@@ -6,6 +6,7 @@
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
 import { getAt, setAt, type Config } from '../generated/config-builder';
+import { timeOf } from './gateway-files';
 import { referencedLibraries } from './libraries';
 import { scanProtocol } from './namespace-context';
 import type { NamespaceMetadata, NamespaceNode } from './namespace-file';
@@ -35,11 +36,11 @@ export function sameEndpoint(a: string | undefined, b: string | undefined): bool
 
 /**
  * The scans of `protocol`: those of the first of `endpoints` first, then of the second and so on,
- * then the others, each group newest first. With `gatewayId`, a scan another gateway made matches
+ * then the others, each group newest first, and one without a readable time last. With `gatewayId`, a scan another gateway made matches
  * no endpoint: the same address can be another server there. A file uploaded by hand names none.
  */
 export function scanChoices(stored: readonly StoredScan[], protocol: string, endpoints: readonly string[], gatewayId?: string): ScanChoice[] {
-  const time = (s: StoredScan) => s.meta?.scannedAt ?? s.lastUpdated ?? '';
+  const time = (s: StoredScan) => timeOf(s.meta?.scannedAt ?? s.lastUpdated);
   const rank = (s: StoredScan) => {
     const elsewhere = gatewayId !== undefined && s.meta?.gatewayId !== undefined && s.meta.gatewayId !== gatewayId;
     const at = elsewhere ? -1 : endpoints.findIndex(e => sameEndpoint(s.meta?.endpoint, e));
@@ -48,7 +49,7 @@ export function scanChoices(stored: readonly StoredScan[], protocol: string, end
   return stored
     .filter(s => scanProtocol(s.meta) === protocol)
     .map(s => ({ s, at: rank(s) }))
-    .sort((a, b) => a.at - b.at || time(b.s).localeCompare(time(a.s)))
+    .sort((a, b) => a.at - b.at || time(b.s) - time(a.s))
     .map(({ s, at }) => ({
       id: s.id,
       name: s.meta?.device ?? s.meta?.productName ?? s.id,
