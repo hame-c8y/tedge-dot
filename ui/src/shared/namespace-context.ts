@@ -6,6 +6,7 @@
  * Plain TypeScript, without Angular, so it is unit-tested as it is; PickerContextService
  * (picker-context.service.ts) holds the context between the editor and the picker.
  */
+import { timeOf } from './gateway-files';
 import type { NamespaceMetadata } from './namespace-file';
 import type { FileKind } from './naming';
 
@@ -47,7 +48,7 @@ export function scansFor(stored: readonly StoredNamespace[], context: Pick<Picke
   const sameProtocol = stored.filter(s => scanProtocol(s.meta) === context.protocol);
   const fits = context.kind === 'connector' && context.device ? sameProtocol.filter(s => s.meta?.device === context.device) : sameProtocol;
   const rank = (s: StoredNamespace) => (context.kind === 'connector' && s.meta?.connectorFile === context.fileName ? 0 : 1);
-  return [...fits].sort((a, b) => rank(a) - rank(b) || String(b.lastUpdated ?? '').localeCompare(String(a.lastUpdated ?? '')));
+  return [...fits].sort((a, b) => rank(a) - rank(b) || timeOf(b.lastUpdated) - timeOf(a.lastUpdated));
 }
 
 /** The protocol of a stored namespace file; files without metadata are OPC UA scans (format 1). */
@@ -80,4 +81,23 @@ export function targetForScan(
     }
   }
   return undefined;
+}
+
+/** The editor page's address for the context's file: its saved entry, or the new file. */
+export function editorPath(context: Pick<PickerContext, 'kind' | 'entryId'>): string[] {
+  return ['/ot-connectors', context.entryId ?? (context.kind === 'library' ? 'new-library' : 'new')];
+}
+
+/**
+ * Where an address leads from Create from namespace: to the page itself with another namespace
+ * file, to the editor page the context came from, or elsewhere. The context stays for the first,
+ * the second takes its text, and any other ends it, so that no file gets it later. A gateway's tab
+ * is elsewhere: it has the text as its draft, and a newer one if the file was edited since.
+ */
+export function leadsTo(context: PickerContext, url: string): 'picker' | 'editor' | 'elsewhere' {
+  const [path, query] = url.split('#')[0].split('?');
+  if (path === '/ot-connectors/namespace' || path.startsWith('/ot-connectors/namespace/')) {
+    return new URLSearchParams(query).get('from') === 'editor' ? 'picker' : 'elsewhere';
+  }
+  return !context.tabType && path === editorPath(context).join('/') ? 'editor' : 'elsewhere';
 }

@@ -64,6 +64,8 @@ export class EntryListComponent implements OnDestroy {
   /** The list's height before it scrolls, as CSS. */
   readonly maxHeight = input('240px');
   readonly picked = output<IManagedObject>();
+  /** The entries a search starts with, none when it failed: a host can drop a pick that isn't among them. */
+  readonly listed = output<IIdentified[]>();
 
   /** The search field as typed; the list follows `term` once typing pauses. */
   readonly typed = signal('');
@@ -74,9 +76,13 @@ export class EntryListComponent implements OnDestroy {
 
   readonly entries$ = computed<Observable<IResultList<IIdentified>>>(() =>
     from(this.inventory.list({ query: entryPickerQuery(this.scope(), this.term()), pageSize: 10, withTotalPages: true })).pipe(
-      tap(result => this.empty.set(!result.data.length)),
+      tap(result => {
+        this.empty.set(!result.data.length);
+        this.listed.emit(result.data);
+      }),
       catchError(e => {
         this.empty.set(false);
+        this.listed.emit([]);
         this.alert.addServerFailure(e);
         return of({ data: [] } as unknown as IResultList<IIdentified>);
       })

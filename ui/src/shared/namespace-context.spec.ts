@@ -1,5 +1,5 @@
 import type { NamespaceMetadata } from './namespace-file';
-import { scanProtocol, scansFor, targetForScan } from './namespace-context';
+import { type PickerContext, editorPath, leadsTo, scanProtocol, scansFor, targetForScan } from './namespace-context';
 
 const meta = (m: Partial<NamespaceMetadata>) => m as NamespaceMetadata;
 
@@ -29,6 +29,11 @@ describe('picker context', () => {
     ]);
   });
 
+  it('compares times and not text, and puts a file without a time last', () => {
+    const mixed = [{ id: 'none' }, { id: 'earlier', lastUpdated: '2026-12-12T11:00:00+01:00' }, { id: 'later', lastUpdated: '2026-12-12T10:30:00Z' }];
+    expect(scansFor(mixed, { kind: 'library', protocol: 'opcua', fileName: 'acme' }).map(s => s.id)).toEqual(['later', 'earlier', 'none']);
+  });
+
   it('offers only scans of the file\'s protocol', () => {
     const mixed = [
       ...stored,
@@ -50,5 +55,32 @@ describe('picker context', () => {
     expect(targetForScan(meta({ connectorFile: 'opcua-demo', device: 'Pump09' }), candidates)).toBeUndefined();
     expect(targetForScan(meta({ device: 'Pump01' }), candidates)).toBeUndefined();
     expect(targetForScan(undefined, candidates)).toBeUndefined();
+  });
+});
+
+describe('leaving Create from namespace', () => {
+  const context = (c: Partial<PickerContext>): PickerContext => ({ kind: 'connector', protocol: 'opcua', name: '', description: '', fileName: 'press9', deviceType: '', text: '', ...c });
+
+  it('keeps the context for another namespace file opened from the editor', () => {
+    expect(leadsTo(context({}), '/ot-connectors/namespace?from=editor')).toBe('picker');
+    expect(leadsTo(context({}), '/ot-connectors/namespace/12?from=editor&gateway=1')).toBe('picker');
+    // From the Namespaces list, the page has no editor to go back to.
+    expect(leadsTo(context({}), '/ot-connectors/namespace/12')).toBe('elsewhere');
+  });
+
+  it('gives the text to the editor page it came from only', () => {
+    expect(leadsTo(context({ entryId: '7' }), '/ot-connectors/7?gateway=1')).toBe('editor');
+    expect(leadsTo(context({ entryId: '7' }), '/ot-connectors/77')).toBe('elsewhere');
+    expect(leadsTo(context({ entryId: '7' }), '/ot-connectors/new')).toBe('elsewhere');
+    expect(leadsTo(context({}), '/ot-connectors/new')).toBe('editor');
+    expect(leadsTo(context({}), '/ot-connectors/new-library')).toBe('elsewhere');
+    expect(leadsTo(context({ kind: 'library' }), '/ot-connectors/new-library')).toBe('editor');
+    expect(leadsTo(context({}), '/ot-connectors')).toBe('elsewhere');
+    expect(editorPath({ kind: 'library' })).toEqual(['/ot-connectors', 'new-library']);
+  });
+
+  it('gives a tab nothing: its draft can be newer', () => {
+    expect(leadsTo(context({ tabType: 'tedge-dot-press9', gatewayId: '1' }), '/device/1/ot-connectors?file=tedge-dot-press9')).toBe('elsewhere');
+    expect(leadsTo(context({ tabType: 'tedge-dot-press9', gatewayId: '1' }), '/ot-connectors/new')).toBe('elsewhere');
   });
 });

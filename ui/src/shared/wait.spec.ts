@@ -37,4 +37,10 @@ describe('waitForOperation', () => {
       )
     ).rejects.toThrow('Registering line-3 failed: Permission denied');
   });
+
+  it('names the operation inside the sentence when the wait ends', async () => {
+    await expect(
+      waitForOperation(async () => ({ status: 'PENDING' }), 'The scan of Pump01', { ...fakeTime(), timeoutMs: 5000 })
+    ).rejects.toThrow('Timed out waiting for the scan of Pump01.');
+  });
 });

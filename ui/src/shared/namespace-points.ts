@@ -12,7 +12,7 @@
  */
 import { emitToml, parseToml, type Config } from '../generated/config-builder';
 import { type NamespaceIndex, subtree } from './namespace-file';
-import { emitLibraryToml, writeKeepingLayout } from './toml-write';
+import { emitLibraryToml, sameConfig, writeKeepingLayout } from './toml-write';
 
 const OPCUA_NS = 'http://opcfoundation.org/UA/';
 
@@ -308,6 +308,28 @@ export function matchTarget(index: NamespaceIndex, target: TargetPoints): Target
 /** The selection a target starts with: its points that the file has, checked. */
 export function initialSelection(match: TargetMatch): Map<string, PointChange> {
   return new Map([...match.existing.keys()].map(k => [k, {}]));
+}
+
+/** Whether the points ticked or their changes differ from `given`, what the page ticked for the target. */
+export function selectionChanged(selection: Selection, given: Selection): boolean {
+  return !sameConfig(Object.fromEntries(selection), Object.fromEntries(given));
+}
+
+/**
+ * The selection once another target is chosen: what the page ticked for the former one (`given`)
+ * goes with it unless the user changed it, the user's ticks and edits (`own`) stay, and the points
+ * of `target` that the file has are ticked. `given` is then what the page ticked for the new target.
+ */
+export function retarget(selection: Selection, given: Selection, target: Selection): { selection: Selection; given: Selection; own: ReadonlySet<string> } {
+  const kept = [...selection].filter(([key, change]) => !given.has(key) || !sameConfig(change, given.get(key)));
+  const own = new Set(kept.map(([key]) => key));
+  const ticked = [...target].filter(([key]) => !own.has(key));
+  return { selection: new Map([...kept, ...ticked]), given: new Map(ticked), own };
+}
+
+/** The marks left once only the points of `ticked` are: a point that isn't ticked has none. */
+export function marksLeft(marked: ReadonlySet<string>, ticked: { has(key: string): boolean }): ReadonlySet<string> {
+  return new Set([...marked].filter(key => ticked.has(key)));
 }
 
 /**

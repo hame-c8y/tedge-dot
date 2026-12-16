@@ -10,6 +10,7 @@
  * Without Angular or the platform's services, so it is unit-tested with fakes; the tab provides
  * the real steps.
  */
+import { errorText } from './errors';
 import type { ManagedFile } from './naming';
 import { RegistrationCancelled } from './register-flow';
 import { type WaitOptions, waitFor } from './wait';
@@ -211,7 +212,7 @@ export async function install(
         set('readBack', { state: 'done', operationId: readId });
       }
     } catch (e) {
-      set('readBack', { state: 'failed', detail: message(e) });
+      set('readBack', { state: 'failed', detail: errorText(e) });
     }
     return failed ? { kind: 'failed', reason } : { kind: 'written' };
   } catch (e) {
@@ -220,9 +221,40 @@ export async function install(
       if (running) set(running.id, { state: 'waiting' });
       return { kind: 'cancelled' };
     }
-    if (running) set(running.id, { state: 'failed', detail: message(e), operationId: running.operationId });
-    return { kind: 'stopped', reason: message(e) };
+    if (running) set(running.id, { state: 'failed', detail: errorText(e), operationId: running.operationId });
+    return { kind: 'stopped', reason: errorText(e) };
   }
+}
+
+/**
+ * An install with what its operations did since the flow last looked. One the flow stopped waiting
+ * for: a step the gateway hadn't picked up follows its operation, and the end of the send is the
+ * install's result. While the flow still runs, only its step follows, so that it doesn't say
+ * PENDING beside a file the pane already shows as written; the result stays the flow's.
+ */
+export function followPending(
+  steps: readonly Step[],
+  result: InstallResult | undefined,
+  operations: readonly { id?: string; status?: string; failureReason?: string }[]
+): { steps: Step[]; result: InstallResult | undefined } {
+  let outcome = result;
+  const followed = steps.map((step): Step => {
+    // The libraries' step runs on to the next library, so it is the flow's while it runs.
+    const pending = step.state === 'pending';
+    const open = pending || (step.state === 'running' && step.id !== 'libraries');
+    const op = open && step.operationId ? operations.find(o => String(o.id) === step.operationId) : undefined;
+    if (op?.status === 'SUCCESSFUL') {
+      if (step.id === 'send' && pending) outcome = { kind: 'written' };
+      return { ...step, state: 'done', detail: step.id === 'send' ? op.status : step.detail };
+    }
+    if (op?.status === 'FAILED') {
+      const reason = op.failureReason ?? '';
+      if (step.id !== 'readBack' && pending) outcome = { kind: 'failed', reason };
+      return { ...step, state: 'failed', detail: step.id === 'libraries' ? `${step.detail}: ${reason}` : reason };
+    }
+    return step.id === 'send' && op?.status ? { ...step, detail: op.status } : step;
+  });
+  return { steps: followed, result: outcome };
 }
 
 /**
@@ -256,8 +288,4 @@ async function follow(
     }
     throw e;
   }
-}
-
-function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }

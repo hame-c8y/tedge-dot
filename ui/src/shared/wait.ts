@@ -63,7 +63,7 @@ export async function waitForOperation<T extends OperationState>(
       const status = String(op.status);
       return status === 'SUCCESSFUL' || status === 'FAILED' ? op : undefined;
     },
-    what,
+    what.charAt(0).toLowerCase() + what.slice(1),
     options
   );
   if (String(done.status) === 'FAILED') {

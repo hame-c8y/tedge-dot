@@ -5,10 +5,12 @@
  * to the text: changed values, added and removed keys, removed devices and points. It does not
  * place new `[[device]]` and `[[device.point]]` tables correctly (3.3.2), so new devices and
  * points are written here first, in the config builder's layout, at the end of their device's
- * section. toml-patch appends a new key below a table's trailing comments and later treats the
- * comments right above a key as the key's own, so a blank line goes between them. The result
- * counts only when it parses to exactly the edited configuration; otherwise the caller decides
- * whether to rewrite the whole file.
+ * section. toml-patch appends a new key below the comments that stand between its table and the next
+ * one, and later treats the comments right above a key as the key's own, so removing the key would
+ * take a comment along. The key therefore goes right below the last key of its table: the comments
+ * stay with what follows, and removing the key gives the original text back. The result counts only
+ * when it parses to exactly the edited configuration; otherwise the caller decides whether to rewrite
+ * the whole file.
  */
 import { patch } from '@decimalturn/toml-patch';
 
@@ -63,8 +65,10 @@ function canonical(value: unknown): string {
 const isComment = (line: string | undefined) => !!line && line.trim().startsWith('#');
 
 /**
- * `after` with a blank line before each run of lines that toml-patch inserted (not changed)
- * right below a comment, so the comment does not become part of the new key.
+ * `after` with each run of lines that toml-patch inserted (not changed) right below a comment kept
+ * apart from it: at the end of a table, above all comments and blank lines there, right below the
+ * table's last key; elsewhere below the comment after a blank line, so that the comment does not
+ * become part of the new key.
  */
 function separateInsertedKeys(before: string, after: string): string {
   const a = before.split('\n');
@@ -104,6 +108,18 @@ function separateInsertedKeys(before: string, after: string): string {
     const inserted = hunk.filter(op => op.kind === 'insert').map(op => op.line!);
     const pureInsert = hunk.every(op => op.kind === 'insert');
     if (pureInsert && isComment(out[out.length - 1]) && inserted[0]?.trim()) {
+      let at = out.length;
+      while (at > 0 && (isComment(out[at - 1]) || !out[at - 1].trim())) {
+        at--;
+      }
+      const following = ops.slice(k).find(op => op.line?.trim());
+      if (at > 0 && (!following || HEADER.test(following.line!))) {
+        while (!inserted[inserted.length - 1].trim()) {
+          inserted.pop();
+        }
+        out.splice(at, 0, ...inserted);
+        continue;
+      }
       out.push('');
     }
     out.push(...inserted);

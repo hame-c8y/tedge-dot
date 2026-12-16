@@ -22,6 +22,16 @@ import { TOML_LANGUAGE_ID } from '../shared/toml-language';
         height: var(--tdot-editor-height, max(360px, 55vh));
         border: 1px solid var(--c8y-form-control-border-color-default, #ccc);
       }
+      /* As the TOML view: the room that is left in a flex column. */
+      :host(.tdot-fill) {
+        flex: 1 0 var(--tdot-editor-min-height, 320px);
+        position: relative;
+      }
+      :host(.tdot-fill) .tdot-diff {
+        position: absolute;
+        inset: 0;
+        height: auto;
+      }
     `,
   ],
 })
@@ -55,6 +65,7 @@ export class DiffViewComponent implements OnDestroy {
         automaticLayout: true,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
+        scrollbar: { alwaysConsumeMouseWheel: false },
         renderSideBySide: true,
         useInlineViewWhenSpaceIsLimited: true,
         hideUnchangedRegions: { enabled: true, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 },

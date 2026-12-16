@@ -57,7 +57,37 @@ export function entryRoute(entryId: string | number, gatewayId: string): Route {
   return { commands: ['/ot-connectors', String(entryId)], queryParams: { gateway: gatewayId } };
 }
 
-/** The OT connectors tab of `gatewayId`. */
-export function gatewayTabRoute(gatewayId: string): Route {
-  return { commands: ['/device', gatewayId, 'ot-connectors'], queryParams: {} };
+/** The OT connectors tab of `gatewayId`, with the file of the configuration type `type` open if given. */
+export function gatewayTabRoute(gatewayId: string, type?: string): Route {
+  return { commands: ['/device', gatewayId, 'ot-connectors'], queryParams: type ? { file: type } : {} };
+}
+
+/** What Create from namespace's address keeps of the gateway's tab it was opened from: the file open there and its device shown. */
+export function fromTabParams(gatewayId: string | undefined, type?: string | null, device?: string): Record<string, string> {
+  return gatewayId ? { gateway: gatewayId, ...(type ? { file: type, ...(device ? { device } : {}) } : {}) } : {};
+}
+
+/** Where Create from namespace was opened: a gateway's tab, by its address, else the OT connectors page. */
+export function pickerOrigin(params: ParamReader): Route {
+  const gatewayId = params.get('gateway') ?? '';
+  return ID.test(gatewayId) ? gatewayTabRoute(gatewayId, params.get('file') ?? undefined) : { commands: ['/ot-connectors'], queryParams: {} };
+}
+
+/** A file on a gateway's tab, and the device its form showed. */
+export interface TabDevice {
+  gatewayId: string;
+  tabType: string;
+  device: string;
+}
+
+/** The device shown on the tab where Create from namespace was opened, by its address. */
+export function originDevice(params: ParamReader): TabDevice | undefined {
+  const [gatewayId, tabType, device] = ['gateway', 'file', 'device'].map(name => params.get(name) ?? '');
+  return ID.test(gatewayId) && tabType && device ? { gatewayId, tabType, device } : undefined;
+}
+
+/** Whether `url` is the tab of that gateway with that file open. */
+export function isTabOf({ gatewayId, tabType }: TabDevice, url: string): boolean {
+  const [path, query] = url.split('#')[0].split('?');
+  return path === gatewayTabRoute(gatewayId).commands.join('/') && new URLSearchParams(query).get('file') === tabType;
 }

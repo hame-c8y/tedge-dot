@@ -3,6 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   EventBinaryService,
   EventService,
+  FetchClient,
   IEvent,
   IManagedObject,
   IOperation,
@@ -13,7 +14,7 @@ import {
 import { AppStateService, OperationRealtimeService } from '@c8y/ngx-components';
 import { RepositoryService } from '@c8y/ngx-components/repository/shared';
 
-import { parseToml } from '../generated/config-builder';
+import { type Config, parseToml } from '../generated/config-builder';
 import { ConnectorOperationsService, type Progress } from '../shared/connector-operations.service';
 import { type Draft, DraftStore } from '../shared/drafts';
 import type { OtherFile } from '../shared/gateway-checks';
@@ -21,16 +22,20 @@ import {
   type ConfigOp,
   type ContentSource,
   type GatewayFile,
+  type GatewayInputs,
   type Snapshot,
+  connectorProtocol,
   gatewayFiles,
   isAfter,
   lastSend,
   libraryNeed,
   timeOf,
 } from '../shared/gateway-files';
+import { type Request, childIdOf, childRequest, gatewaySerialRequest, serialOf } from '../shared/last-values';
 import type { InstallResult, InstallSteps, LibraryToSend, Step } from '../shared/install-flow';
 import { type KnownLibrary, LibraryCatalog, referencedLibraryFiles } from '../shared/libraries';
 import { type ManagedFile, REGISTRATION_TYPE, fileOfType, isConnectorType, isLibraryType } from '../shared/naming';
+import { type LibraryUser, devicesUsing } from '../shared/namespace-match';
 import { INSTALL_BINARY_TYPE, type SendRecord, binaryIdOf, uploadsToDelete } from '../shared/uploads';
 import { waitFor } from '../shared/wait';
 
@@ -48,6 +53,9 @@ export interface InstallRun {
   running: boolean;
   result?: InstallResult;
 }
+
+/** How many versions History shows. */
+export const HISTORY_SIZE = 50;
 
 const FINISHED = new Set(['SUCCESSFUL', 'FAILED']);
 
@@ -70,6 +78,7 @@ export class GatewayFilesService {
   private readonly ops = inject(ConnectorOperationsService);
   private readonly realtime = inject(OperationRealtimeService, { optional: true });
   private readonly appState = inject(AppStateService);
+  private readonly fetchClient = inject(FetchClient);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly device = signal<IManagedObject>({ id: '' } as IManagedObject);
@@ -90,14 +99,25 @@ export class GatewayFilesService {
   private readonly baseCatalog = signal<LibraryCatalog | undefined>(undefined);
   readonly loaded = signal(false);
 
-  readonly files = computed<GatewayFile[]>(() =>
-    gatewayFiles({
-      device: this.device(),
-      operations: this.operations(),
-      snapshots: this.snapshots(),
-      drafts: this.drafts(),
-      sameAsSent: this.sameAsSent(),
-    })
+  private readonly inputs = computed<GatewayInputs>(() => ({
+    device: this.device(),
+    operations: this.operations(),
+    snapshots: this.snapshots(),
+    drafts: new Map(),
+    sameAsSent: this.sameAsSent(),
+    textOf: source => this.textOf(source),
+  }));
+  readonly files = computed<GatewayFile[]>(() => gatewayFiles({ ...this.inputs(), drafts: this.drafts(), catalog: this.catalog() }));
+
+  /** The connector files' protocols by type, from their newest texts: the list asks for them all the time. */
+  private readonly protocols = computed<ReadonlyMap<string, string | undefined>>(
+    () =>
+      new Map(
+        this.files().flatMap(f => {
+          const text = f.file.kind === 'connector' ? (f.draft?.text ?? this.textOf(f.source)) : undefined;
+          return text === undefined ? [] : [[f.file.type, connectorProtocol(text)] as const];
+        })
+      )
   );
 
   /** The libraries a file on this gateway may reference: the catalog plus the gateway's own. */
@@ -107,8 +127,9 @@ export class GatewayFilesService {
       return undefined;
     }
     const own: KnownLibrary[] = [];
-    for (const f of this.files()) {
-      if (f.file.kind !== 'library' || !f.source || f.status.kind === 'new') {
+    // Without the drafts, whose changes are told with this catalog.
+    for (const f of gatewayFiles(this.inputs())) {
+      if (f.file.kind !== 'library' || !f.source) {
         continue;
       }
       const text = this.textOf(f.source);
@@ -130,6 +151,20 @@ export class GatewayFilesService {
   /** The update for each operation that ended, by id (see onOperation). */
   private readonly ended = new Map<string, Promise<void>>();
   private loadingTexts = new Map<string, Promise<string | undefined>>();
+
+  /** The child device the gateway registered for `name`; undefined when Cumulocity doesn't know it, or can't say. */
+  async childDeviceId(name: string): Promise<string | undefined> {
+    const get = async (request: Request) => {
+      const res = await this.fetchClient.fetch(request.path, { params: request.params, headers: { accept: 'application/json' } });
+      return res.status === 200 ? await res.json() : undefined;
+    };
+    try {
+      const serial = serialOf(await get(gatewaySerialRequest(String(this.device().id))));
+      return serial ? childIdOf(await get(childRequest(serial, name))) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   /** Starts with `device` and follows its operations until the tab goes away. */
   start(device: IManagedObject): void {
@@ -207,9 +242,9 @@ export class GatewayFilesService {
     return this.loadText({ kind: 'snapshot', id, time: '' });
   }
 
-  /** The file's snapshots on this gateway, newest first. */
+  /** The file's newest snapshots on this gateway, newest first: one more than History shows, to compare its last one with. */
   async history(type: string): Promise<HistoryEntry[]> {
-    const { data } = await this.events.list({ source: this.device().id, type, pageSize: 50 });
+    const { data } = await this.events.list({ source: this.device().id, type, pageSize: HISTORY_SIZE + 1 });
     return (data as IEvent[])
       .map(e => ({ id: String(e.id), time: String(e.time ?? e['creationTime'] ?? '') }))
       .sort((a, b) => timeOf(b.time) - timeOf(a.time));
@@ -223,12 +258,13 @@ export class GatewayFilesService {
     return String(data.id);
   }
 
-  /**
-   * Asks the gateway for a snapshot of `file`, resolving once the request exists, and follows it
-   * for a minute, so that its end shows also when a realtime message is missed.
-   */
+  /** Asks the gateway for a snapshot of `file`, resolving once the request exists, and follows it. */
   async read(file: ManagedFile): Promise<void> {
-    const id = await this.requestSnapshot(file);
+    this.followRead(await this.requestSnapshot(file));
+  }
+
+  /** Follows the snapshot request `id` for a minute, so that its end shows also when a realtime message is missed. */
+  followRead(id: string): void {
     void waitFor(
       async () => {
         const op = await this.poll(id);
@@ -250,6 +286,35 @@ export class GatewayFilesService {
       }
       return next;
     });
+  }
+
+  /** The device a file's form opens on, once: on the way back from Create from namespace. */
+  readonly openDevice = signal<{ type: string; name: string } | undefined>(undefined);
+
+  /** The devices here that use the library `f`, unsent changes included: Browse opens their servers' namespace files. */
+  devicesOfLibrary(f: GatewayFile): LibraryUser[] {
+    const configs = this.files().flatMap(o => (o.file.kind === 'connector' ? [this.configOf(o) ?? {}] : []));
+    return f.file.kind === 'library' ? devicesUsing(configs, f.file.protocol, f.file.name) : [];
+  }
+
+  /** A file's newest text parsed, the unsent change first; undefined when there is none or it can't be read. */
+  private configOf(f: GatewayFile): Config | undefined {
+    const text = f.draft?.text ?? this.textOf(f.source);
+    try {
+      return text === undefined ? undefined : parseToml(text);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A library Add device's Save as library created: the files' checks know it at once. */
+  addLibrary(library: KnownLibrary): void {
+    this.baseCatalog.update(c => (c ?? new LibraryCatalog([])).with([library]));
+  }
+
+  /** A file's protocol: a library's from its type, a connector file's from its newest text. */
+  protocolOfFile(f: GatewayFile): string | undefined {
+    return f.file.kind === 'library' ? f.file.protocol : this.protocols().get(f.file.type);
   }
 
   draft(type: string): Draft | undefined {

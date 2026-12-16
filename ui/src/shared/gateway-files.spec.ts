@@ -1,5 +1,6 @@
 import type { Draft } from './drafts';
-import { type ConfigOp, type GatewayInputs, type Snapshot, gatewayFiles, isAfter, lastSend, libraryNeed } from './gateway-files';
+import { type ConfigOp, type GatewayInputs, type Snapshot, connectorProtocol, gatewayFiles, isAfter, lastSend, libraryNeed } from './gateway-files';
+import { LibraryCatalog } from './libraries';
 
 const PUMP = 'tedge-dot-opcua-pump';
 const HOST = 'https://t1.example.com';
@@ -60,7 +61,7 @@ describe('gatewayFiles', () => {
   });
 
   it('shows a file without send or snapshot as unknown', () => {
-    expect(pump()).toEqual({ file: expect.objectContaining({ type: PUMP }), status: { kind: 'unknown' }, changes: 0 });
+    expect(pump()).toEqual({ file: expect.objectContaining({ type: PUMP }), status: { kind: 'unknown' }, changes: [] });
   });
 
   it('shows the last successful send as written', () => {
@@ -165,8 +166,28 @@ describe('gatewayFiles', () => {
     it('counts the changes of a draft', () => {
       const drafts = new Map([[PUMP, draft('a\nflowRate\nc', 'a\nflow\nc')]]);
       const file = pump({ drafts });
-      expect(file.changes).toBe(1);
+      expect(file.changes).toHaveLength(1);
       expect(file.draft).toBe(drafts.get(PUMP));
+    });
+
+    it('compares a draft with the gateway file once its text is loaded', () => {
+      const toml = (interval: string) => `[connector]\nprotocol = "opcua"\npoll_interval = "${interval}"\n`;
+      const drafts = new Map([[PUMP, draft(toml('5s'), toml('2s'))]]);
+      const snapshots = new Map([[PUMP, { id: 's1', time: '2026-12-12T11:00:00Z' }]]);
+      const details = (textOf?: () => string | undefined) => pump({ drafts, snapshots, textOf }).changes.flatMap(c => c.details);
+      expect(details()).toEqual(['Cyclic read rate 5 s, was 2 s']);
+      expect(details(() => undefined)).toEqual(['Cyclic read rate 5 s, was 2 s']);
+      expect(details(() => toml('3s'))).toEqual(['Cyclic read rate 5 s, was 3 s']);
+      expect(details(() => toml('5s'))).toEqual([]);
+    });
+
+    it('names the changes of an override with the libraries it is given', () => {
+      const toml = (meta: string) =>
+        `[connector]\nprotocol = "opcua"\n\n[[device]]\nname = "Pump01"\npoints_from = ["lib"]\n\n[[device.point]]\nid = "temp"\naddress = { node_id = "ns=2;s=Temp", index = 2 }\n${meta}`;
+      const drafts = new Map([[PUMP, draft(toml('meta = { alarm = false }\n'), toml(''))]]);
+      const point = [{ id: 'temp', address: { node_id: 'ns=2;s=Temp' }, meta: { alarm: {} } }];
+      const catalog = new LibraryCatalog([{ protocol: 'opcua', name: 'lib', source: 'repository', config: { library: { protocol: 'opcua' }, point } }]);
+      expect(pump({ drafts, catalog }).changes.flatMap(c => c.details)).toEqual(['Alarm off']);
     });
 
     it('lists a new file in its group', () => {
@@ -182,7 +203,7 @@ describe('gatewayFiles', () => {
         'tedge-dot-points.modbus.energy-meter',
         'tedge-dot-points.opcua.valves',
       ]);
-      expect(files[0]).toMatchObject({ status: { kind: 'new' }, changes: 1 });
+      expect(files[0]).toMatchObject({ status: { kind: 'new' }, changes: [{ title: 'New file' }] });
       expect(files[0].source).toBeUndefined();
     });
 
@@ -190,7 +211,7 @@ describe('gatewayFiles', () => {
       const drafts = new Map([[PUMP, draft('text', '', { isNew: true })]]);
       const files = gatewayFiles(inputs({ drafts, operations: [requestOp('1', '2026-12-12T10:00:00Z', 'FAILED', NOT_FOUND)] }));
       expect(files.filter(f => f.file.type === PUMP)).toHaveLength(1);
-      expect(files.find(f => f.file.type === PUMP)).toMatchObject({ status: { kind: 'missing' }, changes: 1 });
+      expect(files.find(f => f.file.type === PUMP)).toMatchObject({ status: { kind: 'missing' }, changes: [expect.anything()] });
     });
 
     it('ignores a draft of a file the gateway no longer supports', () => {
@@ -272,5 +293,25 @@ describe('libraryNeed', () => {
   it('follows a first send of the library that has not finished', () => {
     const running = [libSend('7', '2026-12-12T10:00:00Z', 'PENDING')];
     expect(libraryNeed(meter({ operations: running }), running)).toEqual({ kind: 'follow', operationId: '7' });
+  });
+});
+
+describe('connectorProtocol', () => {
+  it('is the one of [connector], also when another table has a protocol', () => {
+    expect(connectorProtocol('[connector]\nprotocol = "opcua"\n')).toBe('opcua');
+    expect(connectorProtocol('[mqtt]\nprotocol = "tls"\n\n[connector]\nprotocol = "modbus"\n')).toBe('modbus');
+    expect(connectorProtocol('[connector]\nservice_name = "x"\n\n[[device]]\nname = "D"\nprotocol_address = { }\n[device.extra]\nprotocol = "tcp"\n')).toBeUndefined();
+    expect(connectorProtocol('connector.protocol = "snmp"\n')).toBe('snmp');
+    expect(connectorProtocol('connector = { protocol = "modbus" }\n')).toBe('modbus');
+    expect(connectorProtocol('[connector]\nlabel = """\nprotocol = "opcua"\n"""\nprotocol = "modbus"\n')).toBe('modbus');
+    expect(connectorProtocol('')).toBeUndefined();
+    expect(connectorProtocol('[connector]\nprotocol = 5\n')).toBeUndefined();
+  });
+
+  it('is still known for a file with a syntax error, from that table only', () => {
+    expect(connectorProtocol('[connector]\nprotocol = "opcua" # the server\n\n[[device]]\nname = "Pump01\n')).toBe('opcua');
+    expect(connectorProtocol("[ connector ]\n  protocol = 'modbus'\n\n[[device]\n")).toBe('modbus');
+    expect(connectorProtocol('[mqtt]\nprotocol = "tls"\n\n[connector]\nname = "x\n')).toBeUndefined();
+    expect(connectorProtocol('[mqtt]\nprotocol = "tls"\n\n[connector]\nprotocol = "opcua"\nname = "x\n')).toBe('opcua');
   });
 });

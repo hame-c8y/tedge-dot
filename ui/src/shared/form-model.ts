@@ -9,11 +9,16 @@
 import { emitToml, parseToml, protocolInfo, setAt, type Config } from '../generated/config-builder';
 
 /** How the form edits a value. */
-export type FieldKind = 'text' | 'integer' | 'number' | 'choice' | 'check';
+export type FieldKind = 'text' | 'integer' | 'number' | 'choice' | 'check' | 'list';
 
 export interface ShapeField {
+  /** The key, or for a field of a table in the table its path there, such as `auth/method`. */
   key: string;
+  /** For a field of a table in the table: its name with the table's, such as Auth method. */
+  label?: string;
   kind: FieldKind;
+  /** For a list that the protocol also takes as one text: a single entry is written as text. */
+  single?: boolean;
   options?: readonly string[];
   /** A word shown after an option, such as "deprecated". */
   notes?: Readonly<Record<string, string>>;
@@ -39,6 +44,20 @@ export const ADDRESS_OPTIONS: Readonly<Record<string, readonly string[]>> = {
     'trust_any_server_certificate',
   ],
 };
+
+/** The key of `protocol_address` that says where a device is: without it, no connector can reach the device. */
+export function connectionKey(protocol: string, transport?: unknown): string | undefined {
+  const keys: Record<string, string> = {
+    opcua: 'endpoint',
+    modbus: transport === 'rtu' ? 'serial_port' : 'host',
+    snmp: 'host',
+    canbus: 'interface',
+    canopen: 'node_id',
+    profibus: 'station_address',
+    'aveva-pi': 'base_url',
+  };
+  return keys[protocol];
+}
 
 /** Where a device connects, in a few characters, from its `protocol_address`. */
 export function addressSummary(protocol: string, address: unknown): string | undefined {
@@ -72,19 +91,43 @@ export function addressSummary(protocol: string, address: unknown): string | und
 
 /**
  * The fields of a protocol table (`protocol_address`, a point's `address`, `[connection]`) from
- * the builder's protocol shape, in the shape's order.
+ * the builder's protocol shape, in the shape's order. A table in the table gives its own fields, or
+ * none when the shape doesn't say what it holds (`tableKeys` names those).
  */
 export function shapeFields(schema: any): ShapeField[] {
-  return Object.entries<any>(schema?.properties ?? {}).map(([key, s]) => {
+  return Object.entries<any>(schema?.properties ?? {}).flatMap(([key, s]): ShapeField[] => {
+    if (s?.type === 'object') {
+      return shapeFields(s).map(f => ({ ...f, key: `${key}/${f.key}`, label: labelOf(`${key}_${f.key}`) }));
+    }
     if (Array.isArray(s?.enum)) {
-      return { key, kind: 'choice', options: s.enum.map(String) };
+      return [{ key, kind: 'choice', options: s.enum.map(String) }];
     }
     if (s?.type === 'boolean') {
-      return { key, kind: 'check' };
+      return [{ key, kind: 'check' }];
+    }
+    const placeholder = exampleIn(s?.description);
+    const types: unknown[] = [s, ...(s?.oneOf ?? s?.anyOf ?? [])].map(t => t?.type);
+    if (types.includes('array')) {
+      return [{ key, kind: 'list', single: types.includes('string'), placeholder }];
     }
     const kind: FieldKind = s?.type === 'integer' || s?.type === 'number' ? s.type : 'text';
-    return { key, kind, placeholder: exampleIn(s?.description) };
+    return [{ key, kind, placeholder }];
   });
+}
+
+/** The keys of a protocol table that hold a table, whose own error no field shows. */
+export function tableKeys(schema: any): string[] {
+  return Object.entries<any>(schema?.properties ?? {}).filter(([, s]) => s?.type === 'object').map(([key]) => key);
+}
+
+/** The keys a table holds that none of `fields` covers, those of a table in it as `auth.realm`. */
+export function keysWithoutField(table: unknown, fields: readonly string[]): string[] {
+  const top = new Set(fields.map(f => f.split('/')[0]));
+  const inner = [...top].flatMap(key => {
+    const own = fields.filter(f => f.startsWith(`${key}/`)).map(f => f.slice(key.length + 1));
+    return own.length ? extraKeys((table as Config | undefined)?.[key], own).map(k => `${key}.${k}`) : [];
+  });
+  return [...extraKeys(table, [...top]), ...inner];
 }
 
 /**
@@ -235,6 +278,17 @@ export function switchLibraryProtocol(library: Config, protocol: string): Config
   };
 }
 
+/**
+ * The copy of a file after a protocol was chosen. A `file` that has none gets only the key: its
+ * addresses are those of the protocol it lacks, so there is nothing to switch.
+ */
+export function withProtocol(kind: 'connector' | 'library', file: Config, copy: Config, protocol: string): Config {
+  if (!file[kind]?.protocol) {
+    return setAt(copy, `/${kind}/protocol`, protocol);
+  }
+  return kind === 'library' ? switchLibraryProtocol(copy, protocol) : switchProtocol(copy, protocol);
+}
+
 export function removeDevice(config: Config, d: number): Config {
   return withList(config, 'device', devicesOf(config).filter((_, i) => i !== d));
 }
@@ -329,9 +383,20 @@ export function switchProtocol(config: Config, protocol: string): Config {
   return next;
 }
 
-/** Whether a point is pushed by the server rather than polled. */
+/**
+ * Whether a point's value is pushed to the connector rather than polled: an OPC UA point it
+ * subscribes to (`subscribe` not false), an SNMP trap or varbind point (`address.trap` set, SNMP
+ * connector spec §3.3) and every CAN bus point, whose value arrives in its frame (CAN bus spec §5).
+ */
 export function isPushed(protocol: string, point: Config): boolean {
-  return protocol === 'opcua' && point?.subscribe !== false;
+  if (protocol === 'opcua') {
+    return point?.subscribe !== false;
+  }
+  if (protocol === 'snmp') {
+    const trap = point?.address?.trap;
+    return trap !== undefined && trap !== null && trap !== '';
+  }
+  return protocol === 'canbus';
 }
 
 /** A collapsed point at a glance: datatype, unit, how it is read, and the policies it sets itself. */
@@ -361,6 +426,8 @@ const LABELS: Record<string, string> = {
   web_id: 'Web ID',
   oid: 'OID',
   tls: 'TLS',
+  tls_ca_file: 'TLS CA file',
+  tls_insecure_skip_verify: 'Skip TLS certificate check',
   dbc_file: 'DBC file',
   af_database: 'AF database',
   application_uri: 'Application URI',
@@ -384,6 +451,17 @@ export function labelOf(key: string): string {
   }
   const words = key.replace(/[_.]+/g, ' ').trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A list as its field shows it, comma-separated; one text is a list of one. */
+export function listText(value: unknown): string {
+  return Array.isArray(value) ? value.join(', ') : displayValue(value);
+}
+
+/** What a list field writes: nothing when empty, and one entry as text where the key takes that (`single`). */
+export function listValue(text: string, single = false): string[] | string | undefined {
+  const items = splitList(text);
+  return single && items.length === 1 ? items[0] : items.length ? items : undefined;
 }
 
 /** A value as a text field shows it: nothing for no value, JSON for tables and arrays. */

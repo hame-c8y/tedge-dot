@@ -4,6 +4,7 @@ import { CoreModule, DropAreaComponent, type DroppedFile } from '@c8y/ngx-compon
 import { RepositoryService, RepositoryType, SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 import { BsModalRef } from 'ngx-bootstrap/modal';
 
+import { errorText } from '../shared/errors';
 import { type FileKind } from '../shared/naming';
 import { PendingFileService } from '../shared/pending-file.service';
 import { type UploadCheck, canOpenInEditor, checkUpload } from '../shared/upload';
@@ -63,7 +64,7 @@ type State = 'pick' | 'saving' | 'done';
                 <i
                   class="m-r-8 m-t-4"
                   [c8yIcon]="u.check.status === 'ready' ? 'check-circle' : 'exclamation-circle'"
-                  [class.text-success]="u.check.status === 'ready'"
+                  [class.text-success-dark]="u.check.status === 'ready'"
                   [class.text-danger]="u.check.status !== 'ready'"
                 ></i>
                 <div class="flex-grow">
@@ -176,7 +177,7 @@ export class UploadFileComponent {
         );
         added.push(check.fileName);
       } catch (e) {
-        failed.push(`${check.source}: ${e instanceof Error ? e.message : 'could not be added'}`);
+        failed.push(`${check.source}: ${errorText(e)}`);
       }
     }
     this.added.set(added);

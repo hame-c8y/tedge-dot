@@ -1,13 +1,16 @@
-import { Component, computed, effect, inject, input, model, output, signal } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, input, linkedSignal, model, output, viewChild } from '@angular/core';
 import { CoreModule, ModalService, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { EditorComponent, loadMonacoEditor } from '@c8y/ngx-components/editor';
 import type * as Monaco from 'monaco-editor';
+import type { IManagedObject } from '@c8y/client';
 
 import { emitToml, type Config } from '../generated/config-builder';
-import type { FileChecks } from '../shared/file-checks';
+import type { Installed } from '../shared/file-changes';
+import type { FileCheckOptions, FileChecks } from '../shared/file-checks';
 import { commentLines } from '../shared/form-model';
-import type { LibraryCatalog } from '../shared/libraries';
+import type { KnownLibrary, LibraryCatalog } from '../shared/libraries';
+import type { LibraryUser } from '../shared/namespace-match';
 import { type FileKind, isValidConnectorName, normalizeName } from '../shared/naming';
 import { packagedClash, serviceNameOf, setServiceName } from '../shared/service-name';
 import { secretRanges } from '../shared/secrets';
@@ -49,14 +52,43 @@ export interface FormEdit {
               {{ 'This file has no [library] table, so the form cannot show it. Edit it in the TOML view.' | translate }}
             </div>
           } @else {
-            <tdot-library-form [config]="r.config!" [errors]="r.fields" [protocolFixed]="protocolFixed()" (configChange)="onFormChange($event)" (pointsFromNamespace)="pointsFromNamespace.emit(undefined)" />
+            <tdot-library-form
+              [config]="r.config!"
+              [errors]="r.fields"
+              [protocolFixed]="protocolFixed()"
+              [file]="file()"
+              [revision]="revision()"
+              [fileName]="fileName()"
+              [checkOptions]="checkOptions()"
+              [installed]="installed()"
+              [gateway]="gateway()"
+              [users]="libraryDevices()"
+              [write]="write"
+              (pointsFromNamespace)="pointsFromNamespace.emit(undefined)"
+            />
           }
         } @else if (!r.config?.['connector']) {
           <div class="alert alert-info" role="status">
             {{ 'This file has no [connector] table, so the form cannot show it. Edit it in the TOML view.' | translate }}
           </div>
         } @else {
-          <tdot-connector-form [config]="r.config!" [errors]="r.fields" [catalog]="catalog()" (configChange)="onFormChange($event)" (pointsFromNamespace)="pointsFromNamespace.emit($event)" />
+          <tdot-connector-form
+            [config]="r.config!"
+            [errors]="r.fields"
+            [catalog]="catalog()"
+            [gateway]="gateway()"
+            [file]="file()"
+            [revision]="revision()"
+            [fileName]="fileName()"
+            [checkOptions]="checkOptions()"
+            [canAddEntries]="canAddEntries()"
+            [openDevice]="openDevice()"
+            [installed]="installed()"
+            [write]="write"
+            (pointsFromNamespace)="pointsFromNamespace.emit($event)"
+            (libraryCreated)="libraryCreated.emit($event)"
+            (deviceOpened)="deviceOpened.emit()"
+          />
         }
       }
     } @else {
@@ -82,6 +114,7 @@ export interface FormEdit {
           [editorOptions]="editorOptions"
           (editorInit)="onEditorInit($event)"
         ></c8y-editor>
+        <span class="tdot-cursor" aria-hidden="true" #cursor></span>
       </c8y-form-group>
     }
 
@@ -95,7 +128,7 @@ export interface FormEdit {
         }
       </div>
     }
-    <div class="p-t-8" role="status" aria-live="polite">
+    <div class="tdot-checks p-t-8" role="status" aria-live="polite">
       @if (checks(); as r) {
         @if (r.syntax) {
           <p class="text-danger">
@@ -109,11 +142,11 @@ export interface FormEdit {
               <li class="text-danger"><i c8yIcon="exclamation-circle"></i> {{ f.label }}: {{ f.message }}</li>
             }
             @for (f of r.warnings; track f.path + f.message) {
-              <li class="text-warning"><i c8yIcon="exclamation-triangle"></i> {{ f.label }}: {{ f.message }}</li>
+              <li class="text-warning-dark"><i c8yIcon="exclamation-triangle"></i> {{ f.label }}: {{ f.message }}</li>
             }
           </ul>
         } @else {
-          <p class="text-success m-b-0">
+          <p class="text-success-dark m-b-0">
             <i c8yIcon="check-circle"></i>
             {{ (isLibrary()
               ? 'Matches the point-library schema.'
@@ -131,10 +164,39 @@ export interface FormEdit {
       :host ::ng-deep .tdot-secret {
         filter: blur(5px);
       }
+      .tdot-editor {
+        position: relative;
+      }
+      /* On the cursor's line, for showCursor. The margin below leaves room for the buttons at the
+         bottom of a small screen. */
+      .tdot-cursor {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 1px;
+        height: 20px;
+        pointer-events: none;
+        scroll-margin: 24px 0 72px;
+      }
       .tdot-editor c8y-editor {
         display: block;
         height: var(--tdot-editor-height, max(360px, 55vh));
         border: 1px solid var(--c8y-form-control-border-color-default, #ccc);
+      }
+      /* In a flex column, the TOML view takes the room that is left, whatever stands above and
+         below it. The editor is laid over that room: its content doesn't hold the room open. */
+      :host(.tdot-fill) {
+        display: flex;
+        flex-direction: column;
+        flex: 1 0 auto;
+      }
+      :host(.tdot-fill) .tdot-editor {
+        flex: 1 0 var(--tdot-editor-min-height, 320px);
+      }
+      :host(.tdot-fill) .tdot-editor c8y-editor {
+        position: absolute;
+        inset: 0;
+        height: auto;
       }
     `,
   ],
@@ -143,6 +205,8 @@ export class FileEditorComponent {
   private readonly modal = inject(ModalService);
 
   readonly kind = input.required<FileKind>();
+  /** Which file or entry this is: with another one, the form starts over and passwords are blurred again. */
+  readonly file = input<string>();
   readonly text = model('');
   /** The checks of `text`, which the host computes: it decides what a problem is. */
   readonly checks = input.required<FileChecks>();
@@ -152,6 +216,18 @@ export class FileEditorComponent {
   readonly protocolFixed = input(false);
   /** The file name as entered, for the packaged service-name warning. */
   readonly fileName = input('');
+  /** How the host checks the file: the drawers check their working copy the same way. */
+  readonly checkOptions = input<FileCheckOptions>();
+  /** The gateway, when the host knows it (its OT connectors tab): last values and device states need it. */
+  readonly gateway = input<IManagedObject>();
+  /** On a gateway's tab, for a library: the devices there that use it, for Browse. */
+  readonly libraryDevices = input<readonly LibraryUser[]>([]);
+  /** Whether the user may add repository entries, for Add device's Save as library. */
+  readonly canAddEntries = input(false);
+  /** The device the form opens with, by name. */
+  readonly openDevice = input<string>();
+  /** On a gateway's tab: what the gateway has, for the marks of what is not installed yet. */
+  readonly installed = input<Installed>();
   readonly view = model<'form' | 'toml'>('form');
   /** The TOML view's element id, for its label. */
   readonly editorId = input('tdot-toml');
@@ -162,6 +238,10 @@ export class FileEditorComponent {
   readonly serviceNameSet = output<string>();
   /** Add points from a namespace scan: for a connector file, to the device with this index. */
   readonly pointsFromNamespace = output<number | undefined>();
+  /** Add device's Save as library created this library in the repository. */
+  readonly libraryCreated = output<KnownLibrary>();
+  /** The form shows `openDevice`, or a device the user chose since. */
+  readonly deviceOpened = output<void>();
 
   readonly editorOptions: Monaco.editor.IStandaloneEditorConstructionOptions = {
     language: TOML_LANGUAGE_ID,
@@ -169,6 +249,11 @@ export class FileEditorComponent {
     automaticLayout: true,
     scrollBeyondLastLine: false,
     tabSize: 2,
+    // At its end the wheel scrolls the page or pane around the editor. Monaco takes this only here.
+    scrollbar: { alwaysConsumeMouseWheel: false },
+    // TOML has no inline suggestions, and Monaco looks for them shortly after a keystroke: in a view
+    // that is closed by then, it fails with "Model is disposed!".
+    inlineSuggest: { enabled: false },
   };
 
   readonly isLibrary = computed(() => this.kind() === 'library');
@@ -184,10 +269,25 @@ export class FileEditorComponent {
   /** Where the TOML view's secrets are (blurred until shown). */
   readonly secrets = computed(() => secretRanges(this.text()));
   readonly hasSecrets = computed(() => this.secrets().length > 0);
-  readonly showSecrets = signal(false);
+  /** Passwords are shown for one file: the next one starts with them blurred. */
+  readonly showSecrets = linkedSignal({ source: this.file, computation: () => false });
+  /** The text as the form or a button of the editor wrote it last. */
+  private written?: string;
+  /**
+   * Counts the texts that came from elsewhere: Discard, a repository entry, the gateway's file.
+   * Its rows are other points, so what hangs on a row's position, such as the ticks, ends.
+   */
+  readonly revision = linkedSignal<string, number>({
+    source: this.text,
+    computation: (text, previous) => (previous === undefined ? 0 : text === this.written ? previous.value : previous.value + 1),
+  });
 
   private monaco?: typeof Monaco;
   private editor?: Monaco.editor.IStandaloneCodeEditor;
+  private readonly form = viewChild(ConnectorFormComponent);
+  /** The name of the device the form shows; undefined in the TOML view and for a library. */
+  readonly shownDevice = computed(() => this.form()?.deviceName() || undefined);
+  private readonly cursor = viewChild<ElementRef<HTMLElement>>('cursor');
   private secretDecorations?: Monaco.editor.IEditorDecorationsCollection;
 
   constructor() {
@@ -215,7 +315,7 @@ export class FileEditorComponent {
     const own = this.ownServiceName();
     const text = own ? setServiceName(this.text(), own) : undefined;
     if (own && text !== undefined) {
-      this.text.set(text);
+      this.setText(text);
       this.serviceNameSet.emit(own);
     }
   }
@@ -223,23 +323,29 @@ export class FileEditorComponent {
   /**
    * A form edit, written into the file's text so its comments and layout stay. When the edit
    * cannot be written that way, the whole file is rewritten in the standard layout, after asking
-   * if that drops anything.
+   * if that drops anything. Resolves with whether the edit went in.
    */
-  async onFormChange(config: Config): Promise<void> {
+  readonly write = async (config: Config): Promise<boolean> => {
     const text = this.text();
     const protocolBefore = this.checks().config?.['connector']?.protocol;
     const kept = writeKeepingLayout(text, config);
     if (kept !== undefined) {
-      this.text.set(kept);
+      this.setText(kept);
     } else {
       const current = this.checks().config;
       const losesNothing = !!current && this.emit(current) === text;
       if (!losesNothing && !(await this.confirmRewrite(commentLines(text)))) {
-        return;
+        return false;
       }
-      this.text.set(this.emit(config));
+      this.setText(this.emit(config));
     }
     this.formEdit.emit({ config, protocolChanged: config['connector']?.protocol !== protocolBefore });
+    return true;
+  };
+
+  private setText(text: string): void {
+    this.written = text;
+    this.text.set(text);
   }
 
   /** The file in the standard layout of its kind. */
@@ -272,6 +378,24 @@ export class FileEditorComponent {
     this.applyMarkers(this.checks());
     this.secretDecorations = editor.createDecorationsCollection();
     this.applySecretMask(this.showSecrets() ? [] : this.secrets());
+    editor.onDidChangeCursorPosition(e => {
+      if (e.source === 'keyboard') {
+        requestAnimationFrame(() => this.showCursor());
+      }
+    });
+  }
+
+  /** Scrolls the pane or page around the editor to the cursor's line, which Monaco shows only in its own room. */
+  private showCursor(): void {
+    const position = this.editor?.getPosition();
+    const at = position && this.editor?.getScrolledVisiblePosition(position);
+    const mark = this.cursor()?.nativeElement;
+    if (at && mark) {
+      mark.style.top = `${at.top}px`;
+      mark.scrollIntoView({ block: 'nearest' });
+      // Back to the top: in an editor that gets smaller later, the mark would hold room open below it.
+      mark.style.top = '';
+    }
   }
 
   /** Blurs the values of passwords and tokens in the TOML view; the text itself is unchanged. */

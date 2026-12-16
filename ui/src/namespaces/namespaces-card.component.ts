@@ -1,11 +1,12 @@
 import { Component, OnInit, inject, input, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { IManagedObject } from '@c8y/client';
 import { AlertService, CoreModule, ModalService, Permissions, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
 import { protocolInfo } from '../generated/config-builder';
+import { fromTabParams } from '../shared/editor-context';
 import { canScan } from '../shared/namespace-scan';
 import { type NamespaceEntry, NamespaceService } from '../shared/namespace.service';
 import { canAddEntries } from '../shared/permissions';
@@ -21,8 +22,9 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
   imports: [CoreModule],
   template: `
     <div class="card">
-      <div class="card-header separator d-flex a-i-center">
-        <div class="card-title flex-grow">{{ 'Namespaces' | translate }}</div>
+      <div class="card-header separator d-flex a-i-center flex-wrap">
+        <!-- On a phone the actions wrap below the title rather than squeeze it. -->
+        <div class="card-title flex-grow text-nowrap">{{ 'Namespaces' | translate }}</div>
         @if (scanAllowed()) {
           <button class="btn btn-link btn-sm" type="button" (click)="scan()">
             <i c8yIcon="search"></i> {{ 'Scan address space' | translate }}
@@ -102,6 +104,7 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
 export class NamespacesCardComponent implements OnInit {
   private readonly namespaces = inject(NamespaceService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly bsModal = inject(BsModalService);
   private readonly modal = inject(ModalService);
   private readonly alert = inject(AlertService);
@@ -109,6 +112,8 @@ export class NamespacesCardComponent implements OnInit {
 
   /** On a gateway's tab: the gateway. */
   readonly gateway = input<IManagedObject | undefined>(undefined);
+  /** On a gateway's tab: the device the open file's form shows, if any. */
+  readonly shownDevice = input<() => string | undefined>(() => undefined);
 
   readonly entries = signal<NamespaceEntry[]>([]);
   readonly loading = signal(true);
@@ -151,7 +156,10 @@ export class NamespacesCardComponent implements OnInit {
 
   open(entry: NamespaceEntry | string): void {
     const id = typeof entry === 'string' ? entry : String(entry.mo.id);
-    void this.router.navigate(['/ot-connectors', 'namespace', id]);
+    // From a gateway's tab, the page leads back there, to the file that is open and its device.
+    const gateway = this.gateway()?.id;
+    const queryParams = fromTabParams(gateway === undefined ? undefined : String(gateway), this.route.snapshot.queryParamMap.get('file'), this.shownDevice()());
+    void this.router.navigate(['/ot-connectors', 'namespace', id], { queryParams });
   }
 
   scan(): void {

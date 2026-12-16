@@ -60,6 +60,44 @@ describe('checkFile', () => {
     expect(checkFile('library', LIBRARY, { protocol: 'opcua' }).fields.map(f => f.path)).toEqual(['/library/protocol']);
   });
 
+  describe('alarm and event conditions', () => {
+    const library = (points: string) => parseToml(`[library]\nprotocol = "opcua"\n\n${points}`);
+    const withBase = new LibraryCatalog([
+      {
+        protocol: 'opcua',
+        name: 'pump-base',
+        source: 'repository',
+        config: library('[[point]]\nid = "flow"\ndatatype = "float64"\naddress = { node_id = "ns=2;s=Flow" }\nmeta.alarm = { when = { above = "" } }\n'),
+      },
+    ]);
+
+    it('asks for a missing value and warns of a condition that never holds', () => {
+      const text = PUMP('[]').trimEnd() + '\n  meta = { alarm = [{ when = { above = "" } }, { type = "stopped" }] }\n';
+      const r = checkFile('connector', text, { catalog });
+      expect(r.fields).toEqual([
+        { path: '/device/0/point/0/meta/alarm/0/when/above', message: 'Value needed', label: 'device "Pump01" › point "flow" › meta › alarm › 0 › when › above' },
+      ]);
+      expect(r.warnings.map(w => [w.path, w.message])).toEqual([['/device/0/point/0/meta/alarm/1', 'Never raised: the value is a number']]);
+      // Without a catalog, too.
+      expect(checkFile('connector', text).fields).toEqual(r.fields);
+    });
+
+    it('checks a library, and in a device only what the file itself declares', () => {
+      const text = '[library]\nprotocol = "opcua"\n\n[[point]]\nid = "flow"\ndatatype = "float64"\naddress = { node_id = "ns=2;s=Flow" }\nmeta.event = { when = { equals = true } }\n';
+      const r = checkFile('library', text);
+      expect(r.fields).toEqual([]);
+      expect(r.warnings.map(w => w.path)).toEqual(['/point/0/meta/event']);
+      expect(checkFile('connector', PUMP('["pump-base"]'), { catalog: withBase }).fields).toEqual([]);
+    });
+
+    it("reads a point that patches a library's as the device gets it", () => {
+      const patch = PUMP('["pump-base"]').replace(/ {2}mode[^]*$/, '  meta = { event = { when = { equals = true } } }\n');
+      const r = checkFile('connector', patch, { catalog: withBase });
+      expect(r.fields).toEqual([]);
+      expect(r.warnings.map(w => [w.path, w.message])).toEqual([['/device/0/point/0/meta/event', 'Never raised: the value is a number']]);
+    });
+  });
+
   it('reports a syntax error', () => {
     const r = checkFile('connector', '[connector', { catalog });
     expect(r.syntax).toBeDefined();
@@ -121,5 +159,72 @@ describe("a method's address on a point without access", () => {
     expect(r.warnings).toEqual([{ path: '/point/0/access', message: 'is not set; a method address needs "call_method"', label: 'point "fail" › access' }]);
     expect(checkFile('library', lib(`[[point]]\nid = "fail"\naccess = "call_method"\n${METHOD}\n`)).warnings).toEqual([]);
     expect(checkFile('library', lib(`[[point]]\nid = "fail"\ndatatype = "bool"\n${METHOD}\n`)).warnings).toEqual([]);
+  });
+});
+
+// A patch keeps the library's settings, and replaces its address only as a whole (contract §3.4).
+describe("a patch that changes a library's point between a value and a method", () => {
+  const libraries = new LibraryCatalog([
+    {
+      protocol: 'opcua',
+      name: 'machine',
+      source: 'repository' as LibrarySource,
+      config: parseToml(
+        '[library]\nprotocol = "opcua"\n\n[[point]]\nid = "fail"\naccess = "call_method"\naddress = { object_id = "ns=2;s=M", method_id = "ns=2;s=M.Fail" }\n\n[[point]]\nid = "running"\ndatatype = "bool"\naddress = { node_id = "ns=2;s=Running" }\n\n[[point]]\nid = "untyped"\naddress = { node_id = "ns=2;s=Untyped" }\n\n[[point]]\nid = "setting"\naddress = { node_id = "ns=2;s=Setting" }\nmeta = { parameter = true }\n'
+      ),
+    },
+  ]);
+  const NODE = 'address = { node_id = "ns=2;s=Failed" }\n';
+  const METHOD = 'address = { object_id = "ns=2;s=M", method_id = "ns=2;s=M.Start" }\n';
+  const at = '/device/0/point/0';
+  const check = (id: string, access: string, catalog: LibraryCatalog | undefined = libraries, more = '', refs = '["machine"]') =>
+    checkFile(
+      'connector',
+      `[connector]\nprotocol = "opcua"\nservice_name = "tedge-dot-m"\n\n[[device]]\nname = "M1"\nprotocol_address = { endpoint = "opc.tcp://m:4840" }\npoints_from = ${refs}\n\n[[device.point]]\nid = "${id}"\n${access ? `access = "${access}"\n` : ''}${more}`,
+      catalog ? { catalog, unknownLibrariesAsWarnings: true } : {}
+    ).fields;
+
+  // The connector's own verdicts: tedge-dot 0.1.0, `describe` and `read`.
+  it("takes a library's method that is read at a node of its own", () => {
+    for (const access of ['read', 'read_write']) {
+      expect(check('fail', access, libraries, `datatype = "bool"\n${NODE}`)).toEqual([]);
+    }
+  });
+
+  it("asks for a node when a library's method is read without one", () => {
+    expect(check('fail', 'read')).toEqual([
+      { path: `${at}/access`, message: "needs its own node ID: the library's point is a method", label: 'device "M1" › point "fail" › access' },
+    ]);
+    expect(check('fail', 'read', libraries, 'datatype = "bool"\n').map(p => p.path)).toEqual([`${at}/access`]);
+  });
+
+  it("refuses a method of a library's value, whose data type stays, also with a method's address", () => {
+    const problem = { path: `${at}/access`, message: 'cannot be "call_method": the library\'s point is a value', label: 'device "M1" › point "running" › access' };
+    expect(check('running', 'call_method')).toEqual([problem]);
+    expect(check('running', 'call_method', libraries, METHOD)).toEqual([problem]);
+    // The same for a parameter, which the contract refuses for a method as well.
+    expect(check('setting', 'call_method', libraries, METHOD).map(p => p.message)).toEqual([problem.message]);
+  });
+
+  it("asks for a method's address when only the library's address is in the way", () => {
+    expect(check('untyped', 'call_method').map(p => [p.path, p.message])).toEqual([[`${at}/access`, "needs its own method address: the library's point is a value"]]);
+    expect(check('untyped', 'call_method', libraries, METHOD)).toEqual([]);
+  });
+
+  it("leaves the patch's own keys to the check of the keys", () => {
+    expect(check('running', 'call_method', libraries, 'datatype = "bool"\n').map(p => p.path)).toEqual([`${at}/datatype`, `${at}/address/object_id`, `${at}/address/method_id`]);
+    expect(check('fail', 'read', libraries, METHOD).map(p => p.path)).toEqual([`${at}/address/object_id`, `${at}/address/method_id`]);
+  });
+
+  it('says nothing about the address while it does not know one of the libraries', () => {
+    expect(check('fail', 'read', libraries, '', '["machine", "elsewhere"]')).toEqual([]);
+    expect(check('running', 'call_method', libraries, '', '["machine", "elsewhere"]').map(p => p.path)).toEqual([`${at}/access`]);
+  });
+
+  it('is none while the point stays what it is, or the library leaves it open', () => {
+    expect(check('running', 'read_write')).toEqual([]);
+    expect(check('running', '')).toEqual([]);
+    expect(check('fail', 'call_method')).toEqual([]);
+    expect(check('running', 'call_method', new LibraryCatalog([])).filter(p => p.path.endsWith('/access'))).toEqual([]);
   });
 });

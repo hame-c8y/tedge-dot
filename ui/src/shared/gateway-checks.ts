@@ -27,6 +27,9 @@ const APPLIES_CHANGES = '0.0.13';
 /** The first thin-edge.io release whose file plugin creates a missing parent folder. */
 const CREATES_FOLDERS = '2.1';
 
+/** The last tedge-dot without alarms on a device's connection: its ot-alarm reads only the points'. */
+const NO_CONNECTION_ALARMS = '0.1.0';
+
 function isTable(value: unknown): value is Config {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -165,15 +168,19 @@ export function thinEdgeVersion(device: object): string | undefined {
 }
 
 /**
- * Warnings about the gateway's software for an install: tedge-dot older than 0.0.13, and, when the
- * install declares the first library of a protocol, thin-edge.io older than 2.1. A version the
- * gateway doesn't report gives no warning.
+ * Warnings about the gateway's software for an install: tedge-dot older than 0.0.13, or without
+ * connection alarms when the file declares one, and, when the install declares the first library of
+ * a protocol, thin-edge.io older than 2.1. A version the gateway doesn't report gives no warning.
  */
-export function versionWarnings(device: object, options: { firstLibraryOfProtocol?: boolean } = {}): string[] {
+export function versionWarnings(device: object, options: { firstLibraryOfProtocol?: boolean; connectionAlarm?: boolean } = {}): string[] {
   const warnings: string[] = [];
   const tedgeDot = tedgeDotVersion(device);
   if (tedgeDot && compareVersions(tedgeDot, APPLIES_CHANGES) < 0) {
     warnings.push(`tedge-dot ${tedgeDot} applies a changed file only after a restart.`);
+  }
+  // Without the package's revision: 0.1.0-1 is 0.1.0.
+  if (options.connectionAlarm && tedgeDot && compareVersions(split(tedgeDot).upstream, NO_CONNECTION_ALARMS) <= 0) {
+    warnings.push(`tedge-dot ${tedgeDot} has no connection alarms yet.`);
   }
   const thinEdge = thinEdgeVersion(device);
   if (options.firstLibraryOfProtocol && thinEdge && compareVersions(thinEdge, CREATES_FOLDERS) < 0) {

@@ -1,8 +1,10 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { IManagedObject, InventoryService } from '@c8y/client';
-import { CoreModule } from '@c8y/ngx-components';
+import { AlertService, CoreModule } from '@c8y/ngx-components';
 import { BsModalRef } from 'ngx-bootstrap/modal';
 
+import { Latest, stillListed } from '../shared/choices';
+import { errorText } from '../shared/errors';
 import { type ExistingScan, type ScanScope, canScan, currentScan, needsPause, scanDevices, scopeProblem } from '../shared/namespace-scan';
 import { NamespaceService } from '../shared/namespace.service';
 import { scanGatewaysQuery } from '../shared/queries';
@@ -34,12 +36,18 @@ const NODE_CLASSES = ['Variable', 'Method', 'Object'];
                 [placeholder]="'Search gateways that can scan, by name' | translate" />
             </c8y-form-group>
             <div class="list-group">
-              @for (g of gateways(); track g.id) {
-                <button type="button" class="list-group-item" [class.active]="picked()?.id === g.id" (click)="pick(g)">{{ g['name'] }}</button>
-              } @empty {
-                <p class="text-muted">
-                  {{ 'No gateway announces c8y_ScanAddressSpace. It needs tedge-dot with the scan operation and opcua-scan.' | translate }}
-                </p>
+              @if (searching()) {
+                <c8y-loading></c8y-loading>
+              } @else {
+                @for (g of gateways(); track g.id) {
+                  <button type="button" class="list-group-item" [class.active]="picked()?.id === g.id" (click)="pick(g)">{{ g['name'] }}</button>
+                } @empty {
+                  @if (searched() !== undefined) {
+                    <p class="text-muted">
+                      {{ (searched() ? 'No gateway found.' : 'No gateway announces c8y_ScanAddressSpace. It needs tedge-dot with the scan operation and opcua-scan.') | translate }}
+                    </p>
+                  }
+                }
               }
             </div>
           }
@@ -47,12 +55,18 @@ const NODE_CLASSES = ['Variable', 'Method', 'Object'];
             <c8y-form-group>
               <label for="tdot-scan-device">{{ 'OPC UA device' | translate }}</label>
               <select id="tdot-scan-device" class="form-control" [ngModel]="device()" (ngModelChange)="device.set($event)">
+                @if (!device()) {
+                  <option value="" disabled>{{ (devicesLoading() ? 'Loading' : 'Choose a device') | translate }}</option>
+                }
                 @for (d of devices(); track d.id) {
                   <option [value]="d['name']">{{ d['name'] }}</option>
                 }
               </select>
               <c8y-messages [helpMessage]="'The scan connects with this device\\'s settings from its connector file on the gateway. A successful scan replaces the device\\'s current namespace file.' | translate"></c8y-messages>
             </c8y-form-group>
+            @if (devicesError(); as e) {
+              <div class="alert alert-danger" role="alert">{{ e }}</div>
+            }
             @if (existing(); as e) {
               <div class="alert alert-info d-flex a-i-center gap-16" role="status">
                 <span class="flex-grow">
@@ -67,20 +81,20 @@ const NODE_CLASSES = ['Variable', 'Method', 'Object'];
               <div class="col-sm-6">
                 <c8y-form-group>
                   <label for="tdot-scan-root">{{ 'Start at node' | translate }}</label>
-                  <input id="tdot-scan-root" class="form-control" placeholder="i=85" [(ngModel)]="scope.root" />
+                  <input id="tdot-scan-root" class="form-control" placeholder="i=85" [(ngModel)]="scope.root" (ngModelChange)="problem.set(undefined)" />
                   <c8y-messages [helpMessage]="'Empty: Objects' | translate"></c8y-messages>
                 </c8y-form-group>
               </div>
               <div class="col-sm-3">
                 <c8y-form-group>
                   <label for="tdot-scan-depth">{{ 'Depth' | translate }}</label>
-                  <input id="tdot-scan-depth" class="form-control" [placeholder]="'unlimited' | translate" [(ngModel)]="scope.depth" />
+                  <input id="tdot-scan-depth" class="form-control" [placeholder]="'unlimited' | translate" [(ngModel)]="scope.depth" (ngModelChange)="problem.set(undefined)" />
                 </c8y-form-group>
               </div>
               <div class="col-sm-3">
                 <c8y-form-group>
                   <label for="tdot-scan-max">{{ 'Children per node' | translate }}</label>
-                  <input id="tdot-scan-max" class="form-control" [placeholder]="'no limit' | translate" [(ngModel)]="scope.maxChildren" />
+                  <input id="tdot-scan-max" class="form-control" [placeholder]="'no limit' | translate" [(ngModel)]="scope.maxChildren" (ngModelChange)="problem.set(undefined)" />
                 </c8y-form-group>
               </div>
             </div>
@@ -88,14 +102,14 @@ const NODE_CLASSES = ['Variable', 'Method', 'Object'];
               <div class="col-sm-6">
                 <c8y-form-group>
                   <label for="tdot-scan-include">{{ 'Include' | translate }}</label>
-                  <textarea id="tdot-scan-include" class="form-control" rows="3" placeholder="Objects/Factory/**" [(ngModel)]="scope.include"></textarea>
+                  <textarea id="tdot-scan-include" class="form-control" rows="3" placeholder="Objects/Factory/**" [(ngModel)]="scope.include" (ngModelChange)="problem.set(undefined)"></textarea>
                   <c8y-messages [helpMessage]="'One browse-path pattern per line; * within a name, ** across levels.' | translate"></c8y-messages>
                 </c8y-form-group>
               </div>
               <div class="col-sm-6">
                 <c8y-form-group>
                   <label for="tdot-scan-exclude">{{ 'Exclude' | translate }}</label>
-                  <textarea id="tdot-scan-exclude" class="form-control" rows="3" placeholder="**/Diagnostics/**" [(ngModel)]="scope.exclude"></textarea>
+                  <textarea id="tdot-scan-exclude" class="form-control" rows="3" placeholder="**/Diagnostics/**" [(ngModel)]="scope.exclude" (ngModelChange)="problem.set(undefined)"></textarea>
                 </c8y-form-group>
               </div>
             </div>
@@ -164,13 +178,20 @@ export class ScanDialogComponent implements OnInit {
   private readonly inventory = inject(InventoryService);
   private readonly namespaces = inject(NamespaceService);
   private readonly modalRef = inject(BsModalRef);
+  private readonly alert = inject(AlertService);
+  private readonly destroyRef = inject(DestroyRef);
 
   /** Set by the opener: the gateway to scan on; else the dialog asks. */
   gateway?: IManagedObject;
   /** Set by the opener: the device to preselect when the gateway has it. */
   preferredDevice?: string;
-  /** Set by the opener: called with the new namespace file's id. */
-  onScanned?: (id: string) => void;
+  /** Nothing is selected when the gateway doesn't have `preferredDevice`, or none is named: the user chooses. */
+  chooseDevice = false;
+  /**
+   * Set by the opener: called with the new namespace file's id, and whether the user still watches
+   * the dialog. One who closed it has gone on: the file is then only listed, not opened.
+   */
+  onScanned?: (id: string, watching: boolean) => void;
   /** Set by the opener: opens a namespace file in the picker. */
   onOpen?: (id: string) => void;
 
@@ -179,8 +200,16 @@ export class ScanDialogComponent implements OnInit {
   readonly nodeClasses = NODE_CLASSES;
   readonly types = signal<string[]>(['Variable', 'Method']);
   readonly gateways = signal<IManagedObject[]>([]);
+  readonly searching = signal(false);
+  /** The term of the last search that finished; undefined before one did, and after a failed one. */
+  readonly searched = signal<string | undefined>(undefined);
+  private readonly searches = new Latest();
+  private readonly picks = new Latest();
   readonly picked = signal<IManagedObject | undefined>(undefined);
   readonly devices = signal<IManagedObject[]>([]);
+  readonly devicesLoading = signal(false);
+  /** Why the picked gateway's devices can't be listed. */
+  readonly devicesError = signal<string | undefined>(undefined);
   readonly device = signal('');
   readonly state = signal<State>('pick');
   readonly status = signal('PENDING');
@@ -189,7 +218,8 @@ export class ScanDialogComponent implements OnInit {
   readonly problem = signal<string | undefined>(undefined);
   /** Whether the failed scan would likely work with the connector paused. */
   readonly pauseHelps = signal(false);
-  readonly canStart = computed(() => !!this.picked() && !!this.device());
+  /** While a search runs, the list with the picked gateway doesn't show. */
+  readonly canStart = computed(() => !!this.picked() && !!this.device() && !this.searching());
   /** The picked gateway's namespace files, to tell when the device already has one. */
   readonly stored = signal<ExistingScan[]>([]);
   /** The namespace file a scan of the selected device would replace. */
@@ -207,30 +237,82 @@ export class ScanDialogComponent implements OnInit {
   }
 
   async search(term: string): Promise<void> {
-    const { data } = await this.inventory.list({ query: scanGatewaysQuery(term), pageSize: 20, withParents: false });
-    this.gateways.set(data.filter(canScan));
+    const latest = this.searches.next();
+    this.searching.set(true);
+    try {
+      const { data } = await this.inventory.list({ query: scanGatewaysQuery(term), pageSize: 20, withParents: false });
+      // A slower answer to an earlier term doesn't replace a later one's.
+      if (latest()) {
+        this.show(data.filter(canScan));
+        this.searched.set(term.trim());
+      }
+    } catch (e) {
+      if (latest()) {
+        this.show([]);
+        this.searched.set(undefined);
+        this.alert.addServerFailure(e);
+      }
+    } finally {
+      if (latest()) {
+        this.searching.set(false);
+      }
+    }
+  }
+
+  /** Lists gateways; one that was picked and isn't among them is picked no more. */
+  private show(gateways: IManagedObject[]): void {
+    this.gateways.set(gateways);
+    if (this.picked() && !stillListed(this.picked(), gateways)) {
+      this.picks.next();
+      this.picked.set(undefined);
+      this.clearDevices();
+    }
+  }
+
+  private clearDevices(): void {
+    this.stored.set([]);
+    this.devices.set([]);
+    this.device.set('');
+    this.devicesError.set(undefined);
+    this.devicesLoading.set(false);
   }
 
   async pick(gateway: IManagedObject): Promise<void> {
+    const latest = this.picks.next();
     this.picked.set(gateway);
-    this.stored.set([]);
+    this.clearDevices();
+    this.devicesLoading.set(true);
     void this.namespaces
       .list(String(gateway.id))
       .then(entries => {
-        if (this.picked()?.id === gateway.id) {
+        if (latest()) {
           this.stored.set(entries.map(e => ({ id: String(e.mo.id), lastUpdated: e.mo['lastUpdated'], meta: e.meta })));
         }
       })
       .catch(() => undefined);
-    const { data } = await this.inventory.childDevicesList(gateway.id, { pageSize: 2000 });
-    const devices = scanDevices(data as (IManagedObject & { name?: string })[]);
-    this.devices.set(devices);
-    const preferred = devices.find(d => d['name'] === this.preferredDevice);
-    this.device.set((preferred ?? devices[0])?.['name'] ?? '');
+    try {
+      const { data } = await this.inventory.childDevicesList(gateway.id, { pageSize: 2000 });
+      if (!latest()) {
+        return;
+      }
+      const devices = scanDevices(data as (IManagedObject & { name?: string })[]);
+      this.devices.set(devices);
+      const preferred = devices.find(d => d['name'] === this.preferredDevice);
+      this.device.set((preferred ?? (this.chooseDevice ? undefined : devices[0]))?.['name'] ?? '');
+    } catch (e) {
+      if (latest()) {
+        this.devicesError.set(errorText(e));
+      }
+    } finally {
+      if (latest()) {
+        this.devicesLoading.set(false);
+      }
+    }
   }
 
   toggleType(c: string): void {
     this.types.update(t => (t.includes(c) ? t.filter(x => x !== c) : [...t, c]));
+    this.problem.set(undefined);
   }
 
   async start(): Promise<void> {
@@ -240,14 +322,15 @@ export class ScanDialogComponent implements OnInit {
     if (problem || !this.picked()) {
       return;
     }
+    this.status.set('PENDING');
     this.state.set('running');
     try {
       const id = await this.namespaces.scan(this.picked()!, this.device(), scope, s => this.status.set(s));
       this.resultId.set(id);
       this.state.set('done');
-      this.onScanned?.(id);
+      this.onScanned?.(id, !this.destroyRef.destroyed);
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorText(e);
       this.error.set(message);
       this.pauseHelps.set(needsPause(message, scope));
       this.state.set('error');

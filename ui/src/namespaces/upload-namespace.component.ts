@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { CoreModule, DropAreaComponent, type DroppedFile } from '@c8y/ngx-components';
 import { BsModalRef } from 'ngx-bootstrap/modal';
 
+import { errorText } from '../shared/errors';
 import { NamespaceService } from '../shared/namespace.service';
 
 type State = 'pick' | 'saving' | 'done' | 'error';
@@ -90,7 +91,7 @@ export class UploadNamespaceComponent {
       this.state.set('done');
       this.onFinished?.();
     } catch (e) {
-      this.error.set(`${dropped.file.name}: ${e instanceof Error ? e.message : String(e)}`);
+      this.error.set(`${dropped.file.name}: ${errorText(e)}`);
       this.state.set('error');
     }
   }

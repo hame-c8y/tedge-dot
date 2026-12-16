@@ -68,4 +68,9 @@ describe('scan operation', () => {
     expect(currentScan(stored, '1', 'plc-7')?.id).toBe('new');
     expect(currentScan(stored, '1', 'plc-9')).toBeUndefined();
   });
+
+  it('compares the times of the files, not their text', () => {
+    const at = (id: string, scannedAt: string) => ({ id, meta: { gatewayId: '1', device: 'plc-7', scannedAt } });
+    expect(currentScan([at('unreadable', 'yesterday'), at('earlier', '2026-12-12T11:00:00+01:00'), at('later', '2026-12-12T10:30:00Z')], '1', 'plc-7')?.id).toBe('later');
+  });
 });

@@ -4,7 +4,9 @@ import { CoreModule } from '@c8y/ngx-components';
 import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 import { BsModalRef } from 'ngx-bootstrap/modal';
 
+import { Latest, stillListed } from '../shared/choices';
 import { ConnectorOperationsService, RegistrationCancelled } from '../shared/connector-operations.service';
+import { errorText } from '../shared/errors';
 import { fileOfType } from '../shared/naming';
 
 type State = 'pick' | 'running' | 'confirm' | 'done' | 'error';
@@ -45,7 +47,11 @@ type State = 'pick' | 'running' | 'confirm' | 'done' | 'error';
                   }
                 </button>
               } @empty {
-                <p class="text-muted">{{ 'No thin-edge.io gateway matches.' | translate }}</p>
+                @if (searchError(); as e) {
+                  <p class="text-danger" role="alert">{{ e }}</p>
+                } @else {
+                  <p class="text-muted">{{ 'No thin-edge.io gateway matches.' | translate }}</p>
+                }
               }
             </div>
           } @else {
@@ -74,7 +80,7 @@ type State = 'pick' | 'running' | 'confirm' | 'done' | 'error';
           <p class="text-success"><i c8yIcon="check-circle"></i> {{ doneText() }}</p>
         }
         @case ('error') {
-          <p class="text-danger"><i c8yIcon="exclamation-circle"></i> {{ errorText() }}</p>
+          <p class="text-danger"><i c8yIcon="exclamation-circle"></i> {{ error() }}</p>
         }
       }
     </div>
@@ -114,12 +120,14 @@ export class SendToGatewayComponent implements OnInit {
   readonly state = signal<State>('pick');
   readonly term = signal('');
   readonly gateways = signal<IManagedObject[]>([]);
+  private readonly searches = new Latest();
+  readonly searchError = signal<string | undefined>(undefined);
   readonly librariesToSend = signal<string[]>([]);
   readonly picked = signal<IManagedObject | undefined>(undefined);
   readonly step = signal('');
   readonly block = signal('');
   readonly doneText = signal('');
-  readonly errorText = signal('');
+  readonly error = signal('');
   private resolveConfirm?: (ok: boolean) => void;
 
   get title(): string {
@@ -159,8 +167,21 @@ export class SendToGatewayComponent implements OnInit {
     return fileOfType(entry['configurationType'])?.kind === 'library' ? 'Point library' : 'Connector file';
   }
 
+  /** Lists the gateways of the latest term; one that was picked and isn't among them is picked no more. */
   async search(term = this.term()): Promise<void> {
-    this.gateways.set(await this.ops.findGateways(term));
+    const latest = this.searches.next();
+    let found: IManagedObject[] = [];
+    let error: string | undefined;
+    try {
+      found = await this.ops.findGateways(term);
+    } catch (e) {
+      error = errorText(e);
+    }
+    if (latest()) {
+      this.gateways.set(found);
+      this.searchError.set(error);
+      this.picked.update(picked => stillListed(picked, found));
+    }
   }
 
   answer(ok: boolean): void {
@@ -219,7 +240,7 @@ export class SendToGatewayComponent implements OnInit {
         this.state.set('pick');
         return;
       }
-      this.errorText.set(e instanceof Error ? e.message : String(e));
+      this.error.set(errorText(e));
       this.state.set('error');
     }
   }

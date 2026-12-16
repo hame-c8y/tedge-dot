@@ -7,8 +7,10 @@
  *
  * Plain TypeScript, without Angular, so it is unit-tested as it is.
  */
+import { parseToml } from '../generated/config-builder';
 import type { Draft } from './drafts';
-import { changeCount } from './line-diff';
+import { type FileChange, fileChanges } from './file-changes';
+import type { LibraryCatalog } from './libraries';
 import { missingOnGateway } from './missing-file';
 import { type ManagedFile, fileOfType } from './naming';
 
@@ -42,6 +44,10 @@ export interface GatewayInputs {
    * text, false also when the sent file can't be read. Absent while it is not known.
    */
   sameAsSent?: ReadonlyMap<string, boolean>;
+  /** The loaded text behind a content source. */
+  textOf?: (source: ContentSource) => string | undefined;
+  /** The libraries, for the words of the changes. */
+  catalog?: LibraryCatalog;
 }
 
 export type FileStatus =
@@ -61,12 +67,34 @@ export interface GatewayFile {
   file: ManagedFile;
   status: FileStatus;
   source?: ContentSource;
-  /** The number of places where the draft differs from the gateway's content. */
-  changes: number;
+  /** The places where the draft differs from the gateway's content, or its base while that isn't loaded. */
+  changes: readonly FileChange[];
   draft?: Draft;
 }
 
 const RUNNING = new Set(['PENDING', 'EXECUTING']);
+
+/**
+ * The protocol in a connector file's `[connector]` table. A file that doesn't parse, such as a draft
+ * with a syntax error, still says it when that table has its line, so that it keeps its protocol in
+ * the list. A `protocol` of another table never counts.
+ */
+export function connectorProtocol(text: string): string | undefined {
+  try {
+    const protocol: unknown = parseToml(text)['connector']?.['protocol'];
+    return typeof protocol === 'string' && protocol ? protocol : undefined;
+  } catch {
+    let table = '';
+    for (const line of text.split('\n')) {
+      table = /^\s*\[+\s*([^\]]*?)\s*\]/.exec(line)?.[1] ?? table;
+      const protocol = table === 'connector' ? /^\s*protocol\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(line) : null;
+      if (protocol) {
+        return protocol[1] ?? protocol[2];
+      }
+    }
+    return undefined;
+  }
+}
 
 /** An ISO time in milliseconds, 0 for a missing or unreadable one. */
 export function timeOf(value: string | undefined): number {
@@ -198,13 +226,13 @@ export function gatewayFiles(inputs: GatewayInputs): GatewayFile[] {
   }
   return files.sort(compareFiles).map(file => {
     const draft = inputs.drafts.get(file.type);
-    const changes = draft ? changeCount(draft.base, draft.text) : 0;
     if (!supported.has(file.type)) {
-      return { file, status: { kind: 'new' }, changes, draft };
+      return { file, status: { kind: 'new' }, changes: draft ? fileChanges(draft.base, draft.text, inputs.catalog) : [], draft };
     }
     const send = lastSend(inputs, file.type);
     const source = sourceOf(send, inputs.snapshots.get(file.type), inputs.sameAsSent?.get(file.type));
     const status = statusOf(file.type, inputs.operations, send, source);
+    const changes = draft ? fileChanges((source && inputs.textOf?.(source)) ?? draft.base, draft.text, inputs.catalog) : [];
     return { file, status, ...(source ? { source } : {}), changes, ...(draft ? { draft } : {}) };
   });
 }

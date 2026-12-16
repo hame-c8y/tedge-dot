@@ -39,6 +39,14 @@ describe('validateConnectorFile', () => {
     expect(isValid(result)).toBe(false);
   });
 
+  it('says what a duration is in words', () => {
+    const connector = (line: string) => validateConnectorFile(`[connector]\nprotocol = "modbus"\n${line}\n`).fields.map(f => [f.path, f.message]);
+    const message = 'A number with ms, s, m or h';
+    expect(connector('poll_interval = "10 s"')).toEqual([['/connector/poll_interval', message]]);
+    expect(connector('report = { min_interval = "soon" }')).toEqual([['/connector/report/min_interval', message]]);
+    expect(connector('poll_interval = "10s"')).toEqual([]);
+  });
+
   it('reports a schema error with the key it concerns', () => {
     const result = validateConnectorFile(PUMP.replace('"float64"', '"float33"'));
     expect(result.syntax).toBeUndefined();

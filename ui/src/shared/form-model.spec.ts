@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { emitToml, getAt, newConfig, parseToml, protocolInfo, setAt, type Config } from '../generated/config-builder';
+import { PROTOCOL_IDS, emitToml, getAt, newConfig, parseToml, protocolInfo, setAt, type Config } from '../generated/config-builder';
 import { emitLibraryToml } from './toml-write';
 import {
   ADDRESS_OPTIONS,
@@ -9,12 +9,18 @@ import {
   addLibraryPoint,
   addressSummary,
   addPoint,
+  connectionKey,
   newLibrary,
   removeLibraryPoint,
   switchLibraryProtocol,
   commentLines,
   displayValue,
   extraKeys,
+  keysWithoutField,
+  listText,
+  listValue,
+  tableKeys,
+  isPushed,
   labelOf,
   pointSummary,
   removeDevice,
@@ -24,6 +30,7 @@ import {
   shapeFields,
   splitList,
   switchProtocol,
+  withProtocol,
   uniqueId,
 } from './form-model';
 import { validateConnectorFile, validateLibraryFile } from './validation';
@@ -90,12 +97,43 @@ describe('shapeFields and extraKeys', () => {
 
   it('a shape without properties has no fields', () => {
     expect(shapeFields({ type: 'object' })).toEqual([]);
+    // A table the shape doesn't describe has no field: a text in its place would break the file.
+    expect(shapeFields(protocolInfo('modbus').connection)).toEqual([]);
+    expect(tableKeys(protocolInfo('modbus').connection)).toEqual(['serial']);
     expect(shapeFields(undefined)).toEqual([]);
   });
 
   it('lists the keys the form has no field for', () => {
     expect(extraKeys({ host: 'a', vendor_flag: true }, ['host', 'port'])).toEqual(['vendor_flag']);
     expect(extraKeys(undefined, ['host'])).toEqual([]);
+  });
+
+  it('give a table in the table its own fields, with its name', () => {
+    const fields = shapeFields(protocolInfo('aveva-pi').connection);
+    expect(fields.map(f => [f.key, f.label, f.kind])).toEqual([
+      ['auth/method', 'Auth method', 'choice'],
+      ['auth/username', 'Auth username', 'text'],
+      ['auth/password_file', 'Auth password file', 'text'],
+      ['auth/token_file', 'Auth token file', 'text'],
+      ['auth/cert_file', 'Auth cert file', 'text'],
+      ['auth/key_file', 'Auth key file', 'text'],
+      ['tls/ca_file', 'TLS CA file', 'text'],
+      ['tls/insecure_skip_verify', 'Skip TLS certificate check', 'check'],
+    ]);
+    const keys = fields.map(f => f.key);
+    expect(keysWithoutField({ auth: { method: 'basic', realm: 'x' }, tls: {}, retries: 3 }, keys)).toEqual(['retries', 'auth.realm']);
+    expect(keysWithoutField(undefined, keys)).toEqual([]);
+  });
+
+  it('write a list as an array, and a single entry as text where the protocol takes that', () => {
+    const trap = shapeFields(protocolInfo('snmp').address).find(f => f.key === 'trap')!;
+    expect([trap.kind, trap.single]).toEqual(['list', true]);
+    expect(listText(['1.3.6.1', '1.3.6.2'])).toBe('1.3.6.1, 1.3.6.2');
+    expect(listText('1.3.6.1')).toBe('1.3.6.1');
+    expect(listValue('1.3.6.1', true)).toBe('1.3.6.1');
+    expect(listValue('1.3.6.1, 1.3.6.2', true)).toEqual(['1.3.6.1', '1.3.6.2']);
+    expect(listValue('/etc/tedge/points')).toEqual(['/etc/tedge/points']);
+    expect(listValue(' , ')).toBeUndefined();
   });
 });
 
@@ -191,6 +229,32 @@ describe('switchProtocol', () => {
   });
 });
 
+describe('withProtocol', () => {
+  const FILE = '[connector]\nservice_name = "x"\n\n[[device]]\nname = "Pump01"\nprotocol_address = { transport = "tcp", host = "10.0.0.7" }\n\n[[device.point]]\nid = "flow"\ndatatype = "float32"\naddress = { table = "holding", address = 7 }\n';
+
+  it('adds only the key to a file without a protocol, whichever is chosen and chosen again', () => {
+    const file = parseToml(FILE);
+    for (const protocol of PROTOCOL_IDS) {
+      const once = withProtocol('connector', file, file, protocol);
+      expect(once).toEqual({ ...file, connector: { ...file['connector'], protocol } });
+      expect(withProtocol('connector', file, once, 'modbus')).toEqual({ ...file, connector: { ...file['connector'], protocol: 'modbus' } });
+    }
+    expect(validateConnectorFile(emitToml(withProtocol('connector', file, file, 'modbus'))).fields).toEqual([]);
+    expect(withProtocol('connector', {}, {}, 'snmp')).toEqual({ connector: { protocol: 'snmp' } });
+    const library = parseToml('[library]\ntype = "t"\n\n[[point]]\nid = "flow"\naddress = { node_id = "ns=2;s=F" }\n');
+    expect(withProtocol('library', library, library, 'opcua')).toEqual({ ...library, library: { type: 't', protocol: 'opcua' } });
+  });
+
+  it('switches a file that has one, also an unknown one', () => {
+    for (const protocol of ['opcua', 'foo']) {
+      const file = parseToml(FILE.replace('[connector]', `[connector]\nprotocol = "${protocol}"`));
+      expect(withProtocol('connector', file, file, 'modbus')).toEqual(switchProtocol(file, 'modbus'));
+    }
+    const library = newLibrary('opcua');
+    expect(withProtocol('library', library, library, 'canbus')).toEqual(switchLibraryProtocol(library, 'canbus'));
+  });
+});
+
 describe('form edits keep what the form does not show', () => {
   it('a point keeps its meta table when its unit changes', () => {
     const text = [
@@ -235,6 +299,31 @@ describe('small helpers', () => {
     expect(pointSummary(opcua, opcua.device[0], opcua.device[0].point[0])).toBe('float64 · subscribed');
     const modbus = newConfig('modbus');
     expect(pointSummary(modbus, { poll_interval: '5s' }, { datatype: 'uint16', report: {} })).toBe('uint16 · polled 5s · own report');
+  });
+});
+
+describe('isPushed', () => {
+  it('counts an OPC UA point as pushed unless it says subscribe = false', () => {
+    expect(isPushed('opcua', { id: 'flow' })).toBe(true);
+    expect(isPushed('opcua', { id: 'flow', subscribe: true })).toBe(true);
+    expect(isPushed('opcua', { id: 'flow', subscribe: false })).toBe(false);
+  });
+
+  it('counts SNMP trap and varbind points as pushed, and polls object points', () => {
+    expect(isPushed('snmp', { id: 'linkDown', datatype: 'string', address: { trap: '1.3.6.1.6.3.1.1.5.3' } })).toBe(true);
+    expect(isPushed('snmp', { id: 'linkUpOrDown', address: { trap: ['1.3.6.1.6.3.1.1.5.3', '1.3.6.1.6.3.1.1.5.4'] } })).toBe(true);
+    expect(isPushed('snmp', { id: 'ifIndex', address: { trap: '1.3.6.1.6.3.1.1.5.3', oid: '1.3.6.1.2.1.2.2.1.1' } })).toBe(true);
+    expect(isPushed('snmp', { id: 'uptime', address: { oid: '1.3.6.1.2.1.1.3.0' } })).toBe(false);
+    expect(isPushed('snmp', { id: 'uptime' })).toBe(false);
+  });
+
+  it('counts every CAN bus point as pushed, in its frame', () => {
+    expect(isPushed('canbus', { id: 'rpm', address: { message_name: 'ENGINE_STATUS', signal_name: 'RPM' } })).toBe(true);
+  });
+
+  it('polls the points of other protocols', () => {
+    expect(isPushed('modbus', { id: 'level', address: { table: 'holding', address: 7, count: 2 } })).toBe(false);
+    expect(isPushed('modbus', { id: 'level', subscribe: true })).toBe(false);
   });
 });
 
@@ -284,6 +373,17 @@ describe('addressSummary', () => {
     expect(addressSummary('opcua', {})).toBeUndefined();
     expect(addressSummary('modbus', { transport: 'tcp' })).toBeUndefined();
     expect(addressSummary('bacnet', { host: 'x' })).toBeUndefined();
+  });
+
+  it('has nothing to show without the key that says where the device is', () => {
+    for (const protocol of PROTOCOL_IDS) {
+      for (const transport of protocol === 'modbus' ? ['tcp', 'rtu'] : [undefined]) {
+        const key = connectionKey(protocol, transport)!;
+        expect(Object.keys(protocolInfo(protocol).protocol_address.properties)).toContain(key);
+        expect(addressSummary(protocol, { transport })).toBeUndefined();
+        expect(addressSummary(protocol, { transport, [key]: '5' })).toContain('5');
+      }
+    }
   });
 
   it('keeps only keys the protocol shape knows as address options', () => {

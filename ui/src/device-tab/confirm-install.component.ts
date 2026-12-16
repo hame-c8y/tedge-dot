@@ -16,35 +16,37 @@ import type { Confirmation } from '../shared/install-flow';
       <i c8yIcon="upload"></i>
       <h4 class="modal-title">{{ action | translate }} {{ fileName }}?</h4>
     </div>
-    <div class="modal-body">
-      @if (question.block) {
-        <p class="text-label-small m-b-4">{{ 'Declares' | translate }}</p>
-        <pre class="m-b-16">{{ question.block }}</pre>
-      }
-      @if (question.measurementChanges.length) {
-        <p class="text-label-small m-b-4">{{ 'Measurements' | translate }}</p>
-        <ul class="list-unstyled m-b-16">
-          @for (c of question.measurementChanges; track c.device + c.from) {
-            <li>
-              <i [c8yIcon]="c.to ? 'pencil' : 'minus-circle'" class="text-warning"></i>
-              {{ c.device }}: <code>{{ c.from }}</code>
-              @if (c.to) {
-                → <code>{{ c.to }}</code>
-              } @else {
-                {{ 'removed' | translate }}
-              }
-            </li>
-          }
-        </ul>
-      }
-      @if (question.warnings.length) {
-        <p class="text-label-small m-b-4">{{ 'Warnings' | translate }}</p>
-        <ul class="list-unstyled m-b-0">
-          @for (w of question.warnings; track w) {
-            <li><i c8yIcon="exclamation-triangle" class="text-warning"></i> {{ w }}</li>
-          }
-        </ul>
-      }
+    <div class="modal-inner-scroll">
+      <div class="modal-body">
+        @if (question.block) {
+          <p class="m-b-8">{{ 'Added to tedge-configuration-plugin.toml' | translate }}</p>
+          <pre class="m-b-16">{{ question.block }}</pre>
+        }
+        @if (question.measurementChanges.length) {
+          <p class="text-label-small m-b-4">{{ 'Measurements' | translate }}</p>
+          <ul class="list-unstyled m-b-16">
+            @for (c of question.measurementChanges; track c.device + c.from) {
+              <li>
+                <i [c8yIcon]="c.to ? 'pencil' : 'minus-circle'" class="text-warning"></i>
+                {{ c.device }}: <code>{{ c.from }}</code>
+                @if (c.to) {
+                  → <code>{{ c.to }}</code>
+                } @else {
+                  {{ 'removed' | translate }}
+                }
+              </li>
+            }
+          </ul>
+        }
+        @if (question.warnings.length) {
+          <p class="text-label-small m-b-4">{{ 'Warnings' | translate }}</p>
+          <ul class="list-unstyled m-b-0">
+            @for (w of question.warnings; track w) {
+              <li><i c8yIcon="exclamation-triangle" class="text-warning"></i> {{ w }}</li>
+            }
+          </ul>
+        }
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-default" type="button" (click)="close(false)">{{ 'Cancel' | translate }}</button>
