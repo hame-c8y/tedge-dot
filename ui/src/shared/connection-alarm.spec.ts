@@ -80,8 +80,8 @@ describe('an alarm on the connection', () => {
   });
 
   it('reads the durations as the flow does', () => {
-    const good = ['0', 0, '30', 30, 1.5, '30s', ' 30 s ', '1.5m', '1.5', '500ms', '2h'];
-    const bad = ['', 'soon', '1h30m', '-5', -5, '1.5ms', '.5s', '5.', '1e3s', '+2s', '10 sec', '2 3s', 's', true, ['5m'], { s: 5 }];
+    const good = ['0', 0, '30', 30, 1.5, '30s', ' 30 s ', '\t30\v\f s\r\n', '1.5m', '1.5', '500ms', '2h'];
+    const bad = ['', 'soon', '1h30m', '-5', -5, '1.5ms', '.5s', '5.', '1e3s', '+2s', '10 sec', '10\u00a0s', '\u202f10s', '10s\ufeff', '2 3s', 's', true, ['5m'], { s: 5 }];
     for (const value of [...good, ...bad]) {
       for (const key of ['after', 'repeat_after', 'repeat_max']) {
         const alarm = { [key]: value };

@@ -595,7 +595,7 @@ describe('durations', () => {
   });
 
   it('drops the spaces people type, for the fields that take a duration', () => {
-    expect([' 10 s', '1.5 m', '500ms'].map(tidyDuration)).toEqual(['10s', '1.5m', '500ms']);
+    expect([' 10 s', '1.5 m', '500ms', '10\u00a0s'].map(tidyDuration)).toEqual(['10s', '1.5m', '500ms', '10s']);
     // Seconds without a unit; 0 switches off, and the rest is for the checks.
     expect(['10', ' 1.5 ', '0', '0.0', '', '1.', '-5', 'soon', '5 d'].map(tidyDuration)).toEqual(['10s', '1.5s', '0', '0.0', '', '1.', '-5', 'soon', '5d']);
     expect(['/connector/poll_interval', '/connector/operation_timeout', '/connector/stall_timeout', '/device/0/report/min_interval', 'every'].map(isDurationPath)).not.toContain(false);
