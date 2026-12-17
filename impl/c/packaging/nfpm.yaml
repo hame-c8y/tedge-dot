@@ -77,6 +77,10 @@ scripts:
   preremove: packaging/scripts/preremove.sh
   postremove: packaging/scripts/postremove.sh
 
+rpm:
+  scripts:
+    posttrans: packaging/scripts/posttrans-rpm.sh
+
 contents:
   # The single native binary (also a standalone read/write CLI).
   - src: impl/c/dist/staged/tedge-dot
