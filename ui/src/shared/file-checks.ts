@@ -9,11 +9,11 @@
  */
 import { type Config, METHOD_ADDRESS_KEYS, getAt } from '../generated/config-builder';
 import { addressProblems, besideAddressFields, libraryAddressProblems } from './address-check';
-import { connectionAlarmWarnings } from './connection-alarm';
+import { connectionAlarmProblems } from './connection-alarm';
 import { type LibraryCatalog, badReferences, resolveDevice } from './libraries';
 import { groupingProblems, libraryGroupingProblems } from './grouping-check';
 import type { FileKind } from './naming';
-import { conditionFindings } from './point-meta';
+import { metaFindings } from './point-meta';
 import { refusedAfterPatch } from './point-switch';
 import { type PointRow, deviceRows, libraryRows } from './points-model';
 import { libraryReportProblems, reportProblems } from './report-check';
@@ -43,13 +43,13 @@ export function checkFile(kind: FileKind, text: string, options: FileCheckOption
     if (!result.config) {
       return { ...result, warnings: [] };
     }
-    const conditions = conditionProblems(result.config, libraryRows(result.config));
+    const meta = metaProblems(result.config, libraryRows(result.config));
     const grouping = libraryGroupingProblems(result.config);
     const report = libraryReportProblems(result.config);
     return {
       ...result,
-      fields: [...result.fields, ...protocolProblems(result.config, options.protocol), ...libraryAddressProblems(result.config, result.fields), ...grouping.fields, ...report.fields, ...conditions.fields],
-      warnings: [...methodWarnings(result.config), ...grouping.warnings, ...report.warnings, ...conditions.warnings],
+      fields: [...result.fields, ...protocolProblems(result.config, options.protocol), ...libraryAddressProblems(result.config, result.fields), ...grouping.fields, ...report.fields, ...meta.fields],
+      warnings: [...methodWarnings(result.config), ...grouping.warnings, ...report.warnings, ...meta.warnings],
     };
   }
   const result = validateConnectorFile(text);
@@ -60,10 +60,11 @@ export function checkFile(kind: FileKind, text: string, options: FileCheckOption
   const bad = options.catalog ? badReferences(config, options.catalog) : [];
   const asWarning = (b: { path: boolean }) => !!options.unknownLibrariesAsWarnings && !b.path;
   const devices: Config[] = Array.isArray(config['device']) ? config['device'] : [];
-  const conditions = conditionProblems(config, devices.flatMap((device, d) => (hasConditions(device) ? deviceRows(config, d, options.catalog) : [])));
+  const meta = metaProblems(config, devices.flatMap((device, d) => (device?.['enabled'] !== false && hasAlarmsOrEvents(device) ? deviceRows(config, d, options.catalog) : [])));
   const grouping = groupingProblems(config, options.catalog);
   const report = reportProblems(config, options.catalog);
   const series = seriesProblems(config, options.catalog);
+  const connection = connectionAlarmProblems(config, options.catalog);
   const methods = options.catalog ? [...methodProblems(config, options.catalog), ...accessProblems(config, options.catalog)] : [];
   const address = addressProblems(config, options.catalog, [...result.fields, ...methods]);
   return {
@@ -76,28 +77,30 @@ export function checkFile(kind: FileKind, text: string, options: FileCheckOption
       ...grouping.fields,
       ...report.fields,
       ...series.fields,
-      ...conditions.fields,
+      ...meta.fields,
+      ...connection.fields,
     ],
-    warnings: [...bad.filter(asWarning).map(b => b.problem), ...address.warnings, ...grouping.warnings, ...report.warnings, ...series.warnings, ...conditions.warnings, ...connectionAlarmWarnings(config, options.catalog)],
+    warnings: [...bad.filter(asWarning).map(b => b.problem), ...address.warnings, ...grouping.warnings, ...report.warnings, ...series.warnings, ...meta.warnings, ...connection.warnings],
   };
 }
 
 /** Whether a point of the device declares an alarm or event itself: most files need no second look. */
-function hasConditions(device: Config): boolean {
+function hasAlarmsOrEvents(device: Config): boolean {
   const points: Config[] = Array.isArray(device?.['point']) ? device['point'] : [];
   return points.some(p => p?.['meta']?.['alarm'] !== undefined || p?.['meta']?.['event'] !== undefined);
 }
 
 /**
- * The alarm and event conditions of the file's own points: one without its value is a problem, one
- * that never or always holds a warning. A point that patches a library's is read as the device gets
- * it, for its value's type, and only what this file declares counts.
+ * The alarms and events of the file's own points: a condition without its value and a delay that is
+ * no duration are problems, and one that the flows skip otherwise, or that is never or always raised,
+ * a warning. A point that patches a library's is read as the device gets it, for its value's type,
+ * and only what this file declares counts. What is switched off is left out, as in the connectors.
  */
-function conditionProblems(config: Config, rows: readonly PointRow[]): { fields: FieldProblem[]; warnings: FieldProblem[] } {
+function metaProblems(config: Config, rows: readonly PointRow[]): { fields: FieldProblem[]; warnings: FieldProblem[] } {
   const fields: FieldProblem[] = [];
   const warnings: FieldProblem[] = [];
   for (const row of rows) {
-    for (const { path: at, message, blocks } of row.path ? conditionFindings(row.point) : []) {
+    for (const { path: at, message, blocks } of row.path && !row.disabled ? metaFindings(row.point) : []) {
       const path = `${row.path}${at}`;
       if (getAt(config, path) !== undefined) {
         (blocks ? fields : warnings).push({ path, message, label: describePointer(config, path) });

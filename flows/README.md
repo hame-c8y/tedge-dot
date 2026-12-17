@@ -151,8 +151,9 @@ meta     = { measurement = false, alarm = { type = "pump_fault", severity = "cri
 a list of values, `above` / `below` a number with an optional `hysteresis`; without `when`, while
 the value is `true` — and clears it with an empty retained message. `after = "5m"` raises it only
 once the condition has held that long, and `repeat_after = "10m"` limits how often a condition that
-comes and goes raises it again (both off unless set; see *Connection alarms*). `ot-event` raises an event on
-every change of the value or, with `when`, each time the condition starts to hold — or, with
+comes and goes raises it again (both off unless set; see *Connection alarms*). These durations are
+read as the connectors read theirs: a number without a unit is in seconds. `ot-event` raises an
+event on every change of the value or, with `when`, each time the condition starts to hold — or, with
 `every = true`, for every sample: what a signal whose samples are occurrences needs, such as an
 SNMP trap point, where two identical linkDown notifications are two events. `alarm` and
 `event` may each be a list; the header of each flow's `main.js` documents every key. The alarm

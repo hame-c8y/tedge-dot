@@ -29,7 +29,8 @@
 //                            + hysteresis), so a value hovering at the limit does not flap it
 //               Without `when`, the alarm stands while the value is `true` (a coil, a flag).
 //   after        raise the alarm only once the condition has held for this long without a break
-//                ("30s", "5m", "1h"); default "0", at once. Its time is when the condition began.
+//                ("30s", "5m", "1h"; "30" is 30 seconds); default "0", at once. Its time is when
+//                the condition began.
 //   repeat_after  after raising the alarm, do not raise it AGAIN for this long, and for twice as
 //                long after every further raise, up to repeat_max; default "0", no limit. This
 //                keeps a condition that comes and goes from raising an alarm each time. A repeat
@@ -197,11 +198,16 @@ function render(text, source, point, device) {
   return text.replace(/\{(point|value|unit|device|reason)\}/g, (m, key) => vars[key] ?? m);
 }
 
-// A duration in milliseconds: "500ms", "30s", "5m", "1h" or "0"; undefined when it is none.
+// A duration in milliseconds, as the connectors read one (contract §3.3): "500ms", "30s", "1.5m",
+// "1h", or in seconds without a unit, "30"; ms takes whole numbers only. A number, 30, is in
+// seconds too. Undefined when it is none. [ \t-\r] is C's isspace(): \s and trim() would also take a
+// non-breaking space, which the connectors refuse.
+const DURATION = /^[ \t-\r]*(?:(\d+)[ \t-\r]*ms|(\d+(?:\.\d+)?)[ \t-\r]*([smh]?))[ \t-\r]*$/;
 function durationOf(v) {
-  if (v === 0 || v === "0") return 0;
-  const m = typeof v === "string" ? v.match(/^(\d+(?:\.\d+)?)(ms|s|m|h)$/) : null;
-  return m ? Number(m[1]) * { ms: 1, s: 1000, m: 60000, h: 3600000 }[m[2]] : undefined;
+  if (typeof v === "number") return isFinite(v) && v >= 0 ? v * 1000 : undefined;
+  const m = typeof v === "string" ? v.match(DURATION) : null;
+  if (!m) return undefined;
+  return m[1] !== undefined ? Number(m[1]) : Number(m[2]) * { s: 1000, m: 60000, h: 3600000 }[m[3] || "s"];
 }
 
 // The usable alarms a `meta` table declares, deduplicated by type (the first declaration wins).

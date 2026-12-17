@@ -679,6 +679,9 @@ check_output "link alarm: a connection that drops again right away does not rais
   "$(lines "$OPC1_REG" "$(link disconnected "$LINK" "$DOWN")" "$(link connected "$LINK")" \
            "$(link disconnected "$LINK" "$DOWN")" "$(link connected "$LINK")" "$(link disconnected "$LINK" "$DOWN")")" \
   "$(lines "$LINK_RAISED" "$LINK_CLEARED")"
+check_output "link alarm: a duration without a unit is in seconds" ot-alarm "" \
+  "$(lines "$OPC1_REG" "$(link disconnected '{"alarm":{"after":0,"repeat_after":"600"}}')")" \
+  '[te/device/opc1///a/link_alarm] {"severity":"major","text":"Connection to opc1 is disconnected"}'
 check_output "link alarm: a duration that is none skips the alarm" ot-alarm "" \
   "$(lines "$OPC1_REG" "$(link disconnected '{"alarm":{"after":"soon"}}')")" \
   ''

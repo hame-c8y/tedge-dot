@@ -6,7 +6,7 @@ import { connectionAlarms, connectionWhen, declaresConnectionAlarm, ownCondition
 import { fileChanges } from './file-changes';
 import { checkFile } from './file-checks';
 import { LibraryCatalog } from './libraries';
-import { type AlarmSpec, type HeldWhen, connectionAlarmsOf, keptKeys, withAlarms } from './point-meta';
+import { type AlarmSpec, type HeldWhen, connectionAlarmsOf, isSkipped, keptKeys, withAlarms } from './point-meta';
 import { ChoiceMemory } from './switch-memory';
 import { writeKeepingLayout } from './toml-write';
 
@@ -71,17 +71,44 @@ describe('an alarm on the connection', () => {
       [{ severity: 'Critical' }, 'Severity not valid'],
       [{ when: { equal: 'disconnected' } }, 'Condition not valid'],
       [{ when: 'disconnected' }, 'Condition not valid'],
-      [{ after: '30' }, 'Raise after not valid'],
-      [{ after: 30 }, 'Raise after not valid'],
-      [{ after: '1h30m' }, 'Raise after not valid'],
-      [{ repeat_after: '5 m' }, 'Repeat after not valid'],
-      [{ repeat_max: 'never' }, 'repeat_max not valid'],
     ];
     for (const [entry, problem] of entries) {
       expect([entry, connectionAlarmsOf({ meta: { alarm: entry } })[0].problem]).toEqual([entry, problem]);
       expect([entry, raised({ alarm: entry }, 'disconnected').length]).toEqual([entry, problem ? 0 : 1]);
     }
     expect(connectionAlarmsOf({ meta: { alarm: [{}, { severity: 'minor' }] } }).map(a => a.problem)).toEqual([undefined, 'Same type as another alarm']);
+  });
+
+  it('reads the durations as the flow does', () => {
+    const good = ['0', 0, '30', 30, 1.5, '30s', ' 30 s ', '\t30\v\f s\r\n', '1.5m', '1.5', '500ms', '2h'];
+    const bad = ['', 'soon', '1h30m', '-5', -5, '1.5ms', '.5s', '5.', '1e3s', '+2s', '10 sec', '10\u00a0s', '\u202f10s', '10s\ufeff', '2 3s', 's', true, ['5m'], { s: 5 }];
+    for (const value of [...good, ...bad]) {
+      for (const key of ['after', 'repeat_after', 'repeat_max']) {
+        const alarm = { [key]: value };
+        const spec = connectionAlarmsOf({ meta: { alarm } })[0];
+        const skipped = bad.includes(value);
+        expect([alarm, spec.badDurations, isSkipped(spec)]).toEqual([alarm, skipped ? [key] : undefined, skipped]);
+        expect([alarm, raised({ alarm }, 'disconnected').length]).toEqual([alarm, skipped ? 0 : 1]);
+      }
+    }
+  });
+
+  it('keeps a file with a delay that is no duration from being installed', () => {
+    const check = (meta: string) => {
+      const { fields, warnings } = checkFile('connector', withMeta(meta), { catalog });
+      return [fields.map(f => [f.path, f.message]), warnings.map(w => [w.path, w.message])];
+    };
+    const not = 'A number with ms, s, m or h';
+    expect(check('{ alarm = { after = "10", repeat_after = 600 } }')).toEqual([[], []]);
+    expect(check('{ alarm = { after = "soon" } }')).toEqual([[['/device/0/meta/alarm/after', not]], []]);
+    // Each on its own, next to what else is wrong with the alarm.
+    expect(check('{ alarm = [{}, { type = "b", severity = "bad", repeat_after = "x", repeat_max = "y" }] }')).toEqual([
+      [['/device/0/meta/alarm/1/repeat_after', not], ['/device/0/meta/alarm/1/repeat_max', not]],
+      [['/device/0/meta/alarm/1', 'Severity not valid: the alarm is skipped']],
+    ]);
+    expect(check('{ alarm = { after = "soon" } }\nenabled = false')).toEqual([[], []]);
+    // The flow skips it, so it takes no type away from a point's alarm, or from the next one.
+    expect(check('{ alarm = [{ type = "hot", after = "soon" }, { type = "c", after = "soon" }, { type = "c" }] }')[1]).toEqual([]);
   });
 
   it('stands while not connected, or for one status, and keeps a condition of its own', () => {

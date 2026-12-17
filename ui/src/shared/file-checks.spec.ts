@@ -96,6 +96,30 @@ describe('checkFile', () => {
       expect(r.fields).toEqual([]);
       expect(r.warnings.map(w => [w.path, w.message])).toEqual([['/device/0/point/0/meta/event', 'Never raised: the value is a number']]);
     });
+
+    it('leaves out devices and points that are switched off', () => {
+      const bad = '  meta = { alarm = [{ after = "soon", when = { above = 1 } }, { when = { above = "" } }, { severity = "urgent" }], event = { type = "a/b" } }\n';
+      const found = (text: string, libraries = catalog) => {
+        const { fields, warnings } = checkFile('connector', text, { catalog: libraries });
+        return [fields.length, warnings.length];
+      };
+      const on = PUMP('[]').trimEnd() + `\n${bad}`;
+      expect(found(on)).toEqual([2, 2]);
+      expect(found(on.replace('[[device]]', '[[device]]\nenabled = false'))).toEqual([0, 0]);
+      expect(found(`${on}  enabled = false\n`)).toEqual([0, 0]);
+
+      // What counts is the point as the device gets it: a library's `enabled`, unless the device sets its own.
+      const off = new LibraryCatalog([{ protocol: 'opcua', name: 'pump-base', source: 'repository', config: library('[[point]]\nid = "flow"\nenabled = false\ndatatype = "float64"\naddress = { node_id = "ns=2;s=Flow" }\n') }]);
+      const patch = PUMP('["pump-base"]').replace(/ {2}mode[^]*$/, bad);
+      expect(found(patch, off)).toEqual([0, 0]);
+      expect(found(`${patch}  enabled = true\n`, off)).toEqual([2, 2]);
+    });
+
+    it('leaves out a library point that is switched off', () => {
+      const point = '[library]\nprotocol = "opcua"\n\n[[point]]\nid = "flow"\ndatatype = "float64"\naddress = { node_id = "ns=2;s=Flow" }\nmeta.alarm = { after = "soon" }\n';
+      expect(checkFile('library', point).fields.map(f => f.path)).toEqual(['/point/0/meta/alarm/after']);
+      expect(checkFile('library', `${point}enabled = false\n`).fields).toEqual([]);
+    });
   });
 
   it('reports a syntax error', () => {

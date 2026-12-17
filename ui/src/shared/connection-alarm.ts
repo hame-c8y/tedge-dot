@@ -7,7 +7,7 @@
  */
 import { type Config } from '../generated/config-builder';
 import { type LibraryCatalog } from './libraries';
-import { type AlarmSpec, CONNECTION_ALARM_TYPE, type Condition, type WhenMemory, alarmDefaults, alarmsOf, alsoText, connectionAlarmsOf, formerWhen, withWhen } from './point-meta';
+import { type AlarmSpec, CONNECTION_ALARM_TYPE, type Condition, type WhenMemory, alarmDefaults, alarmsOf, alsoText, connectionAlarmsOf, durationFindings, formerWhen, isSkipped, withWhen } from './point-meta';
 import { deviceRows } from './points-model';
 import { type FieldProblem, describePointer } from './validation';
 
@@ -74,7 +74,7 @@ export function connectionAlarms(config: Config, d: number, catalog: LibraryCata
   for (const row of deviceRows(config, d, catalog)) {
     for (const alarm of row.disabled ? [] : alarmsOf(row.point)) {
       const type = alarm.type ?? alarmDefaults(row.id).type;
-      if (!alarm.problem && !points.has(type)) {
+      if (!isSkipped(alarm) && !points.has(type)) {
         points.set(type, row.id);
       }
     }
@@ -84,7 +84,7 @@ export function connectionAlarms(config: Config, d: number, catalog: LibraryCata
     const { when } = alarm;
     const never = when.op === 'equals' && !when.extra && !when.values.some(v => STATUSES.includes(v as string));
     const warning = never ? `Never raised: the status is ${STATUSES.join(', ').replace(/, ([^,]*)$/, ' or $1')}` : (alarm.warning ?? (owner && `Same type as the alarm of "${owner}"`));
-    return warning && !alarm.problem ? { ...alarm, warning } : alarm;
+    return warning && !isSkipped(alarm) ? { ...alarm, warning } : alarm;
   });
 }
 
@@ -94,19 +94,28 @@ export function declaresConnectionAlarm(config: Config | undefined): boolean {
   return devices.some(device => device?.['enabled'] !== false && connectionAlarmsOf(device ?? {}).length > 0);
 }
 
-/** What the file's checks say about the connection alarms: the flow skips one without a word. */
-export function connectionAlarmWarnings(config: Config, catalog: LibraryCatalog | undefined): FieldProblem[] {
+/**
+ * What the file's checks say about the connection alarms, as the flow skips one without a word: a
+ * delay that is no duration is a problem, the rest are warnings.
+ */
+export function connectionAlarmProblems(config: Config, catalog: LibraryCatalog | undefined): { fields: FieldProblem[]; warnings: FieldProblem[] } {
+  const fields: FieldProblem[] = [];
+  const warnings: FieldProblem[] = [];
   const devices: Config[] = Array.isArray(config['device']) ? config['device'] : [];
-  return devices.flatMap((device, d) => {
+  devices.forEach((device, d) => {
     if (device?.['enabled'] === false) {
-      return [];
+      return;
     }
     const list: unknown = device?.['meta']?.alarm;
     const places = Array.isArray(list) ? list.flatMap((entry, i) => (typeof entry === 'object' && entry && !Array.isArray(entry) ? [`/${i}`] : [])) : [''];
-    return connectionAlarms(config, d, catalog).flatMap((alarm, i) => {
-      const message = alarm.problem ?? alarm.warning;
+    connectionAlarms(config, d, catalog).forEach((alarm, i) => {
       const path = `/device/${d}/meta/alarm${places[i]}`;
-      return message ? [{ path, message: alarm.problem ? `${message}: the alarm is skipped` : message, label: describePointer(config, path) }] : [];
+      fields.push(...durationFindings(path, alarm).map(f => ({ path: f.path, message: f.message, label: describePointer(config, f.path) })));
+      const message = alarm.problem ? `${alarm.problem}: the alarm is skipped` : alarm.warning;
+      if (message) {
+        warnings.push({ path, message, label: describePointer(config, path) });
+      }
     });
   });
+  return { fields, warnings };
 }

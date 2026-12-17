@@ -69,6 +69,9 @@ export function validateLibraryFile(text: string): ValidationResult {
   return { fields: worded(fields).map(f => ({ ...f, label: describePointer(config, f.path) })), config };
 }
 
+/** What a field says for a value that is no duration. */
+export const NOT_A_DURATION = 'A number with ms, s, m or h';
+
 /** The schema's messages of a duration that isn't one, which quote its pattern. */
 const DURATION_MESSAGES = ['duration', 'report_duration'].map(name => `must match pattern "${SCHEMA.$defs[name].pattern}"`);
 
@@ -84,7 +87,7 @@ function worded(errors: readonly FieldError[]): FieldError[] {
   return errors.flatMap(error => {
     const either = EITHER.find(([path]) => path.test(error.path))?.[1];
     if (!either) {
-      return [DURATION_MESSAGES.includes(error.message) ? { ...error, message: 'A number with ms, s, m or h' } : error];
+      return [DURATION_MESSAGES.includes(error.message) ? { ...error, message: NOT_A_DURATION } : error];
     }
     if (said.has(error.path)) {
       return [];
