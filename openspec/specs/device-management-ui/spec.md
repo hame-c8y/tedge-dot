@@ -1234,8 +1234,13 @@ true for a number, or that always holds SHALL be a warning at its card and among
 warnings, such as Never raised: the value is a number, and SHALL not keep the file from being
 installed. An event is raised when its condition starts to hold, so one whose condition always holds
 SHALL say that it is never raised, unless it is raised for every reading. A card SHALL also say why
-the flows skip its alarm or event: a type or a severity that isn't valid, or a type another one of
-the point has.
+the flows skip its alarm or event: a type, a severity or a condition that isn't valid, or a type
+another one of the point has. The file's warnings SHALL say the same, and that the alarm or event is
+skipped. A delay of the alarm that is no duration SHALL be a problem instead, as "Alarm on a
+device's connection" has it; as the card has no field for it, the card SHALL name its key. None of
+this SHALL be among the file's problems and warnings for a point with `enabled = false`, its own or
+its library's, or for the points of a device with `enabled = false`, as the connectors leave them
+out.
 
 A card that is on while the file has no entry for it SHALL say why: that a measurement is on by
 default, and a parameter because of the point's access, such as `read_write`. Opening the point
@@ -1256,6 +1261,18 @@ several alarms or events, not that alarm or event.
 #### Scenario: Condition that never holds
 - **WHEN** the file on the gateway has `alarm = { severity = "major" }`, which is raised while the value is true, for the number `flow`
 - **THEN** the Alarm card shows While true and warns Never raised: the value is a number, the file's warnings name it, and a change to another point can be installed
+
+#### Scenario: Skipped alarm
+- **WHEN** the point `flow` has `alarm = { severity = "urgent", when = { above = 80 } }`
+- **THEN** its card says Severity not valid, the file's warnings name the alarm and say that it is skipped, and the file can be installed
+
+#### Scenario: Delay of a point's alarm
+- **WHEN** the point `flow` has `alarm = { when = { above = 80 }, after = "soon" }`
+- **THEN** its card says `after`: A number with ms, s, m or h, and Install is disabled until it is one
+
+#### Scenario: Delay of an alarm that is switched off
+- **WHEN** the point `flow` has `alarm = { when = { above = 80 }, after = "soon" }`, and the point or its device has `enabled = false`
+- **THEN** the file has no problem, and a change to another point can be installed
 
 #### Scenario: Measurement names
 - **WHEN** the point `flow` has `meta = { measurement = { group = "process", series = "flow" } }`
@@ -1377,8 +1394,11 @@ force as placeholders:
   connectors refuse aggregates with a `report` policy, choosing aggregates SHALL also switch off the
   report policy, own or inherited, and leaving them SHALL bring it back.
 
-Every field for a duration, also in the settings drawers, SHALL drop spaces, so that `10 s` becomes
-`10s` in the file. For anything that is no duration, it SHALL say A number with ms, s, m or h.
+Every field for a duration, also in the settings drawers, SHALL drop spaces and add the unit to a
+number without one, which means seconds, so that `10 s` and `10` become `10s` in the file. `0` SHALL
+stay as it is. Once the field is left, it SHALL show what the file has. For anything that is no
+duration, it SHALL say A number with ms, s, m or h, except in the two timeouts of the connector
+settings, for which the connectors then use their defaults.
 
 The deadband SHALL take a number from 0 or a percentage such as `2%`; a number SHALL stay a number
 in the file, and other text SHALL be a problem at the field. Grouping by sample needs `every`, and
@@ -1439,6 +1459,10 @@ method point SHALL have no Data reporting section, since the connectors refuse i
 #### Scenario: First choice of Every interval
 - **WHEN** the file sets `output = "group"` and no grouping, and a user sets Transmit of `flow` to Every interval and chooses Apply
 - **THEN** the drawer shows Every with 1m, and the point holds `grouping = { by = "sample", every = "1m" }`
+
+#### Scenario: Duration without a unit
+- **WHEN** a user types `10` into the cyclic read rate and leaves the field
+- **THEN** the field shows `10s`, the file has `poll_interval = "10s"`, and typing `10` again shows `10s` again
 
 #### Scenario: Duration cleared
 - **WHEN** a user clears Every of a point, and no other level sets `every`
@@ -1651,11 +1675,15 @@ Several alarms SHALL show one below the other, with Another alarm and Remove ala
 `repeat_max` and other keys SHALL stay and be named.
 
 The flow skips an alarm it can't use without a message. The card and the file's warnings SHALL
-therefore say when a type, severity, condition or duration isn't valid, when the condition can never
-hold, and when the type is also that of another alarm of the device or of one of its points. These
-SHALL be warnings and not keep the file from being installed. On a gateway's tab, the pane SHALL
-also warn when the file declares such an alarm and the gateway's software list shows tedge-dot 0.1.0
-or older, which doesn't raise it.
+therefore say when a type, severity or condition isn't valid, when the condition can never hold, and
+when the type is also that of another alarm of the device or of one of its points. These SHALL be
+warnings and not keep the file from being installed. `after`, `repeat_after` and `repeat_max` SHALL
+be durations as the connectors read them, where a number without a unit means seconds, also one
+without quotes. Anything else SHALL be a problem, which keeps Install and Save disabled, and its
+field SHALL say A number with ms, s, m or h. For `repeat_max`, which has no field, the card SHALL
+say so below the fields. The alarm of a device with `enabled = false` SHALL not be among the file's
+problems and warnings. On a gateway's tab, the pane SHALL also warn when the file declares such an
+alarm and the gateway's software list shows tedge-dot 0.1.0 or older, which doesn't raise it.
 
 #### Scenario: Switched on
 - **WHEN** a user switches Connection alarm on for Pump01 and chooses Apply
@@ -1666,8 +1694,16 @@ or older, which doesn't raise it.
 - **THEN** the alarm is `{ severity = "critical", when = { equals = "disconnected" }, after = "5m" }`
 
 #### Scenario: Duration without a unit
-- **WHEN** Raise after is `30`
-- **THEN** the card and the file's warnings say that it isn't valid and that the alarm is skipped, and the file can be installed
+- **WHEN** a user types `30` into Raise after and leaves the field
+- **THEN** the field shows `30s`, the alarm has `after = "30s"`, and the flow raises it after 30 seconds
+
+#### Scenario: Duration without a unit in the file
+- **WHEN** the file has `alarm = { after = "30" }`
+- **THEN** nothing is reported, and the flow raises the alarm after 30 seconds
+
+#### Scenario: No duration
+- **WHEN** Raise after is `soon`
+- **THEN** the field says A number with ms, s, m or h, the file's problems name it, and Install is disabled until it is one or the field is empty
 
 #### Scenario: Type of a point's alarm
 - **WHEN** the connection alarm and the alarm of the point `temp` have the type `hot`
