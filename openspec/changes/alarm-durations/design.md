@@ -28,7 +28,9 @@ visible before the install. It also helps where the schema wants a unit, such as
 **A delay that is no duration is a problem, whoever wrote it.** Blocking only what was entered in the
 form would need to know where a value came from, while the checks see only the file. Other durations
 and a condition without its value keep the file from being installed as well. The connectors would
-accept the file, but no released version has the delays, so no file in use is affected.
+accept the file, but no released version has the delays, so no file in use is affected. Devices and
+points with `enabled = false` are left out, as in the other checks: the connectors don't load them,
+so nothing in them may stand in the way of a change elsewhere.
 
 **Type, severity and condition stay warnings.** Files in use can have such an alarm on a point, and
 must still be installable after a change elsewhere.

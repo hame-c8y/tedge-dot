@@ -11,6 +11,7 @@
 - [x] 2.3 The alarm fields show the problem at the field; a duration without a field shows below
 - [x] 2.4 Duration fields write `s` for a number without a unit, and show it when they are left
 - [x] 2.5 Unit tests, including the flow's and the editor's answers compared
+- [x] 2.6 Leave out devices and points with `enabled = false`
 
 ## 3. Documentation
 

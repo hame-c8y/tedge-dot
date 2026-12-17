@@ -176,6 +176,7 @@ cards. The sections:
     or event the flows skip, for example for a severity they don't know, shows why. You can still
     install the file; the checks and the install dialog name both. A delay (`after`, `repeat_after`
     or `repeat_max`, in the TOML view) that is no duration keeps the file from being installed.
+    Points and devices with `enabled = false` aren't checked for any of this.
     Choosing another condition and going back gives the former one back, as long as you didn't edit
     it in between. Severity, text and type are optional; empty ones use the flows' defaults.
   - *Event*: `meta.event`, raised on every change of the value, when it becomes true, or when it is

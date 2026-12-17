@@ -60,7 +60,7 @@ export function checkFile(kind: FileKind, text: string, options: FileCheckOption
   const bad = options.catalog ? badReferences(config, options.catalog) : [];
   const asWarning = (b: { path: boolean }) => !!options.unknownLibrariesAsWarnings && !b.path;
   const devices: Config[] = Array.isArray(config['device']) ? config['device'] : [];
-  const meta = metaProblems(config, devices.flatMap((device, d) => (hasAlarmsOrEvents(device) ? deviceRows(config, d, options.catalog) : [])));
+  const meta = metaProblems(config, devices.flatMap((device, d) => (device?.['enabled'] !== false && hasAlarmsOrEvents(device) ? deviceRows(config, d, options.catalog) : [])));
   const grouping = groupingProblems(config, options.catalog);
   const report = reportProblems(config, options.catalog);
   const series = seriesProblems(config, options.catalog);
@@ -94,13 +94,13 @@ function hasAlarmsOrEvents(device: Config): boolean {
  * The alarms and events of the file's own points: a condition without its value and a delay that is
  * no duration are problems, and one that the flows skip otherwise, or that is never or always raised,
  * a warning. A point that patches a library's is read as the device gets it, for its value's type,
- * and only what this file declares counts.
+ * and only what this file declares counts. What is switched off is left out, as in the connectors.
  */
 function metaProblems(config: Config, rows: readonly PointRow[]): { fields: FieldProblem[]; warnings: FieldProblem[] } {
   const fields: FieldProblem[] = [];
   const warnings: FieldProblem[] = [];
   for (const row of rows) {
-    for (const { path: at, message, blocks } of row.path ? metaFindings(row.point) : []) {
+    for (const { path: at, message, blocks } of row.path && !row.disabled ? metaFindings(row.point) : []) {
       const path = `${row.path}${at}`;
       if (getAt(config, path) !== undefined) {
         (blocks ? fields : warnings).push({ path, message, label: describePointer(config, path) });

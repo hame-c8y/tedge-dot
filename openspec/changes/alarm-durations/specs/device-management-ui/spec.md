@@ -47,7 +47,10 @@ SHALL say that it is never raised, unless it is raised for every reading. A card
 the flows skip its alarm or event: a type, a severity or a condition that isn't valid, or a type
 another one of the point has. The file's warnings SHALL say the same, and that the alarm or event is
 skipped. A delay of the alarm that is no duration SHALL be a problem instead, as "Alarm on a
-device's connection" has it; as the card has no field for it, the card SHALL name its key.
+device's connection" has it; as the card has no field for it, the card SHALL name its key. None of
+this SHALL be among the file's problems and warnings for a point with `enabled = false`, its own or
+its library's, or for the points of a device with `enabled = false`, as the connectors leave them
+out.
 
 A card that is on while the file has no entry for it SHALL say why: that a measurement is on by
 default, and a parameter because of the point's access, such as `read_write`. Opening the point
@@ -76,6 +79,10 @@ several alarms or events, not that alarm or event.
 #### Scenario: Delay of a point's alarm
 - **WHEN** the point `flow` has `alarm = { when = { above = 80 }, after = "soon" }`
 - **THEN** its card says `after`: A number with ms, s, m or h, and Install is disabled until it is one
+
+#### Scenario: Delay of an alarm that is switched off
+- **WHEN** the point `flow` has `alarm = { when = { above = 80 }, after = "soon" }`, and the point or its device has `enabled = false`
+- **THEN** the file has no problem, and a change to another point can be installed
 
 #### Scenario: Measurement names
 - **WHEN** the point `flow` has `meta = { measurement = { group = "process", series = "flow" } }`
@@ -279,8 +286,9 @@ warnings and not keep the file from being installed. `after`, `repeat_after` and
 be durations as the connectors read them, where a number without a unit means seconds, also one
 without quotes. Anything else SHALL be a problem, which keeps Install and Save disabled, and its
 field SHALL say A number with ms, s, m or h. For `repeat_max`, which has no field, the card SHALL
-say so below the fields. On a gateway's tab, the pane SHALL also warn when the file declares such an alarm and the gateway's software list shows tedge-dot 0.1.0
-or older, which doesn't raise it.
+say so below the fields. The alarm of a device with `enabled = false` SHALL not be among the file's
+problems and warnings. On a gateway's tab, the pane SHALL also warn when the file declares such an
+alarm and the gateway's software list shows tedge-dot 0.1.0 or older, which doesn't raise it.
 
 #### Scenario: Switched on
 - **WHEN** a user switches Connection alarm on for Pump01 and chooses Apply
