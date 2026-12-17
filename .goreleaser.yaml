@@ -119,6 +119,9 @@ nfpms:
       postinstall: packaging/scripts/postinstall.sh
       preremove: packaging/scripts/preremove.sh
       postremove: packaging/scripts/postremove.sh
+    rpm:
+      scripts:
+        posttrans: packaging/scripts/posttrans-rpm.sh
     contents:
       # The service (running as tedge) persists management-command config
       # changes back into this directory, so it must be writable by tedge.
