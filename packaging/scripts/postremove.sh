@@ -10,8 +10,9 @@ if systemctl_available; then
     systemctl daemon-reload >/dev/null 2>&1 || true
 fi
 
-tedge config remove c8y.smartrest.templates modbus || true
-tedge refresh-bridges || true
+# No `tedge refresh-bridges` and no `tedge config` here: the package sets up no bridge and no SmartREST
+# template, so there is nothing to undo. dpkg and rpm also run this script on an upgrade, where the
+# mosquitto restart can hit tedge-mapper-c8y while it loads the new flows, as in postinstall.sh (#181).
 
 # Purging (deb only; rpm and apk have no purge) also deletes the OPC UA PKI directory: the
 # application certificate's private key and the trust lists. A plain removal keeps them, so a
