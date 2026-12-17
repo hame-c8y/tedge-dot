@@ -217,7 +217,7 @@ export type FormFieldKind = FieldKind | 'toggle';
                 [value]="shown()"
                 [readOnly]="readonly()"
                 (input)="setText($event)"
-                (blur)="typedAt.set(undefined)"
+                (blur)="leave()"
               />
               <span class="input-group-btn">
                 <button
@@ -246,7 +246,7 @@ export type FormFieldKind = FieldKind | 'toggle';
                 [placeholder]="inForce() ?? (example() ? ('e.g.' | translate) + ' ' + example() : '')"
                 [readOnly]="readonly()"
                 (input)="setText($event)"
-                (blur)="typedAt.set(undefined)"
+                (blur)="leave()"
               />
               <ng-content />
             </div>
@@ -323,6 +323,14 @@ export class FormFieldComponent {
     this.draft.set(text);
     this.typedAt.set(this.path());
     this.state.set(this.path(), this.parse(text));
+  }
+
+  /** A duration then shows as the file has it: `10s` for the 10 that was typed. */
+  leave(): void {
+    this.typedAt.set(undefined);
+    if (isDurationPath(this.path())) {
+      this.draft.set(undefined);
+    }
   }
 
   setChoice(event: Event): void {
@@ -722,9 +730,10 @@ export class FormInputComponent {
     } else {
       this.valueChange.emit(text);
     }
-    if (this.kind() === 'choice') {
-      // The value decides what the list shows, also when the change is asked about first, or not made.
-      (event.target as HTMLSelectElement).value = this.shown();
+    if (this.kind() !== 'list' && event.type === 'change') {
+      // The value decides what the field shows, also when the change is asked about first, or not made,
+      // and when what was typed means the value it had: 10 for `10s`.
+      (event.target as HTMLInputElement | HTMLSelectElement).value = this.shown();
     }
   }
 }

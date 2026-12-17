@@ -1,8 +1,9 @@
 import { Component, computed, input, output } from '@angular/core';
 import { CoreModule } from '@c8y/ngx-components';
 
-import { ALARM_SEVERITIES, type AlarmSpec, alsoText, keptKeys } from '../../shared/point-meta';
+import { ALARM_SEVERITIES, type AlarmDuration, type AlarmSpec, alsoText, keptKeys } from '../../shared/point-meta';
 import { tidyDuration } from '../../shared/transmit';
+import { NOT_A_DURATION } from '../../shared/validation';
 import { FormInputComponent, type InputOption } from '../form-parts';
 
 /** What the flow uses for the keys an alarm leaves out. */
@@ -35,11 +36,14 @@ export interface AlarmDefaults {
       <tdot-input [label]="'Text' | translate" [value]="alarm().text" [placeholder]="defaults().text" [readonly]="readonly()" [columns]="textColumns()" (valueChange)="change({ text: $any($event) })" />
       <tdot-input [label]="'Type' | translate" [value]="alarm().type" [placeholder]="defaults().type" [readonly]="readonly()" [columns]="columns()" (valueChange)="change({ type: $any($event) })" />
       @if (defaults().after) {
-        <tdot-input [label]="'Raise after' | translate" [value]="alarm().after" [placeholder]="defaults().after" [readonly]="readonly()" [columns]="columns()" (valueChange)="change({ after: duration($event) })" />
-        <tdot-input [label]="'Repeat after' | translate" [value]="alarm().repeat_after" [placeholder]="defaults().repeat_after" [hint]="'0: off' | translate" [readonly]="readonly()" [columns]="columns()" (valueChange)="change({ repeat_after: duration($event) })" />
+        <tdot-input [label]="'Raise after' | translate" [value]="alarm().after" [placeholder]="defaults().after" [error]="durationError('after')" [readonly]="readonly()" [columns]="columns()" (valueChange)="change({ after: duration($event) })" />
+        <tdot-input [label]="'Repeat after' | translate" [value]="alarm().repeat_after" [placeholder]="defaults().repeat_after" [hint]="'0: off' | translate" [error]="durationError('repeat_after')" [readonly]="readonly()" [columns]="columns()" (valueChange)="change({ repeat_after: duration($event) })" />
       }
       @if (kept().length) {
         <p class="col-xs-12 text-muted small">{{ 'Also set, kept as is:' | translate }} @for (k of kept(); track k) {<code class="m-r-4">{{ k }}</code>}</p>
+      }
+      @for (key of unseenDurations(); track key) {
+        <p class="col-xs-12 small text-danger"><i c8yIcon="exclamation-circle"></i> <code>{{ key }}</code>: {{ notADuration | translate }}</p>
       }
       <!-- Skipped, or never or always raised: it doesn't keep the file from being installed. -->
       @if (alarm().problem ?? alarm().warning; as text) {
@@ -80,9 +84,16 @@ export class AlarmFieldsComponent {
   /** The rest of a condition of the point; a connection alarm's choice names all of it. */
   readonly also = computed(() => (this.defaults().after ? undefined : alsoText(this.alarm().when)));
   readonly kept = computed(() => keptKeys(this.alarm(), !!this.defaults().after));
+  readonly notADuration = NOT_A_DURATION;
+  /** The durations that are none and have no field to say so. */
+  readonly unseenDurations = computed(() => (this.alarm().badDurations ?? []).filter(key => !this.defaults().after || key === 'repeat_max'));
 
   change(change: Partial<AlarmSpec>): void {
     this.alarmChange.emit(change);
+  }
+
+  durationError(key: AlarmDuration): string | undefined {
+    return this.alarm().badDurations?.includes(key) ? NOT_A_DURATION : undefined;
   }
 
   duration(value: unknown): string | undefined {

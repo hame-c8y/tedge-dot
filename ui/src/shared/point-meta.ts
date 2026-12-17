@@ -17,6 +17,8 @@
 import { type Config } from '../generated/config-builder';
 import { mergePoint } from './libraries';
 import type { ChoiceMemory, SwitchMemory } from './switch-memory';
+import { parseDuration } from './transmit';
+import { NOT_A_DURATION } from './validation';
 
 /** What a point becomes in Cumulocity; a point with none is Not sent. */
 export type PointKind = 'measurement' | 'alarm' | 'event' | 'parameter' | 'method';
@@ -361,6 +363,13 @@ export type Condition = (
   extra?: Config;
 };
 
+/** The durations of an alarm. */
+const ALARM_DURATIONS = ['after', 'repeat_after', 'repeat_max'] as const;
+export type AlarmDuration = (typeof ALARM_DURATIONS)[number];
+
+/** Why the flows skip an alarm or event. */
+type Skippable = Pick<AlarmSpec, 'problem' | 'badDurations'>;
+
 /** One alarm of `meta.alarm`, as its card edits it. */
 export interface AlarmSpec {
   type?: string;
@@ -375,6 +384,8 @@ export interface AlarmSpec {
   extra?: Config;
   /** Why the flows skip this alarm, such as "Severity not valid"; read only, never written. */
   problem?: string;
+  /** The keys of its durations that are none, for which the flow skips it too; read only, never written. */
+  badDurations?: readonly AlarmDuration[];
   /** What the condition never or always does with the point's value; read only, never written. */
   warning?: string;
 }
@@ -721,17 +732,21 @@ function eventTable(spec: EventSpec): Config {
   return withExtra(table, spec.extra);
 }
 
-/** The durations of an alarm, as its fields name them. */
-const ALARM_DURATIONS: Readonly<Record<string, string>> = { after: 'Raise after', repeat_after: 'Repeat after', repeat_max: 'repeat_max' };
-
-/** A duration as ot-alarm reads it (`durationOf`): unlike the connectors, it takes no number without a unit but 0. */
+/** A duration as ot-alarm reads it (`durationOf`): as the connectors do, or a number, in seconds. */
 export const isAlarmDuration = (value: unknown): boolean =>
-  value === 0 || value === '0' || (typeof value === 'string' && /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.test(value));
+  typeof value === 'number' ? Number.isFinite(value) && value >= 0 : parseDuration(value) !== undefined;
+
+/** The durations of an alarm that are none. */
+const badDurationsOf = (entry: Config): AlarmDuration[] =>
+  ALARM_DURATIONS.filter(key => entry[key] !== undefined && entry[key] !== null && !isAlarmDuration(entry[key]));
+
+/** Whether the flows skip the alarm or event. */
+export const isSkipped = (spec: Skippable): boolean => !!spec.problem || !!spec.badDurations?.length;
 
 /**
  * Why the flows skip an entry, as ot-alarm and ot-event check it: a type that is not one topic
- * level (default `<point>_alarm`), an unknown severity, a `when` with no condition they know, a
- * duration that is none.
+ * level (default `<point>_alarm`), an unknown severity, or a `when` with no condition they know.
+ * The durations are told on their own.
  */
 function entryProblem(entry: Config, defaultType: string, alarm: boolean): string | undefined {
   if (!isTopicLevel(entry['type'] === undefined ? defaultType : entry['type'])) {
@@ -743,8 +758,7 @@ function entryProblem(entry: Config, defaultType: string, alarm: boolean): strin
   if (entry['when'] !== undefined && !readCondition(entry['when'])) {
     return 'Condition not valid';
   }
-  const duration = alarm ? Object.keys(ALARM_DURATIONS).find(key => entry[key] !== undefined && entry[key] !== null && !isAlarmDuration(entry[key])) : undefined;
-  return duration && `${ALARM_DURATIONS[duration]} not valid`;
+  return undefined;
 }
 
 const VALUE_TEXT: Readonly<Record<ValueKind, string>> = { number: 'a number', boolean: 'a boolean', string: 'text' };
@@ -774,7 +788,7 @@ function conditionWarning(when: unknown, kind: ValueKind | undefined, onChange: 
  * entry of the point has, as the flows keep only the first declaration of a type. An entry without
  * one, whose condition has its value, gets the warning of a condition that never or always holds.
  */
-function specsOf<S extends { when?: Condition; problem?: string; warning?: string }>(
+function specsOf<S extends Skippable & { when?: Condition; warning?: string }>(
   point: Config,
   key: 'alarm' | 'event',
   read: (entry: Config) => S,
@@ -786,7 +800,10 @@ function specsOf<S extends { when?: Condition; problem?: string; warning?: strin
     // A copy, so a spec's lists and tables are not the point's.
     const spec = read(structuredClone(entry));
     let problem = entryProblem(entry, defaultType, key === 'alarm');
-    if (!problem) {
+    const bad = key === 'alarm' ? badDurationsOf(entry) : [];
+    if (bad.length) {
+      spec.badDurations = bad;
+    } else if (!problem) {
       const type = String(entry['type'] ?? defaultType);
       problem = taken.has(type) ? `Same type as another ${key}` : undefined;
       taken.add(type);
@@ -827,25 +844,32 @@ export function connectionAlarmsOf(device: Config): AlarmSpec[] {
 /** The type of a connection alarm that names none. */
 export const CONNECTION_ALARM_TYPE = 'link_alarm';
 
-/** What the file's checks say about an alarm's or event's condition, at its path below the point. */
-export interface ConditionFinding {
+/** What the file's checks say about an alarm or event, at its path below the point. */
+export interface MetaFinding {
   path: string;
   message: string;
-  /** A missing value is a problem; a condition that never or always holds, a warning. */
+  /** A missing value and a delay that is no duration are problems; what the flows skip otherwise, and a condition that never or always holds, warnings. */
   blocks: boolean;
 }
 
-/** The conditions of the point's alarms and events that need a value, or never or always hold. */
-export function conditionFindings(point: Config): ConditionFinding[] {
-  const findings: ConditionFinding[] = [];
+/** The durations of the alarm at `place` that are none. */
+export const durationFindings = (place: string, spec: Skippable): MetaFinding[] =>
+  (spec.badDurations ?? []).map(key => ({ path: `${place}/${key}`, message: NOT_A_DURATION, blocks: true }));
+
+/** The point's alarms and events that the flows skip, or whose condition needs a value, or never or always holds. */
+export function metaFindings(point: Config): MetaFinding[] {
+  const findings: MetaFinding[] = [];
   for (const key of ['alarm', 'event'] as const) {
     const specs = key === 'alarm' ? alarmsOf(point) : eventsOf(point);
     const list = metaOf(point)[key];
     // A spec per table: where the list holds something else too, its index differs.
     const places = Array.isArray(list) ? list.flatMap((entry, i) => (isTable(entry) ? [`/meta/${key}/${i}`] : [])) : [`/meta/${key}`];
     specs.forEach((spec, i) => {
+      findings.push(...durationFindings(places[i], spec));
       if (needsValue(spec.when)) {
         findings.push({ path: `${places[i]}/when/${spec.when!.op}`, message: VALUE_NEEDED, blocks: true });
+      } else if (spec.problem) {
+        findings.push({ path: places[i], message: `${spec.problem}: the ${key} is skipped`, blocks: false });
       } else if (spec.warning) {
         findings.push({ path: places[i], message: spec.warning, blocks: false });
       }

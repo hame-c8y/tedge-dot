@@ -53,16 +53,20 @@ export function withReadBy(point: Config, readBy: 'subscription' | 'cyclic', lib
 }
 
 /** The keys that take a duration, in every table the form edits. */
-const DURATION_KEYS = ['poll_interval', 'sampling_interval', 'min_interval', 'max_interval', 'debounce', 'window', 'every'];
+const DURATION_KEYS = ['poll_interval', 'sampling_interval', 'min_interval', 'max_interval', 'debounce', 'window', 'every', 'operation_timeout', 'stall_timeout'];
 
 /** Whether the value at `path` is a duration. */
 export function isDurationPath(path: string): boolean {
   return DURATION_KEYS.includes(path.slice(path.lastIndexOf('/') + 1));
 }
 
-/** A duration as the file takes it: the form shows and accepts "10 s", the contract knows only `10s`. */
+/**
+ * A duration as the form writes it: "10 s" and "10" become `10s`, since a number without a unit means
+ * seconds and a user may have meant minutes. `0`, which switches a setting off, stays.
+ */
 export function tidyDuration(text: string): string {
-  return text.replace(/\s+/g, '');
+  const tidy = text.replace(/\s+/g, '');
+  return /^\d+(\.\d+)?$/.test(tidy) && Number(tidy) > 0 ? `${tidy}s` : tidy;
 }
 
 export type TransmitMode = 'every' | 'change' | 'interval';

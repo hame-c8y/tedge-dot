@@ -88,6 +88,23 @@ const tests = {
     m.at(20).link("disconnected", alarm).at(21).link("connected", alarm).at(22).link("disconnected", alarm).at(60);
     assert.deepEqual(m.raises(), [0, 20, 30]);
   },
+  "a duration without a unit is in seconds, with or without quotes"() {
+    for (const after of ["90", 90, "1.5m", " 90 s "]) {
+      assert.deepEqual(mapper().link("disconnected", { after }).at(60).raises(), [1.5], JSON.stringify(after));
+    }
+    const alarm = { after: 0, repeat_after: "600", repeat_max: 1200 };
+    const m = mapper();
+    for (let t = 0; t < 60; t += 2) m.at(t).link("disconnected", alarm).at(t + 1).link("connected", alarm);
+    assert.deepEqual(m.raises(), [0, 10, 30, 50]);
+  },
+  "what the connectors take for no duration skips the alarm"() {
+    for (const bad of ["soon", "", "1h30m", "-5", -5, "1.5ms", ".5s", "5.", "1e3s", "10 sec", true, [10]]) {
+      for (const key of ["after", "repeat_after", "repeat_max"]) {
+        const m = mapper().link("disconnected", { after: "0", [key]: bad }).at(48 * 60);
+        assert.deepEqual(m.log, [], `${key} = ${JSON.stringify(bad)}`);
+      }
+    }
+  },
   "repeat_after = 0 raises every time"() {
     const alarm = { after: "0", repeat_after: "0" };
     const m = mapper();

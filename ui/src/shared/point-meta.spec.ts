@@ -8,7 +8,7 @@ import {
   alarmDefaults,
   alarmNeedsValue,
   alarmsOf,
-  conditionFindings,
+  metaFindings,
   conditionOps,
   deprecatedMetaKeys,
   eventDefaults,
@@ -739,10 +739,23 @@ describe('conditions a value can meet', () => {
 
   it('gives the checks each condition at its path', () => {
     const p = metaPoint('float32', '{ alarm = ["x", { when = { above = "" } }, { type = "b" }], event = { when = { not_equals = [] } } }');
-    expect(conditionFindings(p)).toEqual([
+    expect(metaFindings(p)).toEqual([
       { path: '/meta/alarm/1/when/above', message: 'Value needed', blocks: true },
       { path: '/meta/alarm/2', message: 'Never raised: the value is a number', blocks: false },
       { path: '/meta/event/when/not_equals', message: 'Value needed', blocks: true },
     ]);
+  });
+
+  it('gives the checks what the flows skip', () => {
+    const p = metaPoint('float32', '{ alarm = [{ when = { above = 1 }, severity = "bad", after = "soon" }, { when = { above = 1 } }, { when = { above = 2 } }, { type = "c", when = { abve = 1 } }], event = { type = "a/b" } }');
+    expect(metaFindings(p)).toEqual([
+      { path: '/meta/alarm/0/after', message: 'A number with ms, s, m or h', blocks: true },
+      { path: '/meta/alarm/0', message: 'Severity not valid: the alarm is skipped', blocks: false },
+      { path: '/meta/alarm/2', message: 'Same type as another alarm: the alarm is skipped', blocks: false },
+      { path: '/meta/alarm/3', message: 'Condition not valid: the alarm is skipped', blocks: false },
+      { path: '/meta/event', message: 'Type not valid: the event is skipped', blocks: false },
+    ]);
+    // ot-event reads no durations: a key of that name is one it doesn't know.
+    expect(metaFindings(metaPoint('float32', '{ alarm = { when = { above = 1 }, after = "10", repeat_after = 5 }, event = { after = "soon" } }'))).toEqual([]);
   });
 });

@@ -172,10 +172,12 @@ cards. The sections:
     can meet: while a boolean is true (no `when`), a number above or below a limit with a
     hysteresis, or any value equal or not equal to others. A new alarm starts without a limit or
     value, and *Value needed* keeps Install and Save disabled until you enter one. A condition that
-    can never hold, such as while true for a number, shows *Never raised* with the reason; you can
-    still install the file. Choosing another condition and going back gives the former one back, as
-    long as you didn't edit it in between. Severity, text and type are optional; empty ones use the
-    flows' defaults.
+    can never hold, such as while true for a number, shows *Never raised* with the reason. An alarm
+    or event the flows skip, for example for a severity they don't know, shows why. You can still
+    install the file; the checks and the install dialog name both. A delay (`after`, `repeat_after`
+    or `repeat_max`, in the TOML view) that is no duration keeps the file from being installed.
+    Choosing another condition and going back gives the former one back, as long as you didn't edit
+    it in between. Severity, text and type are optional; empty ones use the flows' defaults.
   - *Event*: `meta.event`, raised on every change of the value, when it becomes true, or when it is
     above, below, equal or not equal, as for an alarm; *Every sample* writes `every = true`. Without
     it, an event is raised when its condition starts to hold, so a condition that always holds shows
@@ -222,6 +224,8 @@ An empty field shows the value that applies instead, with where it comes from: *
 resolve as the connectors resolve them (contract §5.3 and §5.5). A folded section opens by itself
 when a value inside it is set or has a problem, and stays open until you close the drawer.
 
+A duration without a unit is in seconds, and the field adds the unit: `10` becomes `10s`.
+
 A problem shows under its field, and is marked at the point's row, the device's tab or list entry,
 and the button that opens the drawer where the field is.
 
@@ -267,7 +271,8 @@ with the severity major, after the device was not connected for a minute. You ca
 - **Severity**, **Text** and **Type**, as for a point's alarm. Give it a type that no alarm of the
   device's points has: the flow keeps only one of the two, and the editor warns.
 - **Raise after**: how long the state must last. **Repeat after**: how long the alarm isn't raised
-  again after that; `0` turns it off. Both are a number with `ms`, `s`, `m` or `h`.
+  again after that; `0` turns it off. Both are a number with `ms`, `s`, `m` or `h`. Anything else
+  keeps the file from being installed.
 
 **Another alarm** adds a second one, for example critical after an hour. The flow skips an alarm
 with a setting it can't use without saying so; the editor says which. tedge-dot 0.1.0 and older
