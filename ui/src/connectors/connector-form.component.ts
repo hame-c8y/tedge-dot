@@ -353,17 +353,28 @@ export class ConnectorFormComponent {
   private browseServer(d: number): Partial<AddPointsDrawerComponent> {
     const name = this.deviceName();
     const endpoint = getAt(this.config(), `/device/${d}/protocol_address/endpoint`);
-    const installed = this.installed()?.config['device'];
     return {
       endpoints: endpoint ? [String(endpoint)] : [],
       gateway: this.gateway(),
-      scanDevice: name || undefined,
-      installed: Array.isArray(installed) && installed.some(device => device['name'] === name),
+      ...this.scanTarget(d, name),
       reads: deviceReads(this.config(), d, this.catalog()),
       ids: deviceIds(this.config(), d, this.catalog()),
       table: namespaceTable(this.config(), d),
       names: { config: this.config(), device: d, deviceType: this.deviceType(), protocol: this.protocol(), deviceName: name || undefined },
     };
+  }
+
+  /**
+   * Whether the gateway's file has device `d`, by its name or its address as an unsent rename keeps it,
+   * and the name a scan finds it by there.
+   */
+  private scanTarget(d: number, name = String(getAt(this.config(), `/device/${d}/name`) ?? '')): { installed: boolean; scanDevice?: string } {
+    const installed = this.installed()?.config;
+    const before = installed && deviceBefore(installed, this.config(), d);
+    if (before === undefined) {
+      return { installed: false, scanDevice: name || undefined };
+    }
+    return { installed: true, scanDevice: String(getAt(installed, `/device/${before}/name`) ?? '') || name || undefined };
   }
 
   /** The point's drawer; closed, the focus goes to the row it showed last, or back to Add points. */
@@ -380,6 +391,7 @@ export class ConnectorFormComponent {
       device: d,
       gateway: this.gateway(),
       installed: installed && before !== undefined ? deviceRows(installed.config, before, this.catalog()) : undefined,
+      installedName: this.scanTarget(d).scanDevice,
       serverTypes: this.serverTypes,
       valuesOf: key => this.lastValues()?.get(key) ?? [],
       write: config => this.write()(config),

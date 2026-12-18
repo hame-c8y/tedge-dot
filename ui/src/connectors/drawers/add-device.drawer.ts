@@ -174,6 +174,9 @@ function scratchOf(protocol: string): Config {
       </ng-template>
 
       <ng-container footer>
+        @if (step() === 1 && source() === 'server' && pointRows().length; as n) {
+          <span class="text-muted m-r-16">{{ n }} {{ (n === 1 ? 'point' : 'points') | translate }}</span>
+        }
         <button type="button" class="btn btn-default" (click)="cancel()">{{ 'Cancel' | translate }}</button>
         @if (step() > 0) {
           <button type="button" class="btn btn-default" (click)="back()">{{ 'Back' | translate }}</button>

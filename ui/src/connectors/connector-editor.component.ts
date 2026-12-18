@@ -279,7 +279,6 @@ export class ConnectorEditorComponent {
       (service ? ` Its service name is ${service}, so it can run next to the original on the same gateway.` : '')
     );
   });
-  /** The device the form opens on, once: the one Create from namespace was opened for, or added points to. */
   /** Create library: the namespace file whose nodes Browse server shows once the library is open. */
   readonly browse = signal<string | undefined>(undefined);
   readonly view = signal<'form' | 'toml'>('form');

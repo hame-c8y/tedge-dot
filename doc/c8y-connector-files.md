@@ -548,15 +548,16 @@ yet*. **Upload** stores a file and opens it. A file you pick starts without tick
 
 On a gateway's tab, the drawer can scan: **Scan the device** when no file of its server exists, and
 **Scan again** beside the open one. The scan dialog starts with the device the open file was made
-from. The new file opens, and after Scan again, what you ticked or changed at nodes it still has
+from when the file is of the device's server, and otherwise with the device you edit. The new file opens, and after Scan again, what you ticked or changed at nodes it still has
 stays. If you close the dialog before the scan ends, the new file is only listed. In place of a
 scan, the drawer says when the device has to be installed first, or when the gateway can't scan.
 Under Management and in Add device, there is no scan.
 
 The tree opens at `Objects`. Search by name or browse path; **With points only** hides the nodes
 that give none. Below the rows stand the current node's path, description, data type and unit, its
-value when scanned, or why it gives no point (an array, a property, an unsupported type). A mark at
-a branch says that the scan did not read all of it.
+value when scanned, or why it gives no point (an array, a property, an unsupported type). A
+*truncated* mark at a branch says that the scan did not read all of it, and why: its depth ended
+there, the node has more children than it reads, or reading them failed.
 
 - Tick a variable to take its point, or an object to take the points of the variables below it. A
   structure gives one point per field.
@@ -588,7 +589,8 @@ and its names there. Change the ID in its row, or remove the point, which untick
   points write, also with the device's own points, or a key used twice in a set. They don't stop
   Add. A click on their number shows only these rows.
 
-Of more than 100 points, the list shows the first 100 and **Show more**.
+Of more than 100 points, the list shows the first 100 and **Show more**. Of more than 5,000, only
+the points you changed have their names checked, and Preview shows the first 5,000.
 
 **Preview** shows what Add creates in Cumulocity, nested as Cumulocity stores it: measurements with
 their fragments and series, parameter sets with their keys, and the alarm and event types, each
@@ -596,7 +598,8 @@ with the points that give it. Next to each kind is the JSON of one entry, with t
 `…` without one. With more than one measurement type or set, each is a row to open. A fragment or
 set shows 3 entries and **Show more**.
 
-**Add** writes the points after the device's or library's own, as one edit. Their addresses use the
+**Add**, which says how many points it takes, writes them after the device's or library's own, as
+one edit. Their addresses use the
 numbering of its namespace table, which gets the namespaces it lacks; without a table, it gets the
 scan's. Nothing is sent before Install. **Cancel** leaves the file unchanged, and Escape asks first
 when nodes are ticked.

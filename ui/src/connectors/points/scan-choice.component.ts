@@ -263,11 +263,14 @@ export class ScanChoiceComponent implements OnInit {
     }
     return this.ofLibrary() ? gettext('No namespace file of a device that uses this library.') : gettext('No namespace file of this endpoint.');
   });
-  /** The device the dialog starts with: the open file's, when this gateway made it, else the open device. */
+  /**
+   * The device the dialog starts with: the open file's, when this gateway made it of the open device's server (in a
+   * library, of a device that uses it), else the open device. Another server's file doesn't choose: Scan the device scans this one.
+   */
   readonly scanDevice = computed(() => {
     const open = this.state.openChoice();
     const gatewayId = this.gateway()?.id;
-    return open?.device && gatewayId !== undefined && open.gatewayId === String(gatewayId) ? open.device : this.device();
+    return open?.matches && open.device && gatewayId !== undefined && open.gatewayId === String(gatewayId) ? open.device : this.device();
   });
 
   ngOnInit(): void {

@@ -59,8 +59,8 @@ were changed. It gives `points()`, as `NewPoint[]`, and `namespaces()`.
 The state can't be in the component: Add device shows its sources in a `@switch`, and a user who
 looks at Library and returns must find the ticks again, as today.
 
-Both drawers get the points from the same function, `suggestForPoint` and `withKind` over
-`checkedPoints`, so they can't differ. What differs is input: the points the device has already
+Both drawers get the points from the same state, `ScanPointsState`, which makes them from
+`checkedIds` in tree order, so they can't differ. What differs is input: the points the device has already
 (none for a new device), and whether a scan is offered.
 
 ### D3. One choice of the namespace file

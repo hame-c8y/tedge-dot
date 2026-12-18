@@ -60,7 +60,12 @@ export type NewPoints = { library: string } | { points: Config[]; namespaces?: s
 
       <ng-container footer>
         <button type="button" class="btn btn-default" (click)="cancel()">{{ 'Cancel' | translate }}</button>
-        <button type="button" class="btn btn-primary" [disabled]="!ready()" (click)="add()">{{ 'Add' | translate }}</button>
+        <button type="button" class="btn btn-primary" [disabled]="!ready()" (click)="add()">
+          {{ 'Add' | translate }}
+          @if (count(); as n) {
+            {{ n }} {{ (n === 1 ? 'point' : 'points') | translate }}
+          }
+        </button>
       </ng-container>
     </tdot-drawer-frame>
   `,
@@ -124,6 +129,8 @@ export class AddPointsDrawerComponent extends EditorDrawer<NewPoints> implements
     const parsed = parsePointList(this.text(), this.protocol);
     return { ...parsed, rows: leaveOutTaken(parsed.rows, new Set(this.rows.map(r => r.id)), this.taken) };
   });
+  /** The points of a scan Add takes, in its label, as the rows above can scroll out of view. */
+  readonly count = computed(() => (this.source === 'server' ? this.scan.points().length : 0));
   /** Whether Add has something to add. The points of a scan are made at Add only: a folder can give 200 000. */
   readonly ready = computed(() => {
     if (this.source === 'server') {

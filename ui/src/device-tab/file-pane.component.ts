@@ -734,7 +734,7 @@ export class FilePaneComponent {
           if (!f.draft) {
             this.text.set(current ?? '');
           } else if (f.draft.text !== this.text()) {
-            // A change made outside the editor, such as points handed back from a namespace scan.
+            // A change made outside the editor, such as the new file of Add file or Create file.
             this.text.set(f.draft.text);
           }
         }

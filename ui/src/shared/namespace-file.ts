@@ -433,3 +433,17 @@ export function whyNoPoints(node: NamespaceNode): string | undefined {
   }
   return node.skipped ?? 'opcua-scan proposed no point for this node.';
 }
+
+/** Why the scan didn't read every node below `node`, or undefined when it did. */
+export function truncatedWhy(node: NamespaceNode | undefined): string | undefined {
+  switch (node?.truncated) {
+    case undefined:
+      return undefined;
+    case 'depth':
+      return "Truncated: the scan's depth ends here.";
+    case 'max_children':
+      return 'Truncated: more children than the scan reads per node.';
+    default:
+      return 'Truncated: reading its children failed.';
+  }
+}

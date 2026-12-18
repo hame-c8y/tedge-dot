@@ -1,21 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { emitToml, parseToml } from '../generated/config-builder';
-import { type NamespaceFile, type NamespaceNode, checkNamespaceFile, indexNamespace, subtree } from './namespace-file';
+import { type Config, emitToml, parseToml } from '../generated/config-builder';
+import { type NamespaceFile, type NamespaceIndex, type NamespaceNode, checkNamespaceFile, indexNamespace, subtree } from './namespace-file';
 import {
   SERVER_OBJECT,
+  type CheckState,
+  type ReadKeys,
+  type Selection,
   addressKey,
-  checkState,
+  applyChange,
   checkStates,
   checkedIds,
-  checkedPoints,
   clashingIds,
   inServerObject,
   keptIn,
   rekeyed,
   newLibraryText,
   pointKey,
+  pointKeysOf,
   pointKeysTaken,
   proposedPoint,
   toggleNode,
@@ -24,6 +27,21 @@ import {
 import { withScannedPoints } from './points-model';
 import { emitLibraryToml } from './toml-write';
 import { validateConnectorFile, validateLibraryFile } from './validation';
+
+/** A node's checkbox, worked out on its own: what `checkStates` must give for every node at once. */
+function checkState(index: NamespaceIndex, selection: Selection, nodeId: string, read: ReadKeys = new Set<string>()): CheckState {
+  const under = subtree(index, nodeId).flatMap(id => pointKeysOf(index, id));
+  if (!under.some(k => selection.has(k) || read.has(k))) {
+    return 'none';
+  }
+  const taken = pointKeysTaken(index, nodeId);
+  return taken.length && taken.every(k => selection.has(k) || read.has(k)) ? 'all' : 'some';
+}
+
+/** The ticked points with what the user changed, in tree order. */
+function checkedPoints(index: NamespaceIndex, selection: Selection): { key: string; point: Config }[] {
+  return checkedIds(index, selection).map(({ key }) => ({ key, point: applyChange(proposedPoint(index, key)!, selection.get(key)) }));
+}
 
 const VECTORS = join(__dirname, '../../../doc/contract/test-vectors/namespace-file/valid');
 const vector = (name: string): NamespaceFile => JSON.parse(readFileSync(join(VECTORS, name), 'utf8'));

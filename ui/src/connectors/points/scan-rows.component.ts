@@ -176,6 +176,8 @@ let nextTableId = 0;
             <tr class="tdot-fields" [attr.data-tdot-key]="p.key" (focusin)="editing.set(p.key)" (focusout)="leaveRow($event, p.key)">
               <td colspan="4">
                 <tdot-new-point-fields
+                  role="group"
+                  [attr.aria-label]="(kindLabel[kind] | translate) + ', ' + nameOf(p)"
                   [point]="p.point"
                   [kind]="kind"
                   [config]="state.context().config"
@@ -293,7 +295,7 @@ export class ScanRowsComponent {
   /**
    * Removes a row; the focus goes to the Remove of the row that takes its place, or of the one before.
    * With only the marked rows shown, the last of them gone shows all rows: then the row that takes
-   * its place among all.
+   * its place among all, with the rows shown down to it.
    */
   removeRow(index: number, key: string): void {
     const filtered = this.filter() !== 'all';
@@ -305,12 +307,22 @@ export class ScanRowsComponent {
     this.remove.emit(key);
     afterNextRender(
       () => {
-        const buttons = this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[data-tdot-remove]');
         const at = filtered && this.filter() === 'all' ? position : index;
-        (buttons[at] ?? buttons[Math.min(at, buttons.length) - 1])?.focus();
+        if (at < this.limit()) {
+          this.focusRemove(at);
+          return;
+        }
+        this.limit.set(Math.ceil((at + 1) / PAGE) * PAGE);
+        afterNextRender(() => this.focusRemove(at), { injector: this.injector });
       },
       { injector: this.injector }
     );
+  }
+
+  /** The Remove of the row at `at`, or of the last row shown before it. */
+  private focusRemove(at: number): void {
+    const buttons = this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[data-tdot-remove]');
+    (buttons[at] ?? buttons[Math.min(at, buttons.length) - 1])?.focus();
   }
 
   /** The focus left a row: unless it went to another field of the row or its open fields, the row no longer counts as edited. */

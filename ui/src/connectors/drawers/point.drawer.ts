@@ -243,6 +243,8 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   valuesOf?: (key: string) => readonly LastValue[];
   /** The device's rows in the installed file, for New on the cards; undefined: no marks. */
   installed?: readonly PointRow[];
+  /** The name the gateway's file gives the device, which a scan finds it by, also after an unsent rename. */
+  installedName?: string;
   /** The data types the server reports for nodes taken with Browse, by node (serverTypeKey). */
   serverTypes: WritableSignal<ReadonlyMap<string, string>> = signal(new Map());
 
@@ -287,7 +289,7 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   /** The device Browse would scan: the point's, or the only one that uses the library. */
   readonly scanDevice = computed<string | undefined>(() => {
     if (this.device !== undefined) {
-      return String(getAt(this.copy(), `/device/${this.device}/name`) ?? '') || undefined;
+      return (this.installed ? this.installedName : undefined) ?? (String(getAt(this.copy(), `/device/${this.device}/name`) ?? '') || undefined);
     }
     return this.libraryDevices.length === 1 ? this.libraryDevices[0].name : undefined;
   });

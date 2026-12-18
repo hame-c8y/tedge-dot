@@ -2,7 +2,7 @@ import { ScrollingModule, CdkVirtualScrollViewport } from '@angular/cdk/scrollin
 import { Component, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { CoreModule } from '@c8y/ngx-components';
 
-import { type NamespaceIndex, type NamespaceNode, treeRows, visibleNodes, whyNoPoints } from '../../shared/namespace-file';
+import { type NamespaceIndex, type NamespaceNode, treeRows, truncatedWhy, visibleNodes, whyNoPoints } from '../../shared/namespace-file';
 import { type PickRow, leaves, pickRows, pickSearch } from '../../shared/namespace-pick';
 import { type NodeCheck, type NodeChecks, type Selection, SERVER_OBJECT, checkStates, pointKeysOf, toggleNode } from '../../shared/namespace-points';
 
@@ -166,8 +166,8 @@ function placed(rows: readonly PickRow[]): TreeItem[] {
         @if (!row.field && row.id === serverObject) {
           <span class="tag tag--default m-l-8">{{ 'Diagnostics' | translate }}</span>
         }
-        @if (!row.field && nodeOf(row.id)?.truncated) {
-          <span class="tag tag--warning m-l-8" [title]="'Not every node below it was scanned.' | translate">{{ 'truncated' | translate }}</span>
+        @if (row.field ? undefined : truncatedWhy(nodeOf(row.id)); as truncated) {
+          <span class="tag tag--warning m-l-8" [title]="truncated | translate">{{ 'truncated' | translate }}</span>
         }
         @if (row.why; as why) {
           <i c8yIcon="ban" class="text-muted m-l-8" [title]="why | translate"></i>
@@ -191,6 +191,9 @@ function placed(rows: readonly PickRow[]): TreeItem[] {
         }
         @if (row.why; as why) {
           <div class="text-muted">{{ why | translate }}</div>
+        }
+        @if (row.field ? undefined : truncatedWhy(node); as truncated) {
+          <div class="text-warning-dark">{{ truncated | translate }}</div>
         }
       }
     </div>
@@ -218,6 +221,7 @@ export class NamespaceTreeComponent {
 
   readonly rowHeight = ROW;
   readonly serverObject = SERVER_OBJECT;
+  readonly truncatedWhy = truncatedWhy;
   private readonly treeId = `tdot-tree-${nextTreeId++}`;
   readonly term = signal('');
   readonly withPoints = signal(false);
@@ -352,6 +356,7 @@ export class NamespaceTreeComponent {
       this.noteOf(row),
       !row.field && row.id === SERVER_OBJECT ? 'Diagnostics' : undefined,
       row.why,
+      row.field ? undefined : truncatedWhy(this.nodeOf(row.id)),
     ].filter(Boolean);
     return [row.field?.name ?? this.nameOf(row.id), ...notes].join(', ');
   }

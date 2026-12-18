@@ -102,7 +102,8 @@ it under the point's ID instead. Two points that get the same type,
 fragment and series in grouped output, including a point the device has, and two points with the
 same key in one set, SHALL be marked at both lines as warnings that don't keep Add disabled. The
 number of rows with warnings SHALL show above the table next to the rows to fix, as a button that
-shows only them.
+shows only them. Of more than 5,000 new points, only those the user changed SHALL have their names
+checked, so that a tick on a large folder stays quick.
 
 #### Scenario: Measurement and alarm
 - **WHEN** a user turns on the alarm toggle of `hydraulics_pressure`, a measurement
@@ -133,13 +134,13 @@ shows only them.
 - **THEN** the measurement toggle is disabled and says why, and the alarm, event and parameter toggles can be turned on
 
 ### Requirement: Preview of new points
-Beside the table, Preview SHALL show what Add creates in Cumulocity, read-only and nested as
+On a tab next to Points, Preview SHALL show what Add creates in Cumulocity, read-only and nested as
 Cumulocity stores it: measurements by type, each holding its fragments, each holding its series with
 the points they come from; parameter sets holding their keys, and literal fragments; alarm and event
 types as lists with severity or condition. It SHALL say whether a reading gives one measurement per
 point or one per reading. Next to each kind, Preview SHALL show its JSON as Cumulocity stores it for
 the open entry, with the value when scanned where the namespace file has one, and a placeholder
-otherwise.
+otherwise. Of more than 5,000 new points, it SHALL show the first 5,000 and say so.
 
 Two points that write one series SHALL show as one series with both points and a warning. A name to
 fix SHALL show at its entry. With more than one measurement type or parameter set, each SHALL be a
@@ -177,8 +178,10 @@ file picked from the list SHALL start without ticks.
 ### Requirement: Scanning where nodes are picked
 On a gateway's tab, Browse and Browse server SHALL offer to scan: Scan the device without a file of
 its server, and Scan again beside the date of the open one. The scan dialog SHALL start with the
-device the open file was made from, when that gateway made it, else with the open device, and for a
-library that several devices use, with none. In place of the scan, it SHALL say to install the
+device the open file was made from, when that gateway made it of the open device's server, or in a
+library of the server of a device that uses it. Else it SHALL start with the open device, by the
+name the gateway's file gives it, also after a rename that isn't sent yet, and for a library that
+several devices use, with none. In place of the scan, it SHALL say to install the
 device first when the gateway's files don't have it, also when it is the only device that uses a
 library, and that the gateway can't scan when it
 doesn't announce `c8y_ScanAddressSpace`. Users who may not send operations SHALL get no offer to
@@ -216,6 +219,14 @@ it. A file the new one replaced SHALL leave the list once the user opens another
 #### Scenario: Leave a replaced file
 - **WHEN** Scan again ended with its dialog closed, so the replaced file stays open and listed, and the user then opens the new file
 - **THEN** the replaced file is no longer in the list
+
+#### Scenario: Scan the device beside another server's file
+- **WHEN** Pump01 has no namespace file of its server, Browse server opens the file `gw-1` made of Mixer, and a user chooses Scan the device
+- **THEN** the dialog starts with Pump01
+
+#### Scenario: Device renamed in a change
+- **WHEN** Pump01 is renamed to Pump1 in a change not sent yet, and a user chooses Scan the device in its Browse server
+- **THEN** the drawer offers the scan, and the dialog starts with Pump01, the name the gateway knows
 
 #### Scenario: Scan in a library
 - **WHEN** Pump01 and Pump02 use the library `pump-v2`, the open namespace file was made from Pump02, and a user chooses Scan again in the library's form
@@ -297,7 +308,9 @@ and status. It SHALL open the selected file in an editor pane beside the list, t
 Management's Configuration tab shows a device's file, without a repository half. The tab SHALL
 offer Add file and Reload. It SHALL not list the gateway's namespace files: Browse server lists and
 scans them there. It SHALL work on this gateway only: sending a file to several gateways stays on
-the OT connectors page, and the tab SHALL offer no action that removes a file from the gateway.
+the OT connectors page, and the tab SHALL offer no action that deletes a file on the gateway. Remove
+declaration, for a file that is Not on gateway, SHALL take out only its entry in
+`tedge-configuration-plugin.toml`.
 
 #### Scenario: Device without thin-edge.io
 - **WHEN** a device's supported configurations do not contain `tedge-configuration-plugin`
@@ -544,7 +557,7 @@ is selected in the dialog, such as for a library that several devices use, Scan 
 - **THEN** the drawer says so and offers to scan the device or upload a namespace file
 
 #### Scenario: Scan from Browse
-- **WHEN** a user chooses Browse on a point of Pump01, the second device of `line6.toml`, and then Scan address space
+- **WHEN** a user chooses Browse on a point of Pump01, the second device of `line6.toml`, and then Scan the device
 - **THEN** the dialog starts with Pump01
 
 #### Scenario: Scan for a device the gateway doesn't have
@@ -885,7 +898,8 @@ variables below it. A method SHALL be taken only when it is ticked itself, or wh
 nothing but methods below it. The server's own diagnostics, the OPC UA object `Server` (`i=2253`)
 and what is below it, SHALL be taken only with a tick on that object or below it, and the tree SHALL
 mark the object as Diagnostics. A tick SHALL leave out what the device reads already. The number of
-points taken SHALL show at all times.
+points taken SHALL show at all times, in the drawer's footer: on Add, such as Add 300 points, and on
+the Points step of Add device next to Next.
 
 #### Scenario: Check a subtree
 - **WHEN** a user ticks the object `Line1`, which has 12 variables with proposed points below it

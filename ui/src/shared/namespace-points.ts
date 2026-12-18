@@ -84,11 +84,6 @@ export function pointKeysOf(index: NamespaceIndex, nodeId: string): readonly str
   return (index.byId.get(nodeId)?.points ?? []).map((_, n) => pointKey(nodeId, n));
 }
 
-/** The keys of every point proposed at or below a node. */
-export function pointKeysUnder(index: NamespaceIndex, nodeId: string): string[] {
-  return subtree(index, nodeId).flatMap(id => pointKeysOf(index, id));
-}
-
 /**
  * OPC UA's `Server` object (Part 5): the server's own diagnostics, capabilities and state, which
  * a tick on a folder above it doesn't take.
@@ -248,15 +243,6 @@ export function checkStates(index: NamespaceIndex, selection: Selection, read: R
       return { state: !any[i] ? 'none' : taken && on === taken ? 'all' : 'some', taken, read: isRead };
     },
   };
-}
-
-/** The node's checkbox, as `checkStates` gives it for every node. */
-export function checkState(index: NamespaceIndex, selection: Selection, nodeId: string, read: ReadKeys = NONE_READ): CheckState {
-  if (!pointKeysUnder(index, nodeId).some(k => selection.has(k) || read.has(k))) {
-    return 'none';
-  }
-  const taken = pointKeysTaken(index, nodeId);
-  return taken.length && taken.every(k => selection.has(k) || read.has(k)) ? 'all' : 'some';
 }
 
 /**
@@ -443,8 +429,6 @@ export interface TargetPoints {
 export interface TargetMatch {
   /** File point key → index of the target point with the same address. */
   existing: Map<string, number>;
-  /** Target points whose node is not in the namespace file, by index. */
-  outside: number[];
 }
 
 export function matchTarget(index: NamespaceIndex, target: TargetPoints): TargetMatch {
@@ -456,15 +440,13 @@ export function matchTarget(index: NamespaceIndex, target: TargetPoints): Target
     });
   }
   const existing = new Map<string, number>();
-  const outside: number[] = [];
   target.points.forEach((p, i) => {
     // Without a table a target's indexes are the server's, which the file recorded.
     const key = addressKey(p, target.namespaces ?? index.file.namespaces);
     const fileKey = key ? byAddress.get(key) : undefined;
     if (fileKey && !existing.has(fileKey)) existing.set(fileKey, i);
-    else outside.push(i);
   });
-  return { existing, outside };
+  return { existing };
 }
 
 /** The ticked points in tree order, each key with the ID the file proposes, without making the points. */
@@ -480,11 +462,6 @@ export function checkedIds(index: NamespaceIndex, selection: Selection): { key: 
     });
   }
   return out;
-}
-
-/** The ticked points with their IDs, in tree order. */
-export function checkedPoints(index: NamespaceIndex, selection: Selection): { key: string; point: Config }[] {
-  return checkedIds(index, selection).map(({ key }) => ({ key, point: applyChange(proposedPoint(index, key)!, selection.get(key)) }));
 }
 
 /** Point ids used more than once among the result's points. */
