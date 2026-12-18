@@ -31,7 +31,9 @@ but that there is no file at its path, show the path and offer Create file as it
 Add file's starts, except *File already on the gateway*, to give it content, and for a connector
 file with the choice of the protocol, which its name doesn't tell; Install SHALL then create the
 file. Beside Create file, the pane SHALL offer Remove declaration, as "Removing a declaration"
-describes; when it is done, the file SHALL leave the list. Neither SHALL be available while the
+describes; when it is done, the file SHALL leave the list. The pane SHALL offer both while the file
+has no change, also when it has content of the file from an earlier send or snapshot, which it SHALL
+then show below them; a change to that content SHALL be installed like any other. Neither SHALL be available while the
 declaration is being removed, and Remove declaration SHALL not be while a file is being installed or
 another declaration removed. When Discard drops the change of a declared file of which the tab has
 no content from the gateway, such as after a first Install that declared the file and then failed,
@@ -49,6 +51,10 @@ gateway.
 #### Scenario: Declaration removed
 - **WHEN** a user chooses Remove declaration for `opcua2.toml`, which is Not on gateway, and confirms
 - **THEN** the gateway no longer supports `tedge-dot-opcua2`, `opcua2.toml` leaves the list, and no file on the gateway is deleted
+
+#### Scenario: File removed from the gateway after a send
+- **WHEN** `opcua2.toml` was written, its file was then removed on the gateway, and a read reports it missing
+- **THEN** the pane shows Not on gateway with Create file and Remove declaration, and the content last written below them
 
 #### Scenario: Discard after a failed first install
 - **WHEN** Install declared the new file `line4.toml`, its send failed, and a user chooses Discard
@@ -107,7 +113,10 @@ the file unchanged, byte for byte. It SHALL show the entry for confirmation befo
 that no file is deleted. It SHALL refuse, sending nothing, when the type is declared for another
 path or more than once, and when the entry cannot be taken out without changing the rest of the
 list, such as for a list written as an inline array. After the send it SHALL wait until the gateway
-no longer supports the type. A type the gateway no longer supports SHALL count as removed.
+no longer supports the type. A type the gateway no longer supports SHALL count as removed. In one
+browser tab, the declarations and removals of a gateway SHALL run one at a time, on the tab, its
+dialogs and the OT connectors page alike: one that starts while another runs SHALL wait until that
+one has ended, and say so where it shows its steps.
 
 #### Scenario: Entry added by the plugin
 - **WHEN** a user removes the declaration of `tedge-dot-line3`, which Add file appended with its comment
@@ -116,6 +125,10 @@ no longer supports the type. A type the gateway no longer supports SHALL count a
 #### Scenario: Type declared for another path
 - **WHEN** the gateway's list declares `tedge-dot-line3` for `/opt/line3.toml`
 - **THEN** the UI refuses to remove it, names that path, and sends nothing
+
+#### Scenario: Declaration during a removal
+- **WHEN** a user declares `modbus` with Add file while the removal of `opcua2.toml`'s declaration still waits for the gateway
+- **THEN** the declaration starts once the removal has ended, and the gateway's list has the entry of `modbus` and not the one of `opcua2.toml`
 
 #### Scenario: Cancelled
 - **WHEN** a user cancels the confirmation

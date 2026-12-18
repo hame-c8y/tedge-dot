@@ -189,6 +189,26 @@ const SLOW_AFTER = 15_000;
           <div class="alert alert-warning" role="status">{{ 'Read failed' | translate }}{{ readFailed() ? ': ' + readFailed() : '' }}</div>
         }
 
+        @if (f.status.kind === 'missing' && !f.draft) {
+          <!-- Also above content from an earlier send or snapshot: a change to it and Install create the file again. -->
+          <c8y-ui-empty-state
+            class="flex-no-shrink"
+            [class.m-b-16]="editable()"
+            [icon]="'file-text'"
+            [title]="'Not on gateway' | translate"
+            [subtitle]="'Declared, but no file at this path' | translate"
+            [horizontal]="true"
+          >
+            <p class="m-b-0"><code style="word-break: break-all">{{ f.file.path }}</code></p>
+            <div class="d-flex flex-wrap gap-8 m-t-8">
+              <button type="button" class="btn btn-primary" [disabled]="!!removal()" (click)="startFile()">{{ 'Create file' | translate }}</button>
+              <button type="button" class="btn btn-default" [class.btn-pending]="!!removal()" [disabled]="!canRemoveDeclaration()" (click)="removeDeclaration()">
+                {{ 'Remove declaration' | translate }}
+              </button>
+            </div>
+            <p class="small text-muted m-t-8 m-b-0" role="status">{{ removal()?.step ?? '' | translate }}</p>
+          </c8y-ui-empty-state>
+        }
         @if (editable()) {
           @switch (view()) {
             @case ('changes') {
@@ -282,18 +302,7 @@ const SLOW_AFTER = 15_000;
               />
             }
           }
-        } @else if (f.status.kind === 'missing') {
-          <c8y-ui-empty-state [icon]="'file-text'" [title]="'Not on gateway' | translate" [subtitle]="'Declared, but no file at this path' | translate" [horizontal]="true">
-            <p class="m-b-0"><code style="word-break: break-all">{{ f.file.path }}</code></p>
-            <div class="d-flex flex-wrap gap-8 m-t-8">
-              <button type="button" class="btn btn-primary" [disabled]="!!removal()" (click)="startFile()">{{ 'Create file' | translate }}</button>
-              <button type="button" class="btn btn-default" [class.btn-pending]="!!removal()" [disabled]="!canRemoveDeclaration()" (click)="removeDeclaration()">
-                {{ 'Remove declaration' | translate }}
-              </button>
-            </div>
-            <p class="small text-muted m-t-8 m-b-0" role="status">{{ removal()?.step ?? '' | translate }}</p>
-          </c8y-ui-empty-state>
-        } @else {
+        } @else if (f.status.kind !== 'missing') {
           <c8y-ui-empty-state [icon]="'file-text'" [title]="emptyTitle() | translate" [horizontal]="true"></c8y-ui-empty-state>
         }
       </div>

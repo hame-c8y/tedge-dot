@@ -17,9 +17,14 @@ gateway.
   the UI takes the entry out of the gateway's `tedge-configuration-plugin.toml`, waits until the
   gateway no longer supports the type, and the file leaves the list. The rest of the list stays as
   it is, byte for byte.
+- **One edit of a gateway's list at a time.** A declaration or a removal that starts while another
+  one of the same gateway runs, such as Add file's Declare during a removal, waits for it, so that
+  neither sends a list without the other's change.
 - **Discard reads a file the tab has no content of.** When Discard drops the change of a declared
   file of which nothing was read from the gateway, the pane reads it, so that a file that isn't
-  there shows as Not on gateway, with Remove declaration.
+  there shows as Not on gateway, with Remove declaration. A file that is Not on gateway shows
+  Create file and Remove declaration also when the tab has its content from an earlier send, which
+  stays below them.
 
 The tab still offers no action that deletes a file on the gateway.
 

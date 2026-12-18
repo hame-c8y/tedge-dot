@@ -585,7 +585,8 @@ shows its status:
 - **Reading** or **Installing** while a snapshot request or an install runs.
 - **Install failed** after a failed send, until the next one.
 - **Not on gateway**: the file is declared, but the gateway has no file at its path. The pane shows
-  the path and offers **Create file** and **Remove declaration**.
+  the path and offers **Create file** and **Remove declaration**. Content the tab has from an
+  earlier send or snapshot stays below them: change it and *Install* to create the file again.
 - **Not read**: Cumulocity has no content for the file yet. Selecting it reads it.
 - **1 change**, **2 changes** and so on: unsent changes in this browser.
 
@@ -755,7 +756,9 @@ sends the list back without it, then waits until the gateway no longer supports 
 out the entry, the plugin's comment above it and one blank line, and leaves the rest of the list
 unchanged byte for byte. It stops, sending nothing, if the type is declared for another path or more
 than once, or if the list is written in a way it can't take the entry out of cleanly, such as an
-inline array; change such a list by hand. No file on the gateway is deleted.
+inline array; change such a list by hand. No file on the gateway is deleted. In one browser tab,
+declarations and removals of a gateway run one at a time: one that starts while another runs waits
+for it.
 
 ## Moving from a file declared by hand
 

@@ -113,6 +113,35 @@ export async function removeDeclaration(
   return 'removed';
 }
 
+/** Per gateway, when the last edit of its list started in this browser tab has ended. */
+const listEdits = new Map<string, Promise<void>>();
+
+/**
+ * Runs `edit`, a registration or a removal on `gateway`, once the edits of that gateway's list
+ * that started before it have ended, whether they succeeded or not. Two edits that read the same
+ * snapshot would each send a list without the other's change. `waiting` is called when `edit` has
+ * to wait. Covers every page and dialog of the plugin in this browser tab, whichever instance of
+ * ConnectorOperationsService they use.
+ */
+export function oneEditAtATime<T>(gateway: string, edit: () => Promise<T>, waiting?: () => void): Promise<T> {
+  const before = listEdits.get(gateway);
+  if (before) {
+    waiting?.();
+  }
+  const result = (before ?? Promise.resolve()).then(edit);
+  const ended = result.then(
+    () => undefined,
+    () => undefined
+  );
+  listEdits.set(gateway, ended);
+  void ended.then(() => {
+    if (listEdits.get(gateway) === ended) {
+      listEdits.delete(gateway);
+    }
+  });
+  return result;
+}
+
 /** A snapshot of the list of managed files, newer than the last one there was. */
 async function freshList(steps: RegistrationSteps, options: RegistrationOptions): Promise<{ id: string; text: string }> {
   options.progress('Getting the list of managed files from the gateway');

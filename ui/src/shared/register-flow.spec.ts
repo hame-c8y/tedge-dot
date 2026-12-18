@@ -1,5 +1,5 @@
 import { connectorFile, libraryFile } from './naming';
-import { RegistrationCancelled, type RegistrationSteps, registerFiles, removeDeclaration } from './register-flow';
+import { RegistrationCancelled, type RegistrationSteps, oneEditAtATime, registerFiles, removeDeclaration } from './register-flow';
 import { registrationBlock } from './registration';
 
 const LINE3 = connectorFile('line-3');
@@ -189,5 +189,83 @@ describe('removeDeclaration', () => {
       removeDeclaration(gw.steps, ACME, { confirm: async () => true, progress: () => undefined, snapshotWait: quick })
     ).rejects.toThrow('/opt/acme.toml');
     expect(gw.calls).not.toContain('sendList');
+  });
+});
+
+describe('oneEditAtATime', () => {
+  /** An edit that runs until `end` is called, logging its start and end. */
+  function edit(log: string[], name: string) {
+    let end!: (fail?: boolean) => void;
+    const ended = new Promise<void>((resolve, reject) => (end = fail => (fail ? reject(new Error(name)) : resolve())));
+    return {
+      run: async () => {
+        log.push(`${name} starts`);
+        await ended;
+        log.push(`${name} ends`);
+        return name;
+      },
+      end: (fail?: boolean) => end(fail),
+    };
+  }
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it('starts an edit of a gateway once the one before has ended, and says that it waits', async () => {
+    const log: string[] = [];
+    const removal = edit(log, 'removal');
+    const declare = edit(log, 'declare');
+    const first = oneEditAtATime('gw-order', removal.run, () => log.push('removal waits'));
+    const second = oneEditAtATime('gw-order', declare.run, () => log.push('declare waits'));
+    await settle();
+    expect(log).toEqual(['declare waits', 'removal starts']);
+    removal.end();
+    await expect(first).resolves.toBe('removal');
+    await settle();
+    expect(log).toEqual(['declare waits', 'removal starts', 'removal ends', 'declare starts']);
+    declare.end();
+    await expect(second).resolves.toBe('declare');
+  });
+
+  it('starts the next edit after one that failed', async () => {
+    const log: string[] = [];
+    const removal = edit(log, 'removal');
+    const declare = edit(log, 'declare');
+    const first = oneEditAtATime('gw-failed', removal.run);
+    const second = oneEditAtATime('gw-failed', declare.run);
+    removal.end(true);
+    await expect(first).rejects.toThrow('removal');
+    await settle();
+    expect(log).toEqual(['removal starts', 'declare starts']);
+    declare.end();
+    await expect(second).resolves.toBe('declare');
+  });
+
+  it('runs edits of different gateways at once', async () => {
+    const log: string[] = [];
+    const a = edit(log, 'a');
+    const b = edit(log, 'b');
+    const waits: string[] = [];
+    const first = oneEditAtATime('gw-a', a.run, () => waits.push('a'));
+    const second = oneEditAtATime('gw-b', b.run, () => waits.push('b'));
+    await settle();
+    expect(log).toEqual(['a starts', 'b starts']);
+    expect(waits).toEqual([]);
+    a.end();
+    b.end();
+    await Promise.all([first, second]);
+  });
+
+  it('does not wait once the edits before have ended', async () => {
+    const log: string[] = [];
+    const first = edit(log, 'first');
+    const done = oneEditAtATime('gw-later', first.run);
+    first.end();
+    await done;
+    await settle();
+    const waits: string[] = [];
+    const second = edit(log, 'second');
+    const later = oneEditAtATime('gw-later', second.run, () => waits.push('second'));
+    second.end();
+    await expect(later).resolves.toBe('second');
+    expect(waits).toEqual([]);
   });
 });
