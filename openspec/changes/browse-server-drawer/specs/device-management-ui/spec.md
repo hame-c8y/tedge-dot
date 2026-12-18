@@ -155,6 +155,25 @@ Create from namespace SHALL lead to the OT connectors page.
 - **WHEN** a user opens `#/ot-connectors/namespace/4711`
 - **THEN** the OT connectors page shows
 
+### Requirement: How a parameter's fields combine
+The Parameter card SHALL show where the point's value is published, as contract §5.2 derives it:
+`<set>.<key>` for each set, or the fragment alone. Each field SHALL say what it is for: Set the
+parameter set on the device, Group a part of the set's name, Key the name in the set, and Fragment
+that it replaces set and key. A field that another one leaves out SHALL say so instead: a fragment
+leaves out set, group and key, a key `<set>.<key>` names the set, and a set leaves out the group.
+
+#### Scenario: The default name
+- **WHEN** a user opens the writable point `plc_running` of an OPC UA device without a type
+- **THEN** the Parameter card says it is published as `opcua_control_parameters.plc_running`, and Set says it is the parameter set on the device
+
+#### Scenario: A set leaves out the group
+- **WHEN** a user types `pump` into Set of a point whose group is `setup`
+- **THEN** the card says it is published as `pump.plc_running`, and Group says it is not used with a set
+
+#### Scenario: A fragment instead of set and key
+- **WHEN** a user types `pump_speed` into Fragment
+- **THEN** the card says it is published as `pump_speed`, and Set, Group and Key say they are not used with a fragment
+
 ## MODIFIED Requirements
 
 ### Requirement: Creating a file for a gateway

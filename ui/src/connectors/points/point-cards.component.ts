@@ -22,6 +22,9 @@ import {
   measurementCard,
   needsValue,
   parameterCard,
+  PARAMETER_FIELD_HINTS,
+  parameterFieldUnused,
+  parameterPaths,
   parameterSets,
   parseValues,
   startCondition,
@@ -213,12 +216,20 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
             @if (parameter().on && parameter().implicit) {
               <p class="text-muted small m-t-4 m-b-0">{{ 'On because access is' | translate }} {{ point()['access'] }}</p>
             }
+            @if (parameter().on && paths().length) {
+              <p class="small m-t-4 m-b-0">
+                <span class="text-muted">{{ 'Published as' | translate }}</span>
+                @for (path of paths(); track path) {
+                  <code class="m-l-4">{{ path }}</code>
+                }
+              </p>
+            }
             @if (parameter().on) {
               <div class="row d-flex flex-wrap m-t-8">
                 <tdot-input [label]="'Set' | translate" kind="list" [value]="ownOptions().set" [placeholder]="sets().join(', ')" [hint]="optionHint('set')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ set: $any($event) })" />
                 <tdot-input [label]="'Group' | translate" kind="list" [value]="ownOptions().group" [placeholder]="listText(parameter().group ?? 'control')" [hint]="optionHint('group')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ group: $any($event) })" />
                 <tdot-input [label]="'Key' | translate" [value]="ownOptions().key" [placeholder]="parameter().key ?? id()" [hint]="optionHint('key')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ key: $any($event) })" />
-                <tdot-input [label]="'Fragment' | translate" [value]="ownOptions().fragment" [placeholder]="parameter().fragment" [hint]="optionHint('fragment') ?? ('Instead of the set' | translate)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ fragment: $any($event) })" />
+                <tdot-input [label]="'Fragment' | translate" [value]="ownOptions().fragment" [placeholder]="parameter().fragment" [hint]="optionHint('fragment')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ fragment: $any($event) })" />
               </div>
             }
           </div></div>
@@ -274,6 +285,8 @@ export class PointCardsComponent {
   readonly events = computed<EventSpec[]>(() => eventsOf(this.point()));
   readonly parameter = computed(() => parameterCard(this.point()));
   readonly sets = computed(() => parameterSets(this.point(), this.deviceType(), this.protocol()));
+  /** Where the parameter is published: each set with its key, or the fragment alone. */
+  readonly paths = computed(() => parameterPaths(this.point(), this.deviceType(), this.protocol(), this.id()));
   readonly alarmDefault = computed(() => alarmDefaults(this.id()));
   readonly eventDefault = computed(() => eventDefaults(this.id()));
   readonly eventDefaults = eventDefaults;
@@ -307,10 +320,17 @@ export class PointCardsComponent {
     return this.ownNames()[key] === undefined ? hintFor(this.names()[key]) : undefined;
   }
 
-  /** Where an option of the parameter comes from that the point doesn't set itself. */
-  optionHint(key: 'set' | 'group' | 'key' | 'fragment'): string | undefined {
+  /**
+   * A field of the parameter: that another field leaves it out, else where it comes from when the
+   * point doesn't set it itself, else what it is for.
+   */
+  optionHint(key: 'set' | 'group' | 'key' | 'fragment'): string {
+    const unused = parameterFieldUnused(key, this.parameter());
+    if (unused) {
+      return unused;
+    }
     const inherited = this.ownOptions()[key] === undefined && this.parameter()[key] !== undefined;
-    return inherited ? hintFor({ value: undefined, source: 'library', library: this.context().library }) : undefined;
+    return inherited ? hintFor({ value: undefined, source: 'library', library: this.context().library }) : PARAMETER_FIELD_HINTS[key];
   }
 
   toggle(kind: CardKind, on: boolean): void {

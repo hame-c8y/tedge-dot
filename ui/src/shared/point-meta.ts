@@ -1177,6 +1177,52 @@ export function parameterSets(point: Config, deviceType: string | undefined, pro
   return [...new Set(sets)];
 }
 
+/**
+ * Where the flows publish a parameter (contract §5.2), for the Parameter card: `<set>.<key>` for
+ * each set, with the key's part after a dot for a dotted key, else the key or the point's `id`; or
+ * the literal fragment alone.
+ */
+export function parameterPaths(point: Config, deviceType: string | undefined, protocol: string, id: string): string[] {
+  const value = metaOf(point)['parameter'];
+  const options = typeof value === 'string' ? { set: value } : tableOf(value);
+  const fragment = options['fragment'];
+  if (typeof fragment === 'string' && SET_NAME.test(fragment)) {
+    return [fragment];
+  }
+  const key = typeof options['key'] === 'string' && options['key'] ? options['key'] : id;
+  const inSet = dottedSet(key) === undefined ? key : key.slice(key.indexOf('.') + 1);
+  return parameterSets(point, deviceType, protocol).map(set => `${set}.${inSet}`);
+}
+
+/** What each field of the Parameter card is for. */
+export const PARAMETER_FIELD_HINTS = {
+  set: 'Parameter set on the device',
+  group: 'Part of the set name',
+  key: 'Name in the set',
+  fragment: 'Instead of set and key',
+} as const;
+
+/**
+ * Why a field of the Parameter card doesn't apply, as the flows read the options (contract §5.2):
+ * a fragment leaves out set, group and key, a dotted key names the set, and a set wins over group.
+ */
+export function parameterFieldUnused(field: keyof typeof PARAMETER_FIELD_HINTS, card: ParameterCard): string | undefined {
+  if (field === 'fragment') {
+    return undefined;
+  }
+  if (card.fragment !== undefined && SET_NAME.test(card.fragment)) {
+    return 'Not used with a fragment';
+  }
+  if (field === 'key') {
+    return undefined;
+  }
+  const named = card.key === undefined ? undefined : dottedSet(card.key);
+  if (named !== undefined && SET_NAME.test(named)) {
+    return 'The key names the set';
+  }
+  return field === 'group' && namesIn(card.set).some(name => SET_NAME.test(name)) ? 'Not used with a set' : undefined;
+}
+
 // --- Also set ---------------------------------------------------------------------------------
 
 /** meta.on_change, deadband, min_interval and debounce: deprecated, listed under Also set. */

@@ -185,7 +185,10 @@ cards. The sections:
     *Never raised*. A condition of the file with two limits shows the second below the first, such
     as *Also below 10*, and keeps it.
   - *Parameter*: `meta.parameter`, a setting Cumulocity shows and can change, with its set, group,
-    key and fragment. Separate several sets or groups with commas.
+    key and fragment. Separate several sets or groups with commas. The card shows where the value
+    is published, such as `opcua_control_parameters.plc_running` (the set, then the key). The set's
+    name is made from the device type and the group unless **Set** names it, and a **Fragment**
+    publishes the value on its own, without set or key. A field that another one leaves out says so.
   - A method point (`access = "call_method"`) has only the *Method* card: Cumulocity calls it
     with a `c8y_CallMethod` operation.
 - **Data reporting**, for points with a value: *Read by* (Subscription or Cyclic read for OPC UA,
