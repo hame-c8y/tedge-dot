@@ -586,7 +586,8 @@ shows its status:
 - **Install failed** after a failed send, until the next one.
 - **Not on gateway**: the file is declared, but the gateway has no file at its path. The pane shows
   the path and offers **Create file** and **Remove declaration**. Content the tab has from an
-  earlier send or snapshot stays below them: change it and *Install* to create the file again.
+  earlier send or snapshot stays below them: change it and *Install* to create the file again. A
+  change made while the declaration is being removed stays, as a new file.
 - **Not read**: Cumulocity has no content for the file yet. Selecting it reads it.
 - **1 change**, **2 changes** and so on: unsent changes in this browser.
 

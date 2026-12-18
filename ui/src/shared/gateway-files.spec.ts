@@ -1,5 +1,5 @@
 import type { Draft } from './drafts';
-import { type ConfigOp, type GatewayInputs, type Snapshot, connectorProtocol, gatewayFiles, isAfter, lastSend, libraryNeed } from './gateway-files';
+import { type ConfigOp, type GatewayInputs, type Snapshot, connectorProtocol, draftIsInstalled, gatewayFiles, isAfter, lastSend, libraryNeed } from './gateway-files';
 import { LibraryCatalog } from './libraries';
 
 const PUMP = 'tedge-dot-opcua-pump';
@@ -313,5 +313,30 @@ describe('connectorProtocol', () => {
     expect(connectorProtocol("[ connector ]\n  protocol = 'modbus'\n\n[[device]\n")).toBe('modbus');
     expect(connectorProtocol('[mqtt]\nprotocol = "tls"\n\n[connector]\nname = "x\n')).toBeUndefined();
     expect(connectorProtocol('[mqtt]\nprotocol = "tls"\n\n[connector]\nprotocol = "opcua"\nname = "x\n')).toBe('opcua');
+  });
+});
+
+describe('draftIsInstalled', () => {
+  const written = sendOp('1', '2026-12-11T10:33:36Z', 'SUCCESSFUL');
+  const drafts = new Map([[PUMP, draft('[connector]\n', 'old')]]);
+
+  it('takes a draft with the gateway\'s content as installed', () => {
+    const file = pump({ operations: [written], drafts });
+    expect(file.status.kind).toBe('written');
+    expect(draftIsInstalled(file, '[connector]\n')).toBe(true);
+    expect(draftIsInstalled(file, 'other')).toBe(false);
+    expect(draftIsInstalled(file, undefined)).toBe(false);
+  });
+
+  it('keeps a draft of a file not on the gateway that has the content last written', () => {
+    const file = pump({ operations: [written, requestOp('2', '2026-12-12T10:00:00Z', 'FAILED', NOT_FOUND)], drafts });
+    expect(file.status.kind).toBe('missing');
+    expect(file.source?.kind).toBe('sent');
+    expect(draftIsInstalled(file, '[connector]\n')).toBe(false);
+    expect(file.changes.map(c => c.title)).toEqual(['New file']);
+  });
+
+  it('has nothing to drop without a draft', () => {
+    expect(draftIsInstalled(pump({ operations: [written] }), '')).toBe(false);
   });
 });

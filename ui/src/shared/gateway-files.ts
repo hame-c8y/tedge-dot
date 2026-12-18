@@ -232,9 +232,20 @@ export function gatewayFiles(inputs: GatewayInputs): GatewayFile[] {
     const send = lastSend(inputs, file.type);
     const source = sourceOf(send, inputs.snapshots.get(file.type), inputs.sameAsSent?.get(file.type));
     const status = statusOf(file.type, inputs.operations, send, source);
-    const changes = draft ? fileChanges((source && inputs.textOf?.(source)) ?? draft.base, draft.text, inputs.catalog) : [];
+    // A file that is Not on gateway is one change, a new file, whatever content the tab has of it.
+    const before = status.kind === 'missing' ? '' : ((source && inputs.textOf?.(source)) ?? draft?.base ?? '');
+    const changes = draft ? fileChanges(before, draft.text, inputs.catalog) : [];
     return { file, status, ...(source ? { source } : {}), changes, ...(draft ? { draft } : {}) };
   });
+}
+
+/**
+ * Whether `file`'s draft is on the gateway now, so the change is done: its text is `current`, the
+ * gateway's content as the tab knows it. Not for a file that is Not on gateway, whose content the
+ * tab knows from an earlier send or snapshot only: a draft with that text still has to be installed.
+ */
+export function draftIsInstalled(file: GatewayFile, current: string | undefined): boolean {
+  return !!file.draft && current !== undefined && file.draft.text === current && file.status.kind !== 'missing';
 }
 
 /** What an install does about a repository library the file references. */

@@ -33,7 +33,9 @@ file with the choice of the protocol, which its name doesn't tell; Install SHALL
 file. Beside Create file, the pane SHALL offer Remove declaration, as "Removing a declaration"
 describes; when it is done, the file SHALL leave the list. The pane SHALL offer both while the file
 has no change, also when it has content of the file from an earlier send or snapshot, which it SHALL
-then show below them; a change to that content SHALL be installed like any other. Neither SHALL be available while the
+then show below them; a change to that content SHALL be installed like any other, also when it is
+the same as that content, which isn't on the gateway. A change made while the declaration is being
+removed SHALL stay, as a new file that Install declares again. Neither SHALL be available while the
 declaration is being removed, and Remove declaration SHALL not be while a file is being installed or
 another declaration removed. When Discard drops the change of a declared file of which the tab has
 no content from the gateway, such as after a first Install that declared the file and then failed,
@@ -55,6 +57,14 @@ gateway.
 #### Scenario: File removed from the gateway after a send
 - **WHEN** `opcua2.toml` was written, its file was then removed on the gateway, and a read reports it missing
 - **THEN** the pane shows Not on gateway with Create file and Remove declaration, and the content last written below them
+
+#### Scenario: Same content as last written
+- **WHEN** `opcua2.toml` is Not on gateway with the content last written below, and a user creates it from a start that gives the same content
+- **THEN** the pane shows 1 change, and Install is enabled
+
+#### Scenario: Change during a removal
+- **WHEN** a user changes `opcua2.toml`'s content while its declaration is being removed
+- **THEN** after the removal `opcua2.toml` stays in the list as New, with the change
 
 #### Scenario: Discard after a failed first install
 - **WHEN** Install declared the new file `line4.toml`, its send failed, and a user chooses Discard

@@ -16,7 +16,7 @@ import { RepositoryService } from '@c8y/ngx-components/repository/shared';
 
 import { type Config, parseToml } from '../generated/config-builder';
 import { type ConfirmRegistration, ConnectorOperationsService, type Progress, RegistrationCancelled } from '../shared/connector-operations.service';
-import { type Draft, DraftStore } from '../shared/drafts';
+import { type Draft, DraftStore, draftAfterRemoval } from '../shared/drafts';
 import type { OtherFile } from '../shared/gateway-checks';
 import {
   type ConfigOp,
@@ -389,15 +389,21 @@ export class GatewayFilesService {
 
   /**
    * Removes the declaration of `file`, a file the gateway has no file for, after `confirm` (see
-   * register-flow.ts). The file leaves the list with whatever the tab kept of it. Resolves with
-   * false when the user cancelled.
+   * register-flow.ts). The file leaves the list with whatever the tab kept of it, unless a change
+   * was made while the removal ran: that stays, as a new file. Resolves with false when the user
+   * cancelled.
    */
   async removeDeclaration(file: ManagedFile, confirm: ConfirmRegistration): Promise<boolean> {
     this.removal.set({ type: file.type, step: '' });
     try {
       const device = await this.ops.unregister(this.device(), file, confirm, step => this.removal.set({ type: file.type, step }));
       this.device.set(device);
-      this.dropDraft(file.type);
+      const kept = draftAfterRemoval(this.draft(file.type));
+      if (kept) {
+        this.saveDraft(file.type, kept);
+      } else {
+        this.dropDraft(file.type);
+      }
       this.updateInstall(file.type, undefined);
       return true;
     } catch (e) {

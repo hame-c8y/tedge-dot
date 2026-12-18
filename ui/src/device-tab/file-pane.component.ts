@@ -17,7 +17,7 @@ import { type VersionChanges, installedOf, versionChanges } from '../shared/file
 import { type FileCheckOptions, checkFile } from '../shared/file-checks';
 import { declaresConnectionAlarm } from '../shared/connection-alarm';
 import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash, versionWarnings } from '../shared/gateway-checks';
-import type { GatewayFile } from '../shared/gateway-files';
+import { type GatewayFile, draftIsInstalled } from '../shared/gateway-files';
 import { type Confirmation, type InstallResult, type Step, followPending, install } from '../shared/install-flow';
 import { measurementChanges } from '../shared/measurement-changes';
 import { readFailure } from '../shared/missing-file';
@@ -189,8 +189,9 @@ const SLOW_AFTER = 15_000;
           <div class="alert alert-warning" role="status">{{ 'Read failed' | translate }}{{ readFailed() ? ': ' + readFailed() : '' }}</div>
         }
 
-        @if (f.status.kind === 'missing' && !f.draft) {
-          <!-- Also above content from an earlier send or snapshot: a change to it and Install create the file again. -->
+        @if (f.status.kind === 'missing' && (!f.draft || removal())) {
+          <!-- Also above content from an earlier send or snapshot: a change to it and Install create the file again.
+               While its removal runs, it stays with the steps, also over a change made meanwhile. -->
           <c8y-ui-empty-state
             class="flex-no-shrink"
             [class.m-b-16]="editable()"
@@ -749,7 +750,7 @@ export class FilePaneComponent {
           }
         }
         // A change that is on the gateway now is done.
-        if (f.draft && current !== undefined && f.draft.text === current && !this.running()) {
+        if (draftIsInstalled(f, current) && !this.running()) {
           this.files.dropDraft(f.file.type);
         }
       });

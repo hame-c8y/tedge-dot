@@ -11,6 +11,7 @@
 - [x] 2.2 The confirmation shows the entry and says that no file is deleted
 - [x] 2.3 Discard of a declared file without content from the gateway reads it
 - [x] 2.4 Create file and Remove declaration also above content from an earlier send or snapshot
+- [x] 2.5 A change of a file Not on gateway stays when it equals that content and counts as one change, a new file; a change made during a removal stays as a new file, with tests
 
 ## 3. Documentation
 
@@ -20,4 +21,4 @@
 ## 4. Checks
 
 - [x] 4.1 UI tests, type check and build
-- [x] 4.2 On the test gateway: *File already on the gateway* without a file, then Remove declaration, for a connector file and a point library; Discard of new files; a first Install whose send fails, then Discard and Remove declaration; a written file removed on the gateway; Add file's Declare during a removal; Reload after each
+- [x] 4.2 On the test gateway: *File already on the gateway* without a file, then Remove declaration, for a connector file and a point library; Discard of new files; a first Install whose send fails, then Discard and Remove declaration; a written file removed on the gateway; Add file's Declare during a removal; Create file with the content last written; a change during a removal; Reload after each
