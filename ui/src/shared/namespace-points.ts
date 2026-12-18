@@ -286,9 +286,33 @@ export function applyChange(point: Config, change: PointChange | undefined): Con
   return out;
 }
 
-/** The ticks and IDs that hold in another scan of the same server: those of points it still proposes. */
-export function keptIn(index: NamespaceIndex, selection: Selection): Map<string, PointChange> {
-  return new Map([...selection].filter(([key]) => proposedPoint(index, key) !== undefined));
+/**
+ * Where points of `before` are in another scan of the same server, by key in each: the point with
+ * the same address, node and field, as a structure's fields can come in another order or go. Keys
+ * of points the new scan doesn't have are left out.
+ */
+export function keptIn(before: NamespaceIndex, index: NamespaceIndex, keys: Iterable<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const key of keys) {
+    const old = proposedPoint(before, key);
+    const address = old && addressKey(old, before.file.namespaces);
+    const node = index.byId.get(nodeOfKey(key));
+    const n = address ? (node?.points?.findIndex(p => addressKey(p, index.file.namespaces) === address) ?? -1) : -1;
+    if (node && n >= 0) {
+      out.set(key, pointKey(node.id, n));
+    }
+  }
+  return out;
+}
+
+/** A map by the new keys of `moved`, without the entries whose key has none. */
+export function rekeyed<T>(map: ReadonlyMap<string, T>, moved: ReadonlyMap<string, string>): Map<string, T> {
+  const out = new Map<string, T>();
+  for (const [key, value] of map) {
+    const next = moved.get(key);
+    if (next !== undefined) out.set(next, value);
+  }
+  return out;
 }
 
 // --- namespace numbering -------------------------------------------------------------------
@@ -332,6 +356,36 @@ export function translateNodeId(id: string, from: readonly string[], to: string[
 }
 
 const ID_FIELDS = ['node_id', 'object_id', 'method_id'];
+
+/**
+ * `table` with the namespaces that the points of `keys` need and it lacks, in the order Add meets
+ * them (withScannedPoints translates the points in tree order): each row then shows the number Add
+ * writes, also a row shown before the ones above it, such as with only the IDs to change. It reads
+ * the nodes' addresses without making the points, and stops once every namespace is in.
+ */
+export function scanTable(index: NamespaceIndex, keys: Iterable<string>, table: readonly string[]): string[] {
+  const to = [...table];
+  const from = index.file.namespaces;
+  const missing = new Set(from.filter(uri => uri !== OPCUA_NS && !to.includes(uri)));
+  for (const key of keys) {
+    if (!missing.size) {
+      break;
+    }
+    const n = Number(key.slice(key.lastIndexOf('#') + 1));
+    const address = index.byId.get(nodeOfKey(key))?.points?.[n]?.['address'];
+    if (!address || typeof address !== 'object') {
+      continue;
+    }
+    for (const field of ID_FIELDS) {
+      const m = typeof address[field] === 'string' ? NS_ID.exec(address[field]) : null;
+      const uri = m ? from[Number(m[1])] : undefined;
+      if (uri !== undefined && missing.delete(uri)) {
+        to.push(uri);
+      }
+    }
+  }
+  return to;
+}
 
 /** A point with its address ids in another table's numbering. */
 export function translatePoint(point: Config, from: readonly string[], to: string[]): Config {

@@ -9,7 +9,7 @@ import type { Config } from '../generated/config-builder';
 import type { LibraryCatalog } from './libraries';
 import type { NamespaceIndex } from './namespace-file';
 import { addressKey, applyChange, pointKey, proposedPoint, translatePoint } from './namespace-points';
-import { libraryNamespaces } from './override-address';
+import { libraryTables } from './override-address';
 import type { PointKind } from './point-meta';
 import { deviceRows, libraryRows } from './points-model';
 import { suggestForPoint, withKind } from './suggest';
@@ -24,16 +24,20 @@ export interface ReadPoint {
 
 const tableOf = (value: unknown): string[] | undefined => (Array.isArray(value) ? value.map(String) : undefined);
 
-/** The points device `d` reads with: its own, in its table, and those of its libraries, each in the library's. */
+/**
+ * The points device `d` reads with: its own, in its table, and those of its libraries, each in the
+ * library's, or in the device's for a library without one (opcua-connector-spec.md, namespaces).
+ */
 export function deviceReads(config: Config, d: number, catalog: LibraryCatalog | undefined): ReadPoint[] {
   const protocol = String(config['connector']?.['protocol'] ?? '');
   const device = Array.isArray(config['device']) ? config['device'][d] : undefined;
   const own = tableOf(device?.['protocol_address']?.['namespaces']);
+  const tables = libraryTables(config, d, protocol, catalog);
   return deviceRows(config, d, catalog).map(row => {
     // An override without an address of its own reads the library's node.
     const fromLibrary = !!row.library && (row.inherited || row.own?.['address'] === undefined);
     return fromLibrary
-      ? { point: row.point, namespaces: libraryNamespaces(config, d, row.id, protocol, catalog), note: `In ${row.library}` }
+      ? { point: row.point, namespaces: tables.get(row.id) ?? own, note: `In ${row.library}` }
       : { point: row.point, namespaces: own, note: 'On the device' };
   });
 }
@@ -94,6 +98,15 @@ export function idProblems(points: readonly { key: string; id: string }[], taken
     if (reason) out.set(key, reason);
   });
   return out;
+}
+
+/**
+ * The rows the table lists: all, or with only those whose ID has to change, also the row being
+ * edited, which stays until the user leaves it, so that a keystroke that fixes its ID doesn't take
+ * the field away.
+ */
+export function listedRows<T extends { key: string }>(points: readonly T[], problems: ReadonlyMap<string, string>, onlyProblems: boolean, editing?: string): readonly T[] {
+  return onlyProblems ? points.filter(p => problems.has(p.key) || p.key === editing) : points;
 }
 
 /**

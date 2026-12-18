@@ -6,7 +6,7 @@ import type { Config } from '../../generated/config-builder';
 import type { NamespaceIndex } from '../../shared/namespace-file';
 import { serverTypeOf } from '../../shared/namespace-match';
 import { currentKey } from '../../shared/namespace-pick';
-import { nodeOfKey, proposedPoint } from '../../shared/namespace-points';
+import { keptIn, nodeOfKey, proposedPoint } from '../../shared/namespace-points';
 import { FillDrawerDirective } from '../drawers/drawer-parts';
 import { NamespaceTreeComponent } from './namespace-tree.component';
 import { ScanChoiceComponent, ScanChoiceState } from './scan-choice.component';
@@ -27,10 +27,11 @@ export class BrowseChoiceState extends ScanChoiceState {
   /** The key of the picked point. */
   readonly picked = signal<string | undefined>(undefined);
 
-  protected override opened(index: NamespaceIndex | undefined, keep: boolean): void {
+  protected override opened(index: NamespaceIndex | undefined, before: NamespaceIndex | undefined): void {
+    // The pick goes with the point at the same address in the new scan.
     const picked = this.picked();
-    if (!keep || !index || (picked && !proposedPoint(index, picked))) {
-      this.picked.set(undefined);
+    if (picked) {
+      this.picked.set(index && before ? keptIn(before, index, [picked]).get(picked) : undefined);
     }
   }
 }

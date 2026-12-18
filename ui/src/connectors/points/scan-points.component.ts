@@ -5,7 +5,7 @@ import { gettext } from '@c8y/ngx-components/gettext';
 
 import type { Config } from '../../generated/config-builder';
 import type { NamespaceIndex } from '../../shared/namespace-file';
-import { type PointChange, checkedIds, keptIn } from '../../shared/namespace-points';
+import { type PointChange, checkedIds, keptIn, rekeyed, scanTable } from '../../shared/namespace-points';
 import type { PointKind } from '../../shared/point-meta';
 import { MovedPoint, type ReadPoint, TickedPoint, idProblems, readNodes } from '../../shared/scan-points';
 import { FillDrawerDirective } from '../drawers/drawer-parts';
@@ -51,15 +51,21 @@ export class ScanPointsState extends ScanChoiceState {
     const ids = this.ids();
     return this.keys().map(({ key, id }) => new TickedPoint(index, key, id, ids.get(key), kinds.get(key)));
   });
+  /** The table Add writes with: the device's or library's, and what the ticked points need, in tree order. */
+  private readonly destination = computed(() => {
+    const index = this.index();
+    const table = this.table();
+    return index && table ? scanTable(index, this.keys().map(k => k.key), table) : undefined;
+  });
   /** The new points with their addresses as Add writes them: in the numbering of the table, if there is one. */
   readonly shown = computed<NewPoint[]>(() => {
-    const table = this.table();
+    const to = this.destination();
     const from = this.namespaces();
-    if (!table) {
+    if (!to) {
       return this.points();
     }
-    const to = [...table];
-    return this.points().map(p => new MovedPoint(p, from, to));
+    const table = [...to];
+    return this.points().map(p => new MovedPoint(p, from, table));
   });
   readonly problems = computed(() => idProblems(this.points(), this.taken()));
   readonly namespaces = computed(() => this.index()?.file.namespaces ?? []);
@@ -90,8 +96,12 @@ export class ScanPointsState extends ScanChoiceState {
     return this.points().map(p => p.point);
   }
 
-  protected override opened(index: NamespaceIndex | undefined, keep: boolean): void {
-    this.select(keep && index ? keptIn(index, this.selection()) : new Map());
+  protected override opened(index: NamespaceIndex | undefined, before: NamespaceIndex | undefined): void {
+    // The ticks, IDs and kinds go with the point at the same address in the new scan.
+    const moved = index && before ? keptIn(before, index, this.selection().keys()) : new Map<string, string>();
+    this.selection.set(rekeyed(this.selection(), moved));
+    this.ids.set(rekeyed(this.ids(), moved));
+    this.kinds.set(rekeyed(this.kinds(), moved));
   }
 }
 

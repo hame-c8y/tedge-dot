@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { parseToml } from '../generated/config-builder';
 import { LibraryCatalog } from './libraries';
 import { type NamespaceFile, type NamespaceNode, checkNamespaceFile, indexNamespace } from './namespace-file';
-import { applyChange, checkStates, checkedIds, pointKey, proposedPoint, toggleNode, translatePoint } from './namespace-points';
-import { MovedPoint, TickedPoint, deviceIds, deviceReads, idProblems, libraryIds, libraryReads, readNodes } from './scan-points';
+import { applyChange, checkStates, checkedIds, pointKey, proposedPoint, scanTable, toggleNode, translatePoint } from './namespace-points';
+import { withScannedPoints } from './points-model';
+import { MovedPoint, TickedPoint, deviceIds, deviceReads, idProblems, libraryIds, libraryReads, listedRows, readNodes } from './scan-points';
 import { suggestForPoint, withKind } from './suggest';
 
 const VECTORS = join(__dirname, '../../../doc/contract/test-vectors/namespace-file/valid');
@@ -77,6 +78,26 @@ address = { node_id = "ns=2;s=Line1.Temperature" }`);
     const config = connector(`points_from = ["pump-v2"]
 protocol_address = { endpoint = "opc.tcp://plc-7:4840" }`);
     expect([...readNodes(index, deviceReads(config, 0, catalog))]).toEqual([[TEMP, 'In pump-v2']]);
+  });
+
+  it("are found through a library without a table, in the device's", () => {
+    // The scan numbers urn:acme:line 2; the device and so its table-less library number it 1.
+    const bare = {
+      protocol: 'opcua',
+      name: 'pump-bare',
+      source: 'repository' as const,
+      config: parseToml(`[library]
+protocol = "opcua"
+
+[[point]]
+id = "temperature"
+datatype = "float64"
+address = { node_id = "ns=1;s=Line1.Temperature" }
+`),
+    };
+    const config = connector(`points_from = ["pump-bare"]
+protocol_address = { endpoint = "opc.tcp://plc-7:4840", namespaces = ["${UA}", "urn:acme:line"] }`);
+    expect([...readNodes(index, deviceReads(config, 0, new LibraryCatalog([bare])))]).toEqual([[TEMP, 'In pump-bare']]);
   });
 
   it('are found through an override, by its own address or else by the library', () => {
@@ -207,5 +228,48 @@ describe('ticked points', () => {
     const checks = checkStates(big, selection);
     expect(performance.now() - start).toBeLessThan(1500);
     expect([points.length, problems.size, checks.get('i=85')?.state]).toEqual([199_960, 0, 'all']);
+  });
+});
+
+describe('listedRows', () => {
+  const rows = [{ key: 'a' }, { key: 'b' }, { key: 'c' }];
+  const problems = new Map([['b', 'Enter an ID']]);
+
+  it('lists all, or the IDs to change and the row being edited', () => {
+    expect(listedRows(rows, problems, false)).toBe(rows);
+    expect(listedRows(rows, problems, true).map(r => r.key)).toEqual(['b']);
+    // `c` was fixed by the keystroke just typed: it stays while the user is in it.
+    expect(listedRows(rows, problems, true, 'c').map(r => r.key)).toEqual(['b', 'c']);
+  });
+});
+
+describe('the numbers new points show', () => {
+  // Speed is in urn:acme:plc-7 (ns=1 in the scan), after Line1's Temperature (urn:acme:line, ns=2).
+  const file = lineFile();
+  const speed: NamespaceNode = {
+    ...file.nodes.find(n => n.display_name === 'Temperature')!,
+    id: 'nsu=urn:acme:plc-7;s=Speed',
+    parent: 'i=85',
+    browse_name: 'Speed',
+    display_name: 'Speed',
+    points: [{ id: 'speed', name: 'Speed', datatype: 'float64', access: 'read', address: { node_id: 'ns=1;s=Speed' } }],
+  };
+  const index = indexNamespace(checkNamespaceFile({ ...file, nodes: [...file.nodes, speed] }));
+  const SPEED = pointKey(speed.id, 0);
+
+  it('are those Add writes, also for a row shown before the ones above it', () => {
+    const table = scanTable(index, [TEMP, SPEED], [UA]);
+    expect(table).toEqual([UA, 'urn:acme:line', 'urn:acme:plc-7']);
+    // Only Speed shows, as with only the IDs to change: it still gets the number of its place in the tree.
+    const shown = new MovedPoint(new TickedPoint(index, SPEED, 'speed', undefined, undefined), index.file.namespaces, [...table]);
+    expect(shown.point['address']).toEqual({ node_id: 'ns=2;s=Speed' });
+    const config = connector(`protocol_address = { endpoint = "opc.tcp://plc-7:4840", namespaces = ["${UA}"] }`);
+    const added = withScannedPoints(config, 0, [TEMP, SPEED].map(k => proposedPoint(index, k)!), index.file.namespaces);
+    expect(added['device'][0]['protocol_address']['namespaces']).toEqual(table);
+    expect(added['device'][0]['point'][1]['address']).toEqual(shown.point['address']);
+  });
+
+  it('leave the table as it is when it has every namespace', () => {
+    expect(scanTable(index, [TEMP, SPEED], index.file.namespaces)).toEqual(index.file.namespaces);
   });
 });

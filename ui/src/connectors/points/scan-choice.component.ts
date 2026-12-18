@@ -4,7 +4,7 @@ import { CoreModule, Permissions } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
-import { Latest } from '../../shared/choices';
+import { Latest, LatestLoad } from '../../shared/choices';
 import { errorText } from '../../shared/errors';
 import { type NamespaceIndex, indexNamespace } from '../../shared/namespace-file';
 import { type ScanChoice, sameEndpoint, scanChoices } from '../../shared/namespace-match';
@@ -23,8 +23,9 @@ import { UploadNamespaceComponent } from '../../namespaces/upload-namespace.comp
 @Injectable()
 export class ScanChoiceState {
   private readonly files = inject(NamespaceService);
+  private readonly loads = new Latest();
   private readonly lists = new Latest();
-  private readonly openings = new Latest();
+  private readonly openings = new LatestLoad();
   /** What the list was read for: it is read again only for other servers. */
   private listedFor?: string;
 
@@ -58,17 +59,23 @@ export class ScanChoiceState {
       return;
     }
     this.listedFor = key;
+    // Another load, such as for the endpoint typed next, takes over the list's state.
+    const latest = this.loads.next();
     this.loading.set(true);
     this.listError.set(undefined);
     try {
-      if (await this.list()) {
+      if ((await this.list()) && latest()) {
         await this.open(id ?? this.choices()[0]?.id);
       }
     } catch (e) {
-      this.listedFor = undefined; // the next try reads it again
-      this.listError.set(errorText(e));
+      if (latest()) {
+        this.listedFor = undefined; // the next try reads it again
+        this.listError.set(errorText(e));
+      }
     } finally {
-      this.loading.set(false);
+      if (latest()) {
+        this.loading.set(false);
+      }
     }
   }
 
@@ -87,13 +94,20 @@ export class ScanChoiceState {
     return true;
   }
 
-  /** Opens a file in place of the last one. Of the same server, the ticks of nodes it still has stay. */
+  /**
+   * Opens a file in place of the last one. Of the same server, the ticks of nodes it still has stay.
+   * The same file asked for again while it opens, such as a new scan the dialog offers while it opens
+   * by itself, joins that opening, which knows what the file was opened for.
+   */
   async open(id: string | undefined): Promise<void> {
     if (!id || (id === this.fileId() && this.index())) {
       this.again = false;
       return;
     }
-    const latest = this.openings.next();
+    return this.openings.start(id, latest => this.readFile(id, latest));
+  }
+
+  private async readFile(id: string, latest: () => boolean): Promise<void> {
     const before = this.index();
     this.fileId.set(id);
     this.index.set(undefined);
@@ -101,12 +115,13 @@ export class ScanChoiceState {
     try {
       const index = indexNamespace(await this.files.read(id));
       if (latest()) {
-        this.opened(index, !!before && sameEndpoint(before.file.server.endpoint, index.file.server.endpoint) && this.again);
+        const same = !!before && sameEndpoint(before.file.server.endpoint, index.file.server.endpoint) && this.again;
+        this.opened(index, same ? before : undefined);
         this.index.set(index);
       }
     } catch (e) {
       if (latest()) {
-        this.opened(undefined, false);
+        this.opened(undefined, undefined);
         this.fileError.set(errorText(e));
       }
     } finally {
@@ -138,8 +153,8 @@ export class ScanChoiceState {
     }
   }
 
-  /** A file opened: `keep` when it is a new scan of the open file's server. */
-  protected opened(_index: NamespaceIndex | undefined, _keep: boolean): void {}
+  /** A file opened, with the one before when it is a new scan of that file's server: what was ticked there stays. */
+  protected opened(_index: NamespaceIndex | undefined, _before: NamespaceIndex | undefined): void {}
 }
 
 /**

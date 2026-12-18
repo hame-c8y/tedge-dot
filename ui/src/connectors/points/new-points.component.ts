@@ -8,6 +8,7 @@ import { type ParsedList, listTemplate } from '../../shared/point-list';
 import { type PointKind, VALUE_NEEDED, alarmNeedsValue, kindsOf } from '../../shared/point-meta';
 import { newPointSub } from '../../shared/point-views';
 import { pointAddress } from '../../shared/points-model';
+import { listedRows } from '../../shared/scan-points';
 import { kindChoices } from '../../shared/suggest';
 import { saveCsv } from './save-csv';
 
@@ -88,7 +89,7 @@ let nextTableId = 0;
       <tbody>
         @for (p of shown(); track p.key) {
           @let problem = problems().get(p.key);
-          <tr>
+          <tr (focusin)="editing.set(p.key)" (focusout)="leaveRow($event, p.key)">
             <td>
               @if (fromScan()) {
                 <div class="form-group m-b-0" [class.has-error]="!!problem">
@@ -167,7 +168,9 @@ export class NewPointsComponent {
   readonly tableId = `tdot-new-points-${nextTableId++}`;
   readonly limit = signal(PAGE);
   readonly onlyProblems = signal(false);
-  readonly listed = computed(() => (this.onlyProblems() ? this.points().filter(p => this.problems().has(p.key)) : this.points()));
+  /** The row the focus is in: with only the IDs to change, it stays while its ID is fixed. */
+  readonly editing = signal<string | undefined>(undefined);
+  readonly listed = computed(() => listedRows(this.points(), this.problems(), this.onlyProblems(), this.editing()));
   readonly shown = computed(() => this.listed().slice(0, this.limit()));
 
   readonly kindLabel = KIND_LABEL;
@@ -214,6 +217,15 @@ export class NewPointsComponent {
       },
       { injector: this.injector }
     );
+  }
+
+  /** The focus left a row: unless it went to another field of the row, the row no longer counts as edited. */
+  leaveRow(event: FocusEvent, key: string): void {
+    const next = event.relatedTarget;
+    const row = event.currentTarget as HTMLElement;
+    if (!(next instanceof Node && row.contains(next)) && this.editing() === key) {
+      this.editing.set(undefined);
+    }
   }
 
   /** What a row's fields are named after: the point's name, or its proposed ID. */

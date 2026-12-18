@@ -13,6 +13,7 @@ import {
   clashingIds,
   inServerObject,
   keptIn,
+  rekeyed,
   newLibraryText,
   pointKey,
   pointKeysTaken,
@@ -125,7 +126,21 @@ describe('selecting points', () => {
     const file = lineFile();
     const again = indexNamespace(checkNamespaceFile({ ...file, nodes: file.nodes.filter(n => n.display_name !== 'Temperature') }));
     const selection = new Map([[TEMP, {}], [CURRENT, { id: 'motor_current' }]]);
-    expect([...keptIn(again, selection)]).toEqual([[CURRENT, { id: 'motor_current' }]]);
+    const moved = keptIn(index, again, selection.keys());
+    expect([...moved]).toEqual([[CURRENT, CURRENT]]);
+    expect([...rekeyed(selection, moved)]).toEqual([[CURRENT, { id: 'motor_current' }]]);
+  });
+
+  it("follows a structure's field to its new place, and drops one that went", () => {
+    // Motor was [Current, Voltage]; the new scan has only Voltage, now first.
+    const file = lineFile();
+    const nodes = file.nodes.map(n => (n.display_name === 'Motor' ? { ...n, points: n.points!.slice(1) } : n));
+    const again = indexNamespace(checkNamespaceFile({ ...file, nodes }));
+    const moved = keptIn(index, again, [CURRENT, VOLTAGE]);
+    expect([...moved]).toEqual([[VOLTAGE, CURRENT]]);
+    const ids = new Map([[CURRENT, 'motor_current'], [VOLTAGE, 'motor_voltage']]);
+    expect([...rekeyed(ids, moved)]).toEqual([[CURRENT, 'motor_voltage']]);
+    expect(proposedPoint(again, CURRENT)?.['address']).toEqual(proposedPoint(index, VOLTAGE)?.['address']);
   });
 });
 

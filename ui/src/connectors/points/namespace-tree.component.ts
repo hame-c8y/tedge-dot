@@ -104,7 +104,7 @@ function placed(rows: readonly PickRow[]): TreeItem[] {
       </div>
       @if (mode() === 'check') {
         <label class="c8y-checkbox m-0 text-nowrap">
-          <input type="checkbox" [checked]="withPoints()" (change)="withPoints.set(!withPoints()); cursorKey.set(undefined)" />
+          <input type="checkbox" [checked]="withPoints()" (change)="withPoints.set(!withPoints()); toFirstRow()" />
           <span></span>
           <span>{{ 'With points only' | translate }}</span>
         </label>
@@ -121,7 +121,7 @@ function placed(rows: readonly PickRow[]): TreeItem[] {
       tabindex="0"
       [attr.aria-label]="'Nodes' | translate"
       [attr.aria-multiselectable]="mode() === 'check' ? true : null"
-      [attr.aria-activedescendant]="focused() && current() ? rowId(cursor()) : null"
+      [attr.aria-activedescendant]="focused() && current() && cursorRendered() ? rowId(cursor()) : null"
       (focus)="focused.set(true)"
       (blur)="focused.set(false)"
       (keydown)="onKey($event)"
@@ -246,6 +246,10 @@ export class NamespaceTreeComponent {
     return Math.min(key === undefined ? 0 : (this.rowAt().get(key) ?? 0), Math.max(0, this.rows().length - 1));
   });
   readonly current = computed<TreeItem | undefined>(() => this.rows()[this.cursor()]);
+  /** The rows the viewport draws: the wheel can scroll the current one out of them. */
+  private readonly rendered = signal({ start: 0, end: 0 });
+  /** Whether the current row is drawn, so that aria-activedescendant names an element there is. */
+  readonly cursorRendered = computed(() => this.cursor() >= this.rendered().start && this.cursor() < this.rendered().end);
   /** Check mode: every node's checkbox, computed once per change of the ticks. */
   private readonly checks = computed<NodeChecks>(() => (this.mode() === 'check' ? checkStates(this.index(), this.selection(), this.read()) : new Map<string, NodeCheck>()));
 
@@ -270,6 +274,13 @@ export class NamespaceTreeComponent {
       const observer = new ResizeObserver(() => viewport.checkViewportSize());
       observer.observe(viewport.elementRef.nativeElement);
       onCleanup(() => observer.disconnect());
+    });
+    effect(onCleanup => {
+      const viewport = this.viewport();
+      if (viewport) {
+        const drawn = viewport.renderedRangeStream.subscribe(range => this.rendered.set(range));
+        onCleanup(() => drawn.unsubscribe());
+      }
     });
     // A search that hides what is picked: Use node would take one nobody sees.
     effect(() => {
@@ -356,7 +367,13 @@ export class NamespaceTreeComponent {
 
   search(term: string): void {
     this.term.set(term);
+    this.toFirstRow();
+  }
+
+  /** Other rows, after a search or With points only: the first one is current, and in view. */
+  toFirstRow(): void {
     this.cursorKey.set(undefined);
+    this.viewport()?.scrollToOffset(0);
   }
 
   setCursor(i: number): void {
@@ -391,6 +408,10 @@ export class NamespaceTreeComponent {
     const row = rows[i];
     if (!row) {
       return;
+    }
+    // The wheel can have scrolled the current row away: a key that acts on it brings it back first.
+    if ([' ', 'Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      this.show(i);
     }
     switch (event.key) {
       case 'ArrowDown':

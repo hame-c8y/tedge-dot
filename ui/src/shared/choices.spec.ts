@@ -1,4 +1,4 @@
-import { Latest, stillListed } from './choices';
+import { Latest, LatestLoad, stillListed } from './choices';
 
 describe('Latest', () => {
   it("keeps the later choice's answer, whichever comes first", async () => {
@@ -28,6 +28,68 @@ describe('Latest', () => {
     expect(file()).toBe(true);
     files.next();
     expect(file()).toBe(false);
+  });
+});
+
+describe('LatestLoad', () => {
+  /** A load whose answer comes when `finish` is called; it records whether it was the latest then. */
+  function loader() {
+    const results: boolean[] = [];
+    let finish = () => {};
+    const load = (latest: () => boolean) =>
+      new Promise<void>(resolve => {
+        finish = () => {
+          results.push(latest());
+          resolve();
+        };
+      });
+    return { results, load, finish: () => finish() };
+  }
+
+  it('joins a load of the same key that is still running', async () => {
+    const loads = new LatestLoad();
+    const first = loader();
+    const second = loader();
+    const a = loads.start('file-1', first.load);
+    const b = loads.start('file-1', second.load);
+    expect(b).toBe(a);
+    first.finish();
+    await a;
+    expect(first.results).toEqual([true]);
+    expect(second.results).toEqual([]);
+  });
+
+  it('starts again once the load is done, and lets another key supersede it', async () => {
+    const loads = new LatestLoad();
+    const first = loader();
+    const a = loads.start('file-1', first.load);
+    first.finish();
+    await a;
+    const again = loader();
+    const b = loads.start('file-1', again.load);
+    expect(b).not.toBe(a);
+    const other = loader();
+    const c = loads.start('file-2', other.load);
+    again.finish();
+    other.finish();
+    await Promise.all([b, c]);
+    expect([again.results, other.results]).toEqual([[false], [true]]);
+  });
+
+  it('does not join a load that a later choice superseded', async () => {
+    const loads = new LatestLoad();
+    const first = loader();
+    const a = loads.start('file-1', first.load);
+    const other = loader();
+    loads.start('file-2', other.load);
+    const back = loader();
+    const b = loads.start('file-1', back.load);
+    expect(b).not.toBe(a);
+    first.finish();
+    other.finish();
+    back.finish();
+    await b;
+    expect([first.results, other.results, back.results]).toEqual([[false], [false], [true]]);
   });
 });
 
