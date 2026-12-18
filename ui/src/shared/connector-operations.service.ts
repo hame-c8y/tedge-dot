@@ -24,7 +24,7 @@ import {
   newestByType,
 } from './naming';
 import { gatewaysQuery, groupsQuery, libraryEntriesQuery, managedEntriesQuery } from './queries';
-import { type RegistrationSteps, registerFiles } from './register-flow';
+import { type RegistrationSteps, registerFiles, removeDeclaration } from './register-flow';
 import { sendThroughUpload } from './uploads';
 import { waitForOperation } from './wait';
 
@@ -74,6 +74,24 @@ export class ConnectorOperationsService {
     confirm: ConfirmRegistration,
     progress: Progress
   ): Promise<IManagedObject> {
+    const { steps, current } = this.registrationSteps(device);
+    await registerFiles(steps, files, { confirm, progress });
+    return current();
+  }
+
+  /**
+   * Removes the declaration of `file`, which the gateway has no file for, from its
+   * tedge-configuration-plugin.toml, and waits until the gateway no longer supports its type (see
+   * register-flow.ts). Deletes no file. Resolves with the updated device.
+   */
+  async unregister(device: IManagedObject, file: ManagedFile, confirm: ConfirmRegistration, progress: Progress): Promise<IManagedObject> {
+    const { steps, current } = this.registrationSteps(device);
+    await removeDeclaration(steps, file, { confirm, progress });
+    return current();
+  }
+
+  /** The platform calls that edit `device`'s list of managed files, and the device as last read. */
+  private registrationSteps(device: IManagedObject): { steps: RegistrationSteps; current: () => IManagedObject } {
     let current = device;
     const steps: RegistrationSteps = {
       missingTypes: async types => {
@@ -88,8 +106,7 @@ export class ConnectorOperationsService {
       latestSnapshot: () => this.latestListSnapshot(device),
       sendList: text => this.sendRegistrationList(device, text),
     };
-    await registerFiles(steps, files, { confirm, progress });
-    return current;
+    return { steps, current: () => current };
   }
 
   /** The text of a repository entry's file. */

@@ -1,10 +1,11 @@
 /**
- * The order of steps that registers files (connector files and point libraries) on a gateway,
- * without Angular or the platform's services, so it is unit-tested with fakes.
+ * The order of steps that registers files (connector files and point libraries) on a gateway, and
+ * that removes the declaration of one the gateway has no file for, without Angular or the
+ * platform's services, so it is unit-tested with fakes.
  * ConnectorOperationsService provides the real steps.
  */
 import { type ManagedFile } from './naming';
-import { planRegistration } from './registration';
+import { planRegistration, planRemoval } from './registration';
 import { type WaitOptions, waitFor } from './wait';
 
 /** The platform calls the flow needs, for one gateway. */
@@ -50,17 +51,7 @@ export async function registerFiles(
   if (!missing.length) {
     return 'offered';
   }
-  options.progress('Getting the list of managed files from the gateway');
-  const before = await steps.latestSnapshotId();
-  await steps.requestSnapshot();
-  const snapshot = await waitFor(
-    async () => {
-      const latest = await steps.latestSnapshot();
-      return latest && latest.id !== before ? latest : undefined;
-    },
-    'the snapshot of the list of managed files',
-    options.snapshotWait ?? { timeoutMs: 60 * 1000 }
-  );
+  const snapshot = await freshList(steps, options);
 
   const plan = planRegistration(
     snapshot.text,
@@ -84,4 +75,55 @@ export async function registerFiles(
     options.typeWait ?? { timeoutMs: 2 * 60 * 1000 }
   );
   return 'registered';
+}
+
+/**
+ * Removes the declaration of `file`, a file the gateway has no file for: a fresh snapshot of the
+ * list, the removal of its one entry (see planRemoval), the user's confirmation, the shorter list,
+ * then waiting until the gateway no longer supports the type. Sends nothing when the gateway doesn't
+ * support the type, or when the user cancels; refuses when the entry isn't this plugin's kind.
+ */
+export async function removeDeclaration(
+  steps: RegistrationSteps,
+  file: ManagedFile,
+  options: RegistrationOptions
+): Promise<'absent' | 'removed'> {
+  if ((await steps.missingTypes([file.type])).length) {
+    return 'absent';
+  }
+  const snapshot = await freshList(steps, options);
+  const plan = planRemoval(snapshot.text, file);
+  if (plan.kind === 'conflict') {
+    throw new Error(plan.message);
+  }
+  if (plan.kind === 'absent') {
+    throw new Error(`The gateway's tedge-configuration-plugin.toml has no entry of the type "${file.type}".`);
+  }
+  if (!(await options.confirm(plan.block))) {
+    throw new RegistrationCancelled();
+  }
+  options.progress('Sending the list without the entry to the gateway');
+  await steps.sendList(plan.text);
+  options.progress(`Waiting for the gateway to stop supporting ${file.type}`);
+  await waitFor(
+    async () => ((await steps.missingTypes([file.type])).length ? true : undefined),
+    `the gateway to stop supporting ${file.type}`,
+    options.typeWait ?? { timeoutMs: 2 * 60 * 1000 }
+  );
+  return 'removed';
+}
+
+/** A snapshot of the list of managed files, newer than the last one there was. */
+async function freshList(steps: RegistrationSteps, options: RegistrationOptions): Promise<{ id: string; text: string }> {
+  options.progress('Getting the list of managed files from the gateway');
+  const before = await steps.latestSnapshotId();
+  await steps.requestSnapshot();
+  return waitFor(
+    async () => {
+      const latest = await steps.latestSnapshot();
+      return latest && latest.id !== before ? latest : undefined;
+    },
+    'the snapshot of the list of managed files',
+    options.snapshotWait ?? { timeoutMs: 60 * 1000 }
+  );
 }

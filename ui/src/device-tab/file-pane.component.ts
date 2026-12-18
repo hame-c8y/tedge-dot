@@ -285,7 +285,13 @@ const SLOW_AFTER = 15_000;
         } @else if (f.status.kind === 'missing') {
           <c8y-ui-empty-state [icon]="'file-text'" [title]="'Not on gateway' | translate" [subtitle]="'Declared, but no file at this path' | translate" [horizontal]="true">
             <p class="m-b-0"><code style="word-break: break-all">{{ f.file.path }}</code></p>
-            <button type="button" class="btn btn-primary m-t-8" (click)="startFile()">{{ 'Create file' | translate }}</button>
+            <div class="d-flex flex-wrap gap-8 m-t-8">
+              <button type="button" class="btn btn-primary" [disabled]="!!removal()" (click)="startFile()">{{ 'Create file' | translate }}</button>
+              <button type="button" class="btn btn-default" [class.btn-pending]="!!removal()" [disabled]="!canRemoveDeclaration()" (click)="removeDeclaration()">
+                {{ 'Remove declaration' | translate }}
+              </button>
+            </div>
+            <p class="small text-muted m-t-8 m-b-0" role="status">{{ removal()?.step ?? '' | translate }}</p>
           </c8y-ui-empty-state>
         } @else {
           <c8y-ui-empty-state [icon]="'file-text'" [title]="emptyTitle() | translate" [horizontal]="true"></c8y-ui-empty-state>
@@ -342,6 +348,8 @@ const SLOW_AFTER = 15_000;
       <div class="m-l-auto d-flex flex-wrap a-i-center j-c-end gap-8">
         @if (otherInstall(); as other) {
           <span class="text-muted small">{{ 'Installing' | translate }} {{ other }}.toml</span>
+        } @else if (otherRemoval(); as other) {
+          <span class="text-muted small">{{ 'Removing the declaration of' | translate }} {{ other }}.toml</span>
         } @else if (problemsText(); as problems) {
           <button type="button" class="btn btn-link btn-sm p-0 text-danger" (click)="showProblems()">
             <i c8yIcon="exclamation-circle"></i> {{ problems }}
@@ -550,6 +558,18 @@ export class FilePaneComponent {
     const type = this.files.installing();
     return type && type !== this.file().file.type ? fileOfType(type)?.name : undefined;
   });
+  /** The name of another file whose declaration is being removed: it edits the list an install may declare in. */
+  readonly otherRemoval = computed(() => {
+    const type = this.files.removing();
+    return type && type !== this.file().file.type ? fileOfType(type)?.name : undefined;
+  });
+  /** This file's Remove declaration, with its step, while it runs. */
+  readonly removal = computed(() => {
+    const removal = this.files.removal();
+    return removal?.type === this.file().file.type ? removal : undefined;
+  });
+  /** Remove declaration edits the gateway's list: not while an install or another removal does. */
+  readonly canRemoveDeclaration = computed(() => this.file().status.kind === 'missing' && !this.files.installing() && !this.files.removing());
   /** The type whose snapshot request is being created; then the file's status says Reading. */
   readonly requested = signal<string | undefined>(undefined);
   /** The gateway's content can't be loaded, such as a sent file whose binary is gone. */
@@ -563,7 +583,7 @@ export class FilePaneComponent {
     if (kind === 'reading' || this.requested() === this.file().file.type) {
       return gettext('Reading');
     }
-    return kind === 'unknown' || this.unreadable() ? gettext('Not read') : gettext('Loading');
+    return kind === 'unknown' || this.unreadable() || !this.file().source ? gettext('Not read') : gettext('Loading');
   });
   /** The gateway's reason when the newest operation of the file is a read that failed. */
   readonly readFailed = computed(() => readFailure(this.files.operations(), this.file().file.type));
@@ -658,6 +678,7 @@ export class FilePaneComponent {
     const f = this.file();
     return (
       !this.files.installing() &&
+      !this.files.removing() &&
       !!f.draft &&
       f.status.kind !== 'installing' &&
       !this.checks().syntax &&
@@ -804,6 +825,8 @@ export class FilePaneComponent {
       return;
     }
     const wasNew = !!this.files.draft(f.file.type)?.isNew && f.status.kind === 'new';
+    // Declared, but nothing of it known from the gateway, such as after a first install that failed.
+    const unread = !wasNew && !f.source && !['missing', 'reading', 'installing'].includes(f.status.kind);
     // The steps of an install that has ended belong to the discarded change. One that waits for the gateway still runs.
     if (this.result() && this.result()?.kind !== 'pending') {
       this.closeSteps();
@@ -812,6 +835,9 @@ export class FilePaneComponent {
     this.text.set(this.gatewayText() ?? '');
     if (wasNew) {
       this.removed.emit();
+    } else if (unread) {
+      // The gateway says whether the file is there; if not, the pane offers Create file and Remove declaration.
+      this.read(f.file, () => undefined);
     }
   }
 
@@ -1001,6 +1027,37 @@ export class FilePaneComponent {
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });
+  }
+
+  /**
+   * Not on the gateway: take its entry out of tedge-configuration-plugin.toml, after the user saw
+   * it. No file is deleted, as there is none; the file leaves the list.
+   */
+  async removeDeclaration(): Promise<void> {
+    const f = this.file();
+    const confirm = (block: string) =>
+      new Promise<boolean>(resolve => {
+        const ref = this.bsModal.show(ConfirmInstallComponent, {
+          initialState: {
+            action: 'Remove',
+            title: 'Remove the declaration of',
+            icon: 'minus-circle',
+            blockLabel: 'Removed from tedge-configuration-plugin.toml',
+            note: 'No file is deleted.',
+            fileName: `${f.file.name}.toml`,
+            question: { block, warnings: [], measurementChanges: [] },
+            answer: resolve,
+          },
+          class: 'modal-lg',
+          ignoreBackdropClick: true,
+        });
+        ref.onHidden?.subscribe(() => resolve(false));
+      });
+    try {
+      await this.files.removeDeclaration(f.file, confirm);
+    } catch (e) {
+      this.alert.addServerFailure(e);
+    }
   }
 
   /** Points from a namespace scan: the picker comes back here with them as a change. */

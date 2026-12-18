@@ -1,5 +1,5 @@
 import { connectorFile, libraryFile } from './naming';
-import { RegistrationCancelled, type RegistrationSteps, registerFiles } from './register-flow';
+import { RegistrationCancelled, type RegistrationSteps, registerFiles, removeDeclaration } from './register-flow';
 import { registrationBlock } from './registration';
 
 const LINE3 = connectorFile('line-3');
@@ -26,9 +26,15 @@ function fakeGateway(list: string, offered: string[] = []) {
     latestSnapshot: async () => (snapshots ? { id: `s${snapshots}`, text: current } : undefined),
     sendList: async text => {
       calls.push('sendList');
+      const typesIn = (list: string) => [...list.matchAll(/type = '([^']+)'/g)].map(m => m[1]);
+      for (const type of typesIn(current)) {
+        if (!typesIn(text).includes(type)) {
+          offers.delete(type);
+        }
+      }
       current = text;
-      for (const m of text.matchAll(/type = '([^']+)'/g)) {
-        offers.add(m[1]);
+      for (const type of typesIn(text)) {
+        offers.add(type);
       }
     },
   };
@@ -127,3 +133,61 @@ describe('registerFiles', () => {
   });
 });
 
+
+describe('removeDeclaration', () => {
+  const declared = LIST + '\n' + registrationBlock(ACME);
+
+  it('removes the entry after confirmation and waits until the gateway drops the type', async () => {
+    const gw = fakeGateway(declared, [ACME.type]);
+    const confirmed: string[] = [];
+    const progress: string[] = [];
+    const result = await removeDeclaration(gw.steps, ACME, {
+      confirm: async block => (confirmed.push(block), true),
+      progress: step => progress.push(step),
+      snapshotWait: quick,
+      typeWait: quick,
+    });
+    expect(result).toBe('removed');
+    expect(confirmed).toEqual([registrationBlock(ACME).trimEnd()]);
+    expect(gw.list()).toBe(LIST);
+    expect(gw.calls).toEqual(['missingTypes', 'requestSnapshot', 'sendList', 'missingTypes']);
+    expect(progress).toEqual([
+      'Getting the list of managed files from the gateway',
+      'Sending the list without the entry to the gateway',
+      `Waiting for the gateway to stop supporting ${ACME.type}`,
+    ]);
+  });
+
+  it('does nothing when the gateway no longer supports the type', async () => {
+    const gw = fakeGateway(LIST);
+    const result = await removeDeclaration(gw.steps, ACME, { confirm: async () => true, progress: () => undefined });
+    expect(result).toBe('absent');
+    expect(gw.calls).toEqual(['missingTypes']);
+  });
+
+  it('sends nothing when the user cancels', async () => {
+    const gw = fakeGateway(declared, [ACME.type]);
+    await expect(
+      removeDeclaration(gw.steps, ACME, { confirm: async () => false, progress: () => undefined, snapshotWait: quick })
+    ).rejects.toBeInstanceOf(RegistrationCancelled);
+    expect(gw.calls).not.toContain('sendList');
+    expect(gw.list()).toBe(declared);
+  });
+
+  it('sends nothing when the list has no entry of the type the gateway supports', async () => {
+    const gw = fakeGateway(LIST, [ACME.type]);
+    await expect(
+      removeDeclaration(gw.steps, ACME, { confirm: async () => true, progress: () => undefined, snapshotWait: quick })
+    ).rejects.toThrow(`has no entry of the type "${ACME.type}"`);
+    expect(gw.calls).not.toContain('sendList');
+  });
+
+  it('sends nothing when the type is declared for another path', async () => {
+    const other = LIST + `\n[[files]]\npath = '/opt/acme.toml'\ntype = '${ACME.type}'\n`;
+    const gw = fakeGateway(other, [ACME.type]);
+    await expect(
+      removeDeclaration(gw.steps, ACME, { confirm: async () => true, progress: () => undefined, snapshotWait: quick })
+    ).rejects.toThrow('/opt/acme.toml');
+    expect(gw.calls).not.toContain('sendList');
+  });
+});
