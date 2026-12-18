@@ -15,8 +15,8 @@ import { AppStateService, OperationRealtimeService } from '@c8y/ngx-components';
 import { RepositoryService } from '@c8y/ngx-components/repository/shared';
 
 import { type Config, parseToml } from '../generated/config-builder';
-import { ConnectorOperationsService, type Progress } from '../shared/connector-operations.service';
-import { type Draft, DraftStore } from '../shared/drafts';
+import { type ConfirmRegistration, ConnectorOperationsService, type Progress, RegistrationCancelled } from '../shared/connector-operations.service';
+import { type Draft, DraftStore, draftAfterRemoval } from '../shared/drafts';
 import type { OtherFile } from '../shared/gateway-checks';
 import {
   type ConfigOp,
@@ -95,6 +95,10 @@ export class GatewayFilesService {
   readonly installs = signal<ReadonlyMap<string, InstallRun>>(new Map());
   /** The type whose install runs: the tab installs one file at a time, as declaring edits one list. */
   readonly installing = computed(() => [...this.installs()].find(([, run]) => run.running)?.[0]);
+  /** The declaration being removed, with its step: it edits the list, so no install runs meanwhile. */
+  readonly removal = signal<{ type: string; step: string } | undefined>(undefined);
+  /** The type whose declaration is being removed. */
+  readonly removing = computed(() => this.removal()?.type);
   /** The repository's and the packaged libraries. */
   private readonly baseCatalog = signal<LibraryCatalog | undefined>(undefined);
   readonly loaded = signal(false);
@@ -381,6 +385,35 @@ export class GatewayFilesService {
       requestSnapshot: file => this.requestSnapshot(file),
       cleanUp: file => this.cleanUp(file.type),
     };
+  }
+
+  /**
+   * Removes the declaration of `file`, a file the gateway has no file for, after `confirm` (see
+   * register-flow.ts). The file leaves the list with whatever the tab kept of it, unless a change
+   * was made while the removal ran: that stays, as a new file. Resolves with false when the user
+   * cancelled.
+   */
+  async removeDeclaration(file: ManagedFile, confirm: ConfirmRegistration): Promise<boolean> {
+    this.removal.set({ type: file.type, step: '' });
+    try {
+      const device = await this.ops.unregister(this.device(), file, confirm, step => this.removal.set({ type: file.type, step }));
+      this.device.set(device);
+      const kept = draftAfterRemoval(this.draft(file.type));
+      if (kept) {
+        this.saveDraft(file.type, kept);
+      } else {
+        this.dropDraft(file.type);
+      }
+      this.updateInstall(file.type, undefined);
+      return true;
+    } catch (e) {
+      if (e instanceof RegistrationCancelled) {
+        return false;
+      }
+      throw e;
+    } finally {
+      this.removal.set(undefined);
+    }
   }
 
   /** Deletes the uploads the sends of `type` no longer need (see uploads.ts). */

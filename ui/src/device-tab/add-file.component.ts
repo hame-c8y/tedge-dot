@@ -7,6 +7,7 @@ import { BsModalRef, BsModalService } from 'ngx-bootstrap/modal';
 import { PROTOCOL_IDS, emitToml, newConfig, protocolInfo, type ProtocolId } from '../generated/config-builder';
 import { Latest, stillListed } from '../shared/choices';
 import { ConnectorOperationsService, RegistrationCancelled } from '../shared/connector-operations.service';
+import { alertFailure } from '../shared/errors';
 import { newLibrary } from '../shared/form-model';
 import { type FileKind, type ManagedFile, fileOfType, managedFile } from '../shared/naming';
 import type { EntryScope } from '../shared/queries';
@@ -379,7 +380,7 @@ export class AddFileComponent {
       this.onCreated(content.text, content.source, file);
       this.ref.hide();
     } catch (e) {
-      this.alert.addServerFailure(e);
+      alertFailure(this.alert, e);
     } finally {
       this.busy.set(false);
     }

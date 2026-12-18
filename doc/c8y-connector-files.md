@@ -585,7 +585,10 @@ shows its status:
 - **Reading** or **Installing** while a snapshot request or an install runs.
 - **Install failed** after a failed send, until the next one.
 - **Not on gateway**: the file is declared, but the gateway has no file at its path. The pane shows
-  the path and offers **Create file**.
+  the path and offers **Create file** and **Remove declaration**. Content the tab has from an
+  earlier send or snapshot stays below them: change it and *Install* to create the file again. A
+  change made while the declaration is being removed stays, as a new file, also when the removal
+  fails while waiting for the gateway.
 - **Not read**: Cumulocity has no content for the file yet. Selecting it reads it.
 - **1 change**, **2 changes** and so on: unsent changes in this browser.
 
@@ -677,13 +680,19 @@ gateway already manages. Start from:
   Nothing is requested from that gateway.
 - a **file already on the gateway**, such as a packaged `modbus.toml`. The file is declared and
   read. Its content stays as it is. If the gateway has no such file, the tab shows it as **Not on
-  gateway**.
+  gateway**, and **Remove declaration** takes the declaration back.
 
 *Create* adds the file to the list as a change, marked **New**, and *Install* declares and sends
 it. A new connector file's service name follows its name, `tedge-dot-<name>`, also when a copied
 file used `tedge-dot-<its file name>`. For a file that is declared but **Not on
 gateway**, **Create file** in the pane has the same starts, with its name fixed, and asks for the
-protocol of a connector file.
+protocol of a connector file. **Remove declaration** takes its entry out of the gateway's list of
+managed files, and the file leaves the list ([Removing a
+declaration](#removing-a-declaration)). It deletes no file on the gateway.
+
+When a first install declared a new file and then failed to send it, **Discard** drops the change
+and reads the file from the gateway. If it isn't there, the file shows as **Not on gateway**, and
+you can remove its declaration.
 
 ### Checks against the gateway
 
@@ -736,10 +745,26 @@ the plugin:
    first library of that protocol arrives (thin-edge.io 2.1). Every file the send needs is in one
    entry list and one confirmation.
 
-4. sends the extended list back, leaving everything else in it unchanged byte for byte, and
-   removes the temporary upload once the send succeeded or failed;
+4. stops, sending nothing, if a newer snapshot of the list was taken since step 1, such as for a
+   change from another browser, and otherwise sends the extended list back, leaving everything else
+   in it unchanged byte for byte, and removes the temporary upload once the send succeeded or
+   failed;
 5. waits until the gateway supports every new type. Then the tab's install, or a send from the OT
    connectors page or the editor, sends the libraries and the file.
+
+### Removing a declaration
+
+**Remove declaration**, for a file that is **Not on gateway**, works the other way round: it
+requests a snapshot of the list, shows the entry it will take out, and after your confirmation
+sends the list back without it, then waits until the gateway no longer supports the type. It takes
+out the entry, the plugin's comment above it and one blank line, and leaves the rest of the list
+unchanged byte for byte. It stops, sending nothing, if the type is declared for another path or more
+than once, or if the list is written in a way it can't take the entry out of cleanly, such as an
+inline array; change such a list by hand. No file on the gateway is deleted. In one browser tab,
+declarations and removals of a gateway run one at a time: one that starts while another runs waits
+for it. Across browsers, both stop as in step 4 when the list was read again. If the gateway still
+supports the type when the wait ends, the tab says so; **Remove declaration** again later waits for
+the gateway without sending anything.
 
 ## Moving from a file declared by hand
 

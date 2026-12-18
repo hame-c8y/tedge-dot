@@ -17,9 +17,10 @@ import { type VersionChanges, installedOf, versionChanges } from '../shared/file
 import { type FileCheckOptions, checkFile } from '../shared/file-checks';
 import { declaresConnectionAlarm } from '../shared/connection-alarm';
 import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash, versionWarnings } from '../shared/gateway-checks';
-import type { GatewayFile } from '../shared/gateway-files';
+import { type GatewayFile, draftIsInstalled, readsOnDiscard } from '../shared/gateway-files';
 import { type Confirmation, type InstallResult, type Step, followPending, install } from '../shared/install-flow';
 import { measurementChanges } from '../shared/measurement-changes';
+import { alertFailure } from '../shared/errors';
 import { readFailure } from '../shared/missing-file';
 import { fileOfType } from '../shared/naming';
 import { PickerContextService } from '../shared/picker-context.service';
@@ -189,6 +190,27 @@ const SLOW_AFTER = 15_000;
           <div class="alert alert-warning" role="status">{{ 'Read failed' | translate }}{{ readFailed() ? ': ' + readFailed() : '' }}</div>
         }
 
+        @if (f.status.kind === 'missing' && (!f.draft || removal())) {
+          <!-- Also above content from an earlier send or snapshot: a change to it and Install create the file again.
+               While its removal runs, it stays with the steps, also over a change made meanwhile. -->
+          <c8y-ui-empty-state
+            class="flex-no-shrink"
+            [class.m-b-16]="editable()"
+            [icon]="'file-text'"
+            [title]="'Not on gateway' | translate"
+            [subtitle]="'Declared, but no file at this path' | translate"
+            [horizontal]="true"
+          >
+            <p class="m-b-0"><code style="word-break: break-all">{{ f.file.path }}</code></p>
+            <div class="d-flex flex-wrap gap-8 m-t-8">
+              <button type="button" class="btn btn-primary" [disabled]="!!removal()" (click)="startFile()">{{ 'Create file' | translate }}</button>
+              <button type="button" class="btn btn-default" [class.btn-pending]="!!removal()" [disabled]="!canRemoveDeclaration()" (click)="removeDeclaration()">
+                {{ 'Remove declaration' | translate }}
+              </button>
+            </div>
+            <p class="small text-muted m-t-8 m-b-0" role="status">{{ removal()?.step ?? '' | translate }}</p>
+          </c8y-ui-empty-state>
+        }
         @if (editable()) {
           @switch (view()) {
             @case ('changes') {
@@ -282,12 +304,7 @@ const SLOW_AFTER = 15_000;
               />
             }
           }
-        } @else if (f.status.kind === 'missing') {
-          <c8y-ui-empty-state [icon]="'file-text'" [title]="'Not on gateway' | translate" [subtitle]="'Declared, but no file at this path' | translate" [horizontal]="true">
-            <p class="m-b-0"><code style="word-break: break-all">{{ f.file.path }}</code></p>
-            <button type="button" class="btn btn-primary m-t-8" (click)="startFile()">{{ 'Create file' | translate }}</button>
-          </c8y-ui-empty-state>
-        } @else {
+        } @else if (f.status.kind !== 'missing') {
           <c8y-ui-empty-state [icon]="'file-text'" [title]="emptyTitle() | translate" [horizontal]="true"></c8y-ui-empty-state>
         }
       </div>
@@ -342,6 +359,8 @@ const SLOW_AFTER = 15_000;
       <div class="m-l-auto d-flex flex-wrap a-i-center j-c-end gap-8">
         @if (otherInstall(); as other) {
           <span class="text-muted small">{{ 'Installing' | translate }} {{ other }}.toml</span>
+        } @else if (otherRemoval(); as other) {
+          <span class="text-muted small">{{ 'Removing the declaration of' | translate }} {{ other }}.toml</span>
         } @else if (problemsText(); as problems) {
           <button type="button" class="btn btn-link btn-sm p-0 text-danger" (click)="showProblems()">
             <i c8yIcon="exclamation-circle"></i> {{ problems }}
@@ -550,6 +569,18 @@ export class FilePaneComponent {
     const type = this.files.installing();
     return type && type !== this.file().file.type ? fileOfType(type)?.name : undefined;
   });
+  /** The name of another file whose declaration is being removed: it edits the list an install may declare in. */
+  readonly otherRemoval = computed(() => {
+    const type = this.files.removing();
+    return type && type !== this.file().file.type ? fileOfType(type)?.name : undefined;
+  });
+  /** This file's Remove declaration, with its step, while it runs. */
+  readonly removal = computed(() => {
+    const removal = this.files.removal();
+    return removal?.type === this.file().file.type ? removal : undefined;
+  });
+  /** Remove declaration edits the gateway's list: not while an install or another removal does. */
+  readonly canRemoveDeclaration = computed(() => this.file().status.kind === 'missing' && !this.files.installing() && !this.files.removing());
   /** The type whose snapshot request is being created; then the file's status says Reading. */
   readonly requested = signal<string | undefined>(undefined);
   /** The gateway's content can't be loaded, such as a sent file whose binary is gone. */
@@ -563,7 +594,7 @@ export class FilePaneComponent {
     if (kind === 'reading' || this.requested() === this.file().file.type) {
       return gettext('Reading');
     }
-    return kind === 'unknown' || this.unreadable() ? gettext('Not read') : gettext('Loading');
+    return kind === 'unknown' || this.unreadable() || !this.file().source ? gettext('Not read') : gettext('Loading');
   });
   /** The gateway's reason when the newest operation of the file is a read that failed. */
   readonly readFailed = computed(() => readFailure(this.files.operations(), this.file().file.type));
@@ -580,10 +611,14 @@ export class FilePaneComponent {
   readonly gatewayText = computed(() => this.files.textOf(this.file().source));
   /** What the change started from: the draft's base, else the gateway's content. */
   readonly base = computed(() => this.file().draft?.base ?? this.gatewayText() ?? '');
-  /** What Changes and Install compare the change with: the gateway's content now, else the base. */
-  readonly before = computed(() => this.gatewayText() ?? this.base());
-  /** What the form marks as not installed yet: the differences from the gateway's content. A new file has no marks. */
-  readonly installed = computed(() => (this.file().draft?.isNew ? undefined : installedOf(this.before(), this.file().changes)));
+  /** Whether the gateway has no file to compare with: a new file, or one Not on gateway. */
+  private readonly noGatewayFile = computed(() => ['new', 'missing'].includes(this.file().status.kind));
+  /** What Changes and Install compare the change with: the gateway's content now, else the base; nothing for a file not on the gateway. */
+  readonly before = computed(() => (this.noGatewayFile() ? '' : (this.gatewayText() ?? this.base())));
+  /** What the form marks as not installed yet: the differences from the gateway's content. A file not on the gateway has no marks. */
+  readonly installed = computed(() =>
+    this.file().draft?.isNew || this.noGatewayFile() ? undefined : installedOf(this.before(), this.file().changes)
+  );
   /** Whether there is something to edit: a draft, or the gateway's content. */
   readonly editable = computed(() => !!this.file().draft || this.gatewayText() !== undefined);
   readonly movedOn = computed(() => {
@@ -658,6 +693,7 @@ export class FilePaneComponent {
     const f = this.file();
     return (
       !this.files.installing() &&
+      !this.files.removing() &&
       !!f.draft &&
       f.status.kind !== 'installing' &&
       !this.checks().syntax &&
@@ -719,7 +755,7 @@ export class FilePaneComponent {
           }
         }
         // A change that is on the gateway now is done.
-        if (f.draft && current !== undefined && f.draft.text === current && !this.running()) {
+        if (draftIsInstalled(f, current) && !this.running()) {
           this.files.dropDraft(f.file.type);
         }
       });
@@ -768,8 +804,10 @@ export class FilePaneComponent {
     this.text.set(text);
     const f = this.file();
     const draft = this.files.draft(f.file.type);
-    const base = draft?.base ?? this.gatewayText() ?? '';
-    if (!draft?.isNew && text === base) {
+    // A change of a file the gateway no longer supports, such as after a removal, is a new file's.
+    const isNew = draft?.isNew || (f.status.kind === 'new' ? true : undefined);
+    const base = isNew && !draft?.isNew ? '' : (draft?.base ?? this.gatewayText() ?? '');
+    if (!isNew && text === base) {
       this.files.dropDraft(f.file.type);
       return;
     }
@@ -779,7 +817,7 @@ export class FilePaneComponent {
       started: draft?.started ?? new Date().toISOString(),
       kind: f.file.kind,
       protocol: f.file.protocol,
-      isNew: draft?.isNew,
+      isNew,
       source: draft?.source,
       uploaded: draft?.uploaded,
     });
@@ -803,7 +841,9 @@ export class FilePaneComponent {
     if (!ok) {
       return;
     }
-    const wasNew = !!this.files.draft(f.file.type)?.isNew && f.status.kind === 'new';
+    // A file the gateway doesn't support is listed for its change only: without it, it leaves the list.
+    const wasNew = f.status.kind === 'new';
+    const unread = !wasNew && readsOnDiscard(f);
     // The steps of an install that has ended belong to the discarded change. One that waits for the gateway still runs.
     if (this.result() && this.result()?.kind !== 'pending') {
       this.closeSteps();
@@ -812,6 +852,9 @@ export class FilePaneComponent {
     this.text.set(this.gatewayText() ?? '');
     if (wasNew) {
       this.removed.emit();
+    } else if (unread) {
+      // The gateway says whether the file is there; if not, the pane offers Create file and Remove declaration.
+      this.read(f.file, () => undefined);
     }
   }
 
@@ -1001,6 +1044,37 @@ export class FilePaneComponent {
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });
+  }
+
+  /**
+   * Not on the gateway: take its entry out of tedge-configuration-plugin.toml, after the user saw
+   * it. No file is deleted, as there is none; the file leaves the list.
+   */
+  async removeDeclaration(): Promise<void> {
+    const f = this.file();
+    const confirm = (block: string) =>
+      new Promise<boolean>(resolve => {
+        const ref = this.bsModal.show(ConfirmInstallComponent, {
+          initialState: {
+            action: 'Remove',
+            title: 'Remove the declaration of',
+            icon: 'minus-circle',
+            blockLabel: 'Removed from tedge-configuration-plugin.toml',
+            note: 'No file is deleted.',
+            fileName: `${f.file.name}.toml`,
+            question: { block, warnings: [], measurementChanges: [] },
+            answer: resolve,
+          },
+          class: 'modal-lg',
+          ignoreBackdropClick: true,
+        });
+        ref.onHidden?.subscribe(() => resolve(false));
+      });
+    try {
+      await this.files.removeDeclaration(f.file, confirm);
+    } catch (e) {
+      alertFailure(this.alert, e);
+    }
   }
 
   /** Points from a namespace scan: the picker comes back here with them as a change. */
