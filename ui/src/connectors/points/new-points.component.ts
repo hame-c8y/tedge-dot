@@ -1,4 +1,4 @@
-import { Component, computed, input, model, output } from '@angular/core';
+import { Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, model, output, signal, untracked } from '@angular/core';
 import { CoreModule } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
@@ -44,13 +44,33 @@ export interface NewPoint {
 
 /** A long address breaks, so that the columns after it stay in a narrow drawer. */
 const ADDRESS_WRAPS = 'td.text-monospace { overflow-wrap: anywhere; }';
+/** Room for the longest kind, Measurement, which the address column would squeeze. */
+const KIND_FITS = '.tdot-kind { min-width: 9.5em; }';
+
+/** Rows shown at a time: a folder can give thousands of points, each with a field and a select. */
+const PAGE = 100;
+
+let nextTableId = 0;
 
 /** The points a source gives, before they are in the file: what each is and what it becomes. */
 @Component({
   selector: 'tdot-new-points',
   imports: [CoreModule],
-  styles: ADDRESS_WRAPS,
+  styles: [ADDRESS_WRAPS, KIND_FITS],
   template: `
+    @if (fromScan()) {
+      <div class="d-flex a-i-center flex-wrap gap-8 m-b-8">
+        <span role="status">{{ points().length }} {{ (points().length === 1 ? 'point' : 'points') | translate }}</span>
+        @if (problems().size; as n) {
+          <button type="button" class="btn btn-link btn-sm p-0 text-danger" [attr.aria-pressed]="onlyProblems()" (click)="onlyProblems.set(!onlyProblems())">
+            <i c8yIcon="exclamation-circle"></i> {{ n }} {{ (n === 1 ? 'ID to change' : 'IDs to change') | translate }}
+          </button>
+          @if (onlyProblems()) {
+            <button type="button" class="btn btn-link btn-sm p-0" (click)="onlyProblems.set(false)">{{ 'Show all' | translate }}</button>
+          }
+        }
+      </div>
+    }
     <table class="table table-condensed small">
       <thead>
         <tr>
@@ -60,20 +80,40 @@ const ADDRESS_WRAPS = 'td.text-monospace { overflow-wrap: anywhere; }';
           @if (notes()?.size) {
             <th>{{ 'On the device already' | translate }}</th>
           }
+          @if (fromScan()) {
+            <th><span class="sr-only">{{ 'Remove' | translate }}</span></th>
+          }
         </tr>
       </thead>
       <tbody>
-        @for (p of points(); track p.key) {
+        @for (p of shown(); track p.key) {
+          @let problem = problems().get(p.key);
           <tr>
             <td>
-              {{ p.point['id'] }}
+              @if (fromScan()) {
+                <div class="form-group m-b-0" [class.has-error]="!!problem">
+                  <input
+                    class="form-control input-sm"
+                    [value]="p.point['id'] ?? ''"
+                    [attr.aria-label]="('ID of' | translate) + ' ' + nameOf(p)"
+                    [attr.aria-invalid]="!!problem"
+                    [attr.aria-describedby]="problem ? tableId + '-' + $index : null"
+                    (input)="idChange.emit({ key: p.key, id: $any($event.target).value })"
+                  />
+                  @if (problem) {
+                    <small class="d-block text-danger" [id]="tableId + '-' + $index">{{ problem | translate }}</small>
+                  }
+                </div>
+              } @else {
+                {{ p.point['id'] }}
+              }
               <small class="d-block text-muted">{{ sub(p.point) }}</small>
             </td>
             <td class="text-monospace">{{ address(p.point) }}</td>
             <td>
               @if (p.editable && editable()) {
-                <div class="c8y-select-wrapper">
-                  <select class="form-control input-sm" [attr.aria-label]="'In Cumulocity' | translate" (change)="kindChange.emit({ key: p.key, kind: $any($event.target).value })">
+                <div class="c8y-select-wrapper tdot-kind">
+                  <select class="form-control input-sm" [attr.aria-label]="('In Cumulocity' | translate) + ', ' + nameOf(p)" (change)="kindChange.emit({ key: p.key, kind: $any($event.target).value })">
                     @for (k of choices(p.base); track k) {
                       <option [value]="k" [selected]="k === p.kind">{{ kindLabel[k] | translate }}</option>
                     }
@@ -89,20 +129,46 @@ const ADDRESS_WRAPS = 'td.text-monospace { overflow-wrap: anywhere; }';
             @if (notes()?.size) {
               <td>{{ notes()!.get(p.point['id']) }}</td>
             }
+            @if (fromScan()) {
+              <td class="text-right">
+                <button type="button" class="btn btn-dot btn-dot--danger" data-tdot-remove [attr.aria-label]="('Remove' | translate) + ' ' + nameOf(p)" [title]="'Remove' | translate" (click)="removeRow($index, p.key)">
+                  <i c8yIcon="minus-circle"></i>
+                </button>
+              </td>
+            }
           </tr>
         }
       </tbody>
     </table>
+    @if (listed().length > shown().length) {
+      <button type="button" class="btn btn-default btn-sm" (click)="showMore()">
+        {{ 'Show more' | translate }} <span class="text-muted">· {{ shown().length }} {{ 'of' | translate }} {{ listed().length }}</span>
+      </button>
+    }
   `,
 })
 export class NewPointsComponent {
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   readonly protocol = input.required<string>();
   readonly points = input.required<readonly NewPoint[]>();
   /** Whether a suggested kind can be changed here. */
   readonly editable = input(false);
   /** What happens at the ids the device has already, by id. */
   readonly notes = input<ReadonlyMap<string, string>>();
+  /** Points from a namespace file: the ID is a field, each row can go, and IDs to change are marked. */
+  readonly fromScan = input(false);
+  /** Why an ID has to change, by key. */
+  readonly problems = input<ReadonlyMap<string, string>>(new Map());
   readonly kindChange = output<{ key: string; kind: PointKind }>();
+  readonly idChange = output<{ key: string; id: string }>();
+  readonly remove = output<string>();
+
+  readonly tableId = `tdot-new-points-${nextTableId++}`;
+  readonly limit = signal(PAGE);
+  readonly onlyProblems = signal(false);
+  readonly listed = computed(() => (this.onlyProblems() ? this.points().filter(p => this.problems().has(p.key)) : this.points()));
+  readonly shown = computed(() => this.listed().slice(0, this.limit()));
 
   readonly kindLabel = KIND_LABEL;
   readonly kinds = kindText;
@@ -111,6 +177,49 @@ export class NewPointsComponent {
   readonly needsValue = alarmNeedsValue;
   readonly valueNeeded = VALUE_NEEDED;
   readonly address = (point: Config) => pointAddress(this.protocol(), point);
+
+  constructor() {
+    // With no ID to change left, all rows show again.
+    effect(() => {
+      if (!this.problems().size) {
+        untracked(() => this.onlyProblems.set(false));
+      }
+    });
+  }
+
+  /** The next rows; the focus goes to the first of them, as the button may go. */
+  showMore(): void {
+    const first = this.shown().length;
+    this.limit.set(this.limit() + PAGE);
+    afterNextRender(
+      () => {
+        const row = this.host.nativeElement.querySelectorAll<HTMLElement>('tbody tr')[first];
+        const control = row?.querySelector<HTMLElement>('input, select, button');
+        if (row && !control) {
+          row.tabIndex = -1;
+        }
+        (control ?? row)?.focus();
+      },
+      { injector: this.injector }
+    );
+  }
+
+  /** Removes a row; the focus goes to the Remove of the row that takes its place, or of the one before. */
+  removeRow(index: number, key: string): void {
+    this.remove.emit(key);
+    afterNextRender(
+      () => {
+        const buttons = this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[data-tdot-remove]');
+        (buttons[index] ?? buttons[index - 1])?.focus();
+      },
+      { injector: this.injector }
+    );
+  }
+
+  /** What a row's fields are named after: the point's name, or its proposed ID. */
+  nameOf(p: NewPoint): string {
+    return String(p.base['name'] ?? p.base['id'] ?? '');
+  }
 }
 
 /**

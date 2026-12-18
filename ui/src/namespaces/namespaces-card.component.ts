@@ -1,14 +1,18 @@
 import { Component, OnInit, inject, input, signal } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import { Router } from '@angular/router';
 import { IManagedObject } from '@c8y/client';
 import { AlertService, CoreModule, ModalService, Permissions, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
 import { protocolInfo } from '../generated/config-builder';
-import { fromTabParams } from '../shared/editor-context';
+import { newLibraryRoute } from '../shared/editor-context';
+import { scanProtocol } from '../shared/namespace-match';
+import { newLibraryText } from '../shared/namespace-points';
 import { canScan } from '../shared/namespace-scan';
 import { type NamespaceEntry, NamespaceService } from '../shared/namespace.service';
+import { fileNameFrom } from '../shared/naming';
+import { PendingFileService } from '../shared/pending-file.service';
 import { canAddEntries } from '../shared/permissions';
 import { ScanDialogComponent } from './scan-dialog.component';
 import { UploadNamespaceComponent } from './upload-namespace.component';
@@ -64,7 +68,7 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
               @for (e of entries(); track e.mo.id) {
                 <tr>
                   <td>
-                    <a class="interact" (click)="open(e)">{{ e.meta?.device ?? e.mo['name'] }}</a>
+                    {{ e.meta?.device ?? e.mo['name'] }}
                     @if (e.meta?.connectorFile) {
                       <span class="text-muted small"> · {{ e.meta?.connectorFile }}.toml</span>
                     }
@@ -88,7 +92,11 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
                   <td class="text-right">{{ e.meta?.points }}</td>
                   <td>{{ (e.meta?.scannedAt ?? e.mo['lastUpdated']) | c8yDate }}</td>
                   <td class="text-right text-nowrap">
-                    <button class="btn btn-default btn-xs m-r-4" type="button" (click)="open(e)">{{ 'Create from namespace' | translate }}</button>
+                    @if (canAdd) {
+                      <button class="btn btn-default btn-xs m-r-4" type="button" [class.btn-pending]="creating() === e.mo.id" [disabled]="!!creating()" (click)="createLibrary(e)">
+                        {{ 'Create library' | translate }}
+                      </button>
+                    }
                     <button class="btn btn-default btn-xs m-r-4" type="button" (click)="download(e)">{{ 'Download' | translate }}</button>
                     <button class="btn btn-danger btn-xs" type="button" (click)="remove(e)">{{ 'Delete' | translate }}</button>
                   </td>
@@ -104,7 +112,7 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
 export class NamespacesCardComponent implements OnInit {
   private readonly namespaces = inject(NamespaceService);
   private readonly router = inject(Router);
-  private readonly route = inject(ActivatedRoute);
+  private readonly pending = inject(PendingFileService);
   private readonly bsModal = inject(BsModalService);
   private readonly modal = inject(ModalService);
   private readonly alert = inject(AlertService);
@@ -112,11 +120,11 @@ export class NamespacesCardComponent implements OnInit {
 
   /** On a gateway's tab: the gateway. */
   readonly gateway = input<IManagedObject | undefined>(undefined);
-  /** On a gateway's tab: the device the open file's form shows, if any. */
-  readonly shownDevice = input<() => string | undefined>(() => undefined);
 
   readonly entries = signal<NamespaceEntry[]>([]);
   readonly loading = signal(true);
+  /** The namespace file Create library is reading. */
+  readonly creating = signal<string | number | undefined>(undefined);
   readonly canAdd = canAddEntries(roles => this.permissions.hasAnyRole(roles));
   readonly scanAllowed = () => {
     const gateway = this.gateway();
@@ -154,17 +162,38 @@ export class NamespacesCardComponent implements OnInit {
     }
   }
 
-  open(entry: NamespaceEntry | string): void {
+  /**
+   * Create library: a new library in the editor, not saved, with the namespace file's protocol and
+   * namespace table, named after the scanned device, and Browse server open on the file
+   * (design.md of browse-server-drawer, D9). For the scan's gateway, so that Save offers to send
+   * it there; Cancel leads back to where it started.
+   */
+  async createLibrary(entry: NamespaceEntry | string): Promise<void> {
     const id = typeof entry === 'string' ? entry : String(entry.mo.id);
-    // From a gateway's tab, the page leads back there, to the file that is open and its device.
-    const gateway = this.gateway()?.id;
-    const queryParams = fromTabParams(gateway === undefined ? undefined : String(gateway), this.route.snapshot.queryParamMap.get('file'), this.shownDevice()());
-    void this.router.navigate(['/ot-connectors', 'namespace', id], { queryParams });
+    this.creating.set(id);
+    try {
+      const listed = typeof entry === 'string' ? (await this.namespaces.list()).find(e => String(e.mo.id) === id) : entry;
+      const file = await this.namespaces.read(id);
+      const protocol = scanProtocol(listed?.meta);
+      const fileName = fileNameFrom(listed?.meta?.device ?? file.server.product_name ?? '') || 'library';
+      this.pending.hand({ kind: 'library', fileName, text: newLibraryText([], file.namespaces, { protocol }), browse: id });
+      const route = newLibraryRoute(listed?.meta?.gatewayId, !this.gateway());
+      void this.router.navigate(route.commands, { queryParams: route.queryParams });
+    } catch (e) {
+      this.alert.addServerFailure(e);
+    } finally {
+      this.creating.set(undefined);
+    }
   }
 
   scan(): void {
     this.bsModal.show(ScanDialogComponent, {
-      initialState: { gateway: this.gateway(), onScanned: () => void this.load(), onOpen: (id: string) => this.open(id) },
+      initialState: {
+        gateway: this.gateway(),
+        onScanned: () => void this.load(),
+        openLabel: gettext('Create library'),
+        onOpen: this.canAdd ? (id: string) => void this.createLibrary(id) : undefined,
+      },
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });

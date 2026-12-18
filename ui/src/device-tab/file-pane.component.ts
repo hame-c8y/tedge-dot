@@ -12,7 +12,6 @@ import { FileEditorComponent } from '../connectors/file-editor.component';
 import type { Config } from '../generated/config-builder';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import type { Draft } from '../shared/drafts';
-import { fromTabParams } from '../shared/editor-context';
 import { type VersionChanges, installedOf, versionChanges } from '../shared/file-changes';
 import { type FileCheckOptions, checkFile } from '../shared/file-checks';
 import { declaresConnectionAlarm } from '../shared/connection-alarm';
@@ -22,7 +21,6 @@ import { type Confirmation, type InstallResult, type Step, followPending, instal
 import { measurementChanges } from '../shared/measurement-changes';
 import { readFailure } from '../shared/missing-file';
 import { fileOfType } from '../shared/naming';
-import { PickerContextService } from '../shared/picker-context.service';
 import { serviceNameOf, setServiceName } from '../shared/service-name';
 import { canAddEntries } from '../shared/permissions';
 import { maskSecrets } from '../shared/secrets';
@@ -179,9 +177,6 @@ const SLOW_AFTER = 15_000;
             <button type="button" class="btn btn-default btn-sm m-l-8" (click)="useOwnServiceName()">{{ 'Use' | translate }} {{ ownServiceName() }}</button>
           </div>
         }
-        @if (handedNote(); as note) {
-          <div class="alert alert-info" role="status">{{ note }}</div>
-        }
         @if (movedOn()) {
           <div class="alert alert-warning" role="status">{{ 'The gateway file changed since this edit started.' | translate }}</div>
         }
@@ -274,11 +269,8 @@ const SLOW_AFTER = 15_000;
                 [gateway]="device().id ? device() : undefined"
                 [libraryDevices]="libraryDevices()"
                 [canAddEntries]="canAdd"
-                (pointsFromNamespace)="fromNamespace($event)"
-                [openDevice]="openDevice()"
                 [installed]="installed()"
                 (libraryCreated)="files.addLibrary($event)"
-                (deviceOpened)="files.openDevice.set(undefined)"
               />
             }
           }
@@ -499,12 +491,9 @@ export class FilePaneComponent {
   private readonly modal = inject(ModalService);
   private readonly bsModal = inject(BsModalService);
   private readonly router = inject(Router);
-  private readonly pickerContext = inject(PickerContextService);
   private readonly permissions = inject(Permissions);
 
   readonly file = input.required<GatewayFile>();
-  /** A note to show until the change is installed, e.g. points handed from a namespace scan. */
-  readonly handedNote = input<string | undefined>(undefined);
   /** The file was discarded and is gone from the list. */
   readonly removed = output<void>();
 
@@ -600,11 +589,6 @@ export class FilePaneComponent {
   readonly checks = computed(() => checkFile(this.file().file.kind, this.text(), this.checkOptions()));
   /** A library's: the servers of the devices here that use it. */
   readonly libraryDevices = computed(() => this.files.devicesOfLibrary(this.file()));
-  /** The device the form opens on, once. */
-  readonly openDevice = computed(() => {
-    const open = this.files.openDevice();
-    return open?.type === this.file().file.type ? open.name : undefined;
-  });
   readonly serviceName = computed(() => (this.file().file.kind === 'connector' ? effectiveServiceName(this.text()) : undefined));
   readonly ownServiceName = computed(() => serviceNameOf(this.file().file.name));
   private readonly others = computed(() =>
@@ -1001,27 +985,6 @@ export class FilePaneComponent {
       class: 'modal-lg',
       ignoreBackdropClick: true,
     });
-  }
-
-  /** Points from a namespace scan: the picker comes back here with them as a change. */
-  fromNamespace(d?: number): void {
-    const f = this.file();
-    const config = this.checks().config;
-    const device = d === undefined ? undefined : String(config?.['device']?.[d]?.['name'] ?? '') || undefined;
-    this.pickerContext.set({
-      kind: f.file.kind,
-      protocol: String((f.file.kind === 'library' ? config?.['library']?.['protocol'] : config?.['connector']?.['protocol']) ?? f.file.protocol ?? ''),
-      name: f.file.name,
-      description: '',
-      fileName: f.file.name,
-      deviceType: '',
-      text: this.text(),
-      device,
-      gatewayId: String(this.device().id),
-      tabType: f.file.type,
-    });
-    // The gateway, the file and the device are in the address, too: after a reload, the page still leads back here.
-    void this.router.navigate(['/ot-connectors', 'namespace'], { queryParams: { from: 'editor', ...fromTabParams(String(this.device().id), f.file.type, device) } });
   }
 
   /** The one question of the install of `fileName`. */

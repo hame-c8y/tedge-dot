@@ -288,9 +288,6 @@ export class GatewayFilesService {
     });
   }
 
-  /** The device a file's form opens on, once: on the way back from Create from namespace. */
-  readonly openDevice = signal<{ type: string; name: string } | undefined>(undefined);
-
   /** The devices here that use the library `f`, unsent changes included: Browse opens their servers' namespace files. */
   devicesOfLibrary(f: GatewayFile): LibraryUser[] {
     const configs = this.files().flatMap(o => (o.file.kind === 'connector' ? [this.configOf(o) ?? {}] : []));

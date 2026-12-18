@@ -128,8 +128,8 @@ too.
 **Add points** offers **Add point**, which opens a new point with example settings, and the sources
 [Add device](#add-device) has:
 
-- **Browse server** (OPC UA) opens a namespace file of the device's server (see
-  [Points from a namespace scan](#points-from-a-namespace-scan)).
+- **Browse server** (OPC UA) opens a drawer with the nodes of a namespace file of the device's
+  server, and the points the ticked nodes give (see [Browse server](#browse-server)).
 - **Library** adds a point library to the device's libraries, after a look at its points. A point
   the device has itself, or gets from a library before it, is marked: the device's own counts, and
   of two libraries the later one. A library's own form doesn't offer it.
@@ -139,7 +139,8 @@ too.
 Each is one edit, and the table goes to the first point added. Nothing is sent before Install.
 
 With the keyboard, tab to the points: the up and down arrows move from row to row, Enter opens the
-point, and Tab goes on to the row's checkbox, Edit and Delete.
+point, and Tab goes on to the row's checkbox, Edit and Delete. Enter on **Add points** opens its menu
+on the first entry; the up and down arrows move in it, and Escape closes it.
 
 #### A point's drawer
 
@@ -159,9 +160,8 @@ cards. The sections:
   the cards' settings; setting it back before **Apply** brings them back. **Use node** sets the
   point's address and data type, and shows the type the server reports next to the data type. It
   sets the unit when the point has none or still has the former node's; a unit of your own stays.
-  **Back** changes nothing. Without a namespace file, Browse offers to upload one and, on the tab of
-  a gateway that can scan, to scan the device. The scan starts with the point's device; when the
-  gateway doesn't have it yet, or several devices use the library, choose one.
+  **Back** changes nothing. The tree, the choice of a file, Upload and the scan work as in
+  [Browse server](#browse-server), and Enter picks the current node.
 - **In Cumulocity**: one card for each thing the point can become, with a switch. Each card writes
   the point's `meta` as the flows read it ([flows/README.md](../flows/README.md)), changing only
   the keys it sets. A card that is on without an entry in the file says why: *On by default*, or
@@ -288,12 +288,12 @@ don't raise connection alarms, and the pane warns when the gateway has one of th
   another protocol, open or add another file first.
 - **Points**: from the server, a library or a list. You can also leave them out: **Next** works
   without points, and **Add points** adds them to the device later.
-  - *Browse server* (OPC UA) shows the newest namespace file of the device's endpoint as a tree;
-    choose another file, such as one scanned from a device of the same model. Tick variables and
-    methods. With points from it, the device also gets the file's namespace table. Add device sends
-    nothing to the gateway, so it can't scan a new server. For a device no namespace file covers, go
-    on without points, **Install**, scan the server with **Scan address space** below the files,
-    then use **Add points**, **Browse server** and install again.
+  - *Browse server* (OPC UA) shows the newest namespace file of the device's endpoint, with the
+    tree and the table of [Browse server](#browse-server); choose another file, such as one scanned
+    from a device of the same model. With points from it, the device also gets the file's namespace
+    table. Add device sends nothing to the gateway, so it can't scan a new server. For a device no
+    namespace file covers, go on without points and **Install**, then use **Add points**, **Browse
+    server**, **Scan the device**, and install again.
   - *Library* references a point library of the protocol, as Device settings do.
   - *Paste a list* (Modbus, OPC UA and SNMP) takes rows from a spreadsheet (see
     [Point lists](#point-lists)).
@@ -513,7 +513,7 @@ first.
 
 ## Points from a namespace scan
 
-Instead of copying node ids from an OPC UA client, build a library or a device's points from a
+Instead of copying node IDs from an OPC UA client, take a device's or a library's points from a
 scan of the server. The third list on the OT connectors page, **Namespaces**, holds the scans
 stored in Cumulocity ([namespace files](namespace-files.md)):
 
@@ -525,49 +525,67 @@ stored in Cumulocity ([namespace files](namespace-files.md)):
 - **Upload namespace file** stores a file written by
   `opcua-scan browse ... --output tedge-dot-namespace` elsewhere, such as on a laptop. It replaces
   an earlier upload of the same server.
+- **Create library** opens a new point library in the editor, not saved, with the scan's protocol
+  and namespace table, named after the scanned device, and [Browse server](#browse-server) open on
+  that scan. **Cancel** in the drawer leaves the library without points. Saving it offers to send it
+  to the gateway that made the scan.
 - **Download** saves a file as `.json.gz`, and **Delete** removes it. Libraries made from it stay.
 
-**Create from namespace** opens a file as a tree. Expand it, search by name or path, and filter by
-node class, data type, writable nodes, or nodes with points. Check a variable to take its proposed
-point, or an object to take the points of the variables below it; a structure proposes one point
-per field. Methods are actions, not values: check a method itself to add its `call_method` point,
-which Cumulocity can then trigger with a `c8y_CallMethod` operation (an object with nothing but
-methods below it takes those). A node marked with a ban sign has no point, and its details say why
-(an array, a property, an unsupported type). *truncated* marks a branch the scan did not read in
-full.
+### Browse server
 
-The checked points are listed on the right. Change a point's id, name or unit in place, or mark
-several and set subscribe or poll with an interval, the access, and the measurement type and
-fragment at once. Method points take only an id and a name: a change of several points leaves their
-other settings alone and says so. Two points with the same id are marked, and the result cannot be
-created until one is renamed.
+In the editor of an OPC UA connector file, **Add points** above a device's points has **Browse
+server**; an OPC UA library has it too. It opens a bottom drawer with the nodes of a namespace file
+on the left and the points the ticked nodes give on the right, or below them on a narrow screen.
 
-Choose where the points go:
+The drawer opens the newest namespace file of the device's server, found by its endpoint; in a
+library on a gateway's tab, the one of a device there that uses the library. **Namespace file** at
+the top offers the others of the protocol, each with its device, endpoint and date. Without a file
+of the server, the drawer says so and opens the newest one; without any, it says *No namespace file
+yet*. **Upload** stores a file and opens it. A file you pick starts without ticks.
 
-- **New point library**: a name and an optional device type. The library gets the scan's
-  namespace table.
-- **Existing point library**, or a **device in a connector file**: the points the target already has
-  for nodes in the scan start checked. Unchecking one removes it, checking a node adds its point,
-  and the target's other points, settings and comments stay. With another target, the points you
-  checked or changed yourself stay checked. New points are written in the target's namespace
-  numbering; a namespace it lacks is appended to its table.
+On a gateway's tab, the drawer can scan: **Scan the device** when no file of its server exists, and
+**Scan again** beside the open one. The scan dialog starts with the device the open file was made
+from. The new file opens, and after Scan again, what you ticked or changed at nodes it still has
+stays. If you close the dialog before the scan ends, the new file is only listed. In place of a
+scan, the drawer says when the device has to be installed first, or when the gateway can't scan.
+Under Management and in Add device, there is no scan.
 
-**Open in editor** opens the result unsaved, with a note on what changed. **Cancel** leads back to
-where you opened the page, such as a gateway's tab, and asks first when you would lose ticked nodes
-or changed points. Check it and save it as any other entry, then send it to the gateway.
+The tree opens at `Objects`. Search by name or browse path; **With points only** hides the nodes
+that give none. Below the rows stand the current node's path, description, data type and unit, its
+value when scanned, or why it gives no point (an array, a property, an unsupported type). A mark at
+a branch says that the scan did not read all of it.
 
-When a scan's connector file and device are in the repository, the picker starts with that device
-as the target, so a scan made from a gateway lands in the right file without choosing it.
+- Tick a variable to take its point, or an object to take the points of the variables below it. A
+  structure gives one point per field.
+- Methods are actions, not values: tick a method itself to add its `call_method` point, which
+  Cumulocity can then trigger with a `c8y_CallMethod` operation. An object with nothing but methods
+  below it takes those.
+- The server's own diagnostics, the object `Server` (`i=2253`) marked *Diagnostics*, come only with
+  a tick on that object or below it.
+- What the device reads already is ticked and can't be changed: its row says *On the device*, or
+  names the library the point comes from. It is found by its address, however the address is
+  written.
 
-You can also start from the file: in the editor of an OPC UA connector file, **Add points** above
-the points table has **Browse server**; an OPC UA library has it too. The picker opens with the
-device's scan (one made from the same connector file first, then the newest; choose another at the
-top) and the file you are editing as the target, unsaved changes included. If the device has no scan
-yet, scan it or upload a file from there. **Open in editor** brings you back with the points added;
-**Back to the editor** and the browser's Back bring you back unchanged; the first asks when you have
-ticked or changed something. The file opens on the device the points went to, or on the one you came
-from. To set the address of a single point, use **Browse** in its drawer; to add a device with
-points from a scan, use [Add device](#add-device).
+The table shows each point's ID, data type and unit, address, and what it becomes in Cumulocity, as
+Add device suggests it. Change the ID or what the point becomes in its row, or remove the point,
+which unticks its node. An ID that is empty, used twice, or one the device has already, also from a
+library, is marked with the reason, and **Add** stays disabled; the number above the table shows
+only these rows. A point set to Alarm says *Value needed*: set its limit in the point's drawer after
+Add. Of more than 100 points, the table shows the first 100 and **Show more**.
+
+**Add** writes the points after the device's or library's own, as one edit. Their addresses use the
+numbering of its namespace table, which gets the namespaces it lacks; without a table, it gets the
+scan's. Nothing is sent before Install. **Cancel** leaves the file unchanged, and Escape asks first
+when nodes are ticked.
+
+The tree is one tab stop. The up and down arrow keys, Home and End move between rows, the right
+arrow key opens a row or goes into it, the left arrow key closes it or goes up, and Space ticks the
+current node.
+
+Settings for all points of a device, such as the sampling interval, the cyclic read rate and the
+measurement type and fragment, are in Device settings; a new point's own settings are in its drawer.
+To set the address of a single point, use **Browse** in its drawer; to add a device with points from
+a scan, use [Add device](#add-device).
 
 ## The OT connectors tab
 
@@ -705,9 +723,8 @@ Besides the editor's checks, the tab knows the gateway's other files and softwar
 
 Below the list and the pane, **Namespaces** lists the namespace files this gateway's scans produced,
 with **Scan address space** when the gateway supports it ([Points from a namespace
-scan](#points-from-a-namespace-scan)). **Add points**, **Browse server** in the pane's editor opens
-the picker with the file as the target, unsent changes included; *Open in editor* brings you back to
-the tab with the points as a change.
+scan](#points-from-a-namespace-scan)). **Add points**, **Browse server** in the pane's editor adds
+points from them in a drawer, without leaving the tab, and scans a device that has no file yet.
 
 ## Declaring a file on a gateway
 

@@ -8,7 +8,6 @@
 import { getAt, setAt, type Config } from '../generated/config-builder';
 import { timeOf } from './gateway-files';
 import { referencedLibraries } from './libraries';
-import { scanProtocol } from './namespace-context';
 import type { NamespaceMetadata, NamespaceNode } from './namespace-file';
 import { addressKey, translatePoint } from './namespace-points';
 
@@ -26,6 +25,14 @@ export interface ScanChoice {
   scannedAt?: string;
   /** Whether the scan is of an endpoint asked for. */
   matches: boolean;
+  /** The device and the gateway that made the scan; neither for an uploaded file. */
+  device?: string;
+  gatewayId?: string;
+}
+
+/** The protocol of a stored namespace file; files without metadata are OPC UA scans (format 1). */
+export function scanProtocol(meta: Pick<NamespaceMetadata, 'protocol'> | undefined): string {
+  return meta?.protocol ?? 'opcua';
 }
 
 /** An endpoint as servers are compared: no case in the scheme and host, no trailing slash. */
@@ -56,6 +63,8 @@ export function scanChoices(stored: readonly StoredScan[], protocol: string, end
       endpoint: s.meta?.endpoint ?? '',
       scannedAt: s.meta?.scannedAt ?? s.lastUpdated,
       matches: at < endpoints.length,
+      ...(s.meta?.device ? { device: s.meta.device } : {}),
+      ...(s.meta?.gatewayId ? { gatewayId: s.meta.gatewayId } : {}),
     }));
 }
 

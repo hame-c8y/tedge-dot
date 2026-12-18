@@ -83,7 +83,7 @@ const READ_BY: InputOption[] = [
       @if (browsing()) {
         <div role="region" tabindex="-1" style="outline: none" [attr.aria-label]="'Browse' | translate" #browseRegion>
           <p class="legend form-block">{{ 'Browse' | translate }}</p>
-          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [device]="scanDevice()" [gateway]="gateway" [method]="method()" [point]="row()?.point" [pointNamespaces]="addressNamespaces()" />
+          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [device]="scanDevice()" [installed]="device === undefined || !!installed" [gateway]="gateway" [method]="method()" [point]="row()?.point" [pointNamespaces]="addressNamespaces()" />
         </div>
       } @else {
         <!-- Another point gets new fields: none keeps what was typed for the last one. -->
