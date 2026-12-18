@@ -11,8 +11,15 @@ edit.
   without leaving the tab, and keep what you ticked.
 - What the device reads already, through its own points or a library's, is ticked and marked *On
   the device* or with the library's name, so it isn't added twice.
-- In the points table, change a point's ID or remove it. IDs that are empty, used twice or taken
-  already are marked at their row, and a click on their number shows only them.
+- Name new points before Add. Each row has a toggle per kind and a line of names per kind: the
+  measurement's type, fragment and series, the alarm's type and condition, the event's type, and
+  the parameter's set and key. Names the point sets itself are bold, the others gray. A click on a
+  line opens the same fields as the point's drawer.
+- **Preview** shows what Add creates in Cumulocity, nested as Cumulocity stores it, with the JSON
+  of each kind.
+- Change a point's ID or remove it in its row. What blocks Add, such as an ID used twice or a set
+  name with a space, counts as *to fix*. A series two points write or an alarm without its limit is
+  a warning. A click on either number shows only those rows.
 - Ticking a folder above *Server* no longer takes the server's own diagnostics; tick *Server*
   itself for them.
 - Browse, Browse server and Add device share one tree. It draws only the rows in view and works

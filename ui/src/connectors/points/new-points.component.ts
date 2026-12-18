@@ -1,4 +1,4 @@
-import { Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, model, output, signal, untracked } from '@angular/core';
+import { Component, ElementRef, Injector, afterNextRender, computed, inject, input, model, output, signal } from '@angular/core';
 import { CoreModule } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 
@@ -8,7 +8,6 @@ import { type ParsedList, listTemplate } from '../../shared/point-list';
 import { type PointKind, VALUE_NEEDED, alarmNeedsValue, kindsOf } from '../../shared/point-meta';
 import { newPointSub } from '../../shared/point-views';
 import { pointAddress } from '../../shared/points-model';
-import { listedRows } from '../../shared/scan-points';
 import { kindChoices } from '../../shared/suggest';
 import { saveCsv } from './save-csv';
 
@@ -48,30 +47,19 @@ const ADDRESS_WRAPS = 'td.text-monospace { overflow-wrap: anywhere; }';
 /** Room for the longest kind, Measurement, which the address column would squeeze. */
 const KIND_FITS = '.tdot-kind { min-width: 9.5em; }';
 
-/** Rows shown at a time: a folder can give thousands of points, each with a field and a select. */
+/** Rows shown at a time: a library or list can give thousands of points. */
 const PAGE = 100;
 
-let nextTableId = 0;
-
-/** The points a source gives, before they are in the file: what each is and what it becomes. */
+/**
+ * The points a library or a pasted list gives, before they are in the file: what each is and what
+ * it becomes, with the kind as a choice where it is a suggestion. The points of ticked nodes are
+ * `tdot-scan-rows`.
+ */
 @Component({
   selector: 'tdot-new-points',
   imports: [CoreModule],
   styles: [ADDRESS_WRAPS, KIND_FITS],
   template: `
-    @if (fromScan()) {
-      <div class="d-flex a-i-center flex-wrap gap-8 m-b-8">
-        <span role="status">{{ points().length }} {{ (points().length === 1 ? 'point' : 'points') | translate }}</span>
-        @if (problems().size; as n) {
-          <button type="button" class="btn btn-link btn-sm p-0 text-danger" [attr.aria-pressed]="onlyProblems()" (click)="onlyProblems.set(!onlyProblems())">
-            <i c8yIcon="exclamation-circle"></i> {{ n }} {{ (n === 1 ? 'ID to change' : 'IDs to change') | translate }}
-          </button>
-          @if (onlyProblems()) {
-            <button type="button" class="btn btn-link btn-sm p-0" (click)="onlyProblems.set(false)">{{ 'Show all' | translate }}</button>
-          }
-        }
-      </div>
-    }
     <table class="table table-condensed small">
       <thead>
         <tr>
@@ -81,33 +69,13 @@ let nextTableId = 0;
           @if (notes()?.size) {
             <th>{{ 'On the device already' | translate }}</th>
           }
-          @if (fromScan()) {
-            <th><span class="sr-only">{{ 'Remove' | translate }}</span></th>
-          }
         </tr>
       </thead>
       <tbody>
         @for (p of shown(); track p.key) {
-          @let problem = problems().get(p.key);
-          <tr (focusin)="editing.set(p.key)" (focusout)="leaveRow($event, p.key)">
+          <tr>
             <td>
-              @if (fromScan()) {
-                <div class="form-group m-b-0" [class.has-error]="!!problem">
-                  <input
-                    class="form-control input-sm"
-                    [value]="p.point['id'] ?? ''"
-                    [attr.aria-label]="('ID of' | translate) + ' ' + nameOf(p)"
-                    [attr.aria-invalid]="!!problem"
-                    [attr.aria-describedby]="problem ? tableId + '-' + $index : null"
-                    (input)="idChange.emit({ key: p.key, id: $any($event.target).value })"
-                  />
-                  @if (problem) {
-                    <small class="d-block text-danger" [id]="tableId + '-' + $index">{{ problem | translate }}</small>
-                  }
-                </div>
-              } @else {
-                {{ p.point['id'] }}
-              }
+              {{ p.point['id'] }}
               <small class="d-block text-muted">{{ sub(p.point) }}</small>
             </td>
             <td class="text-monospace">{{ address(p.point) }}</td>
@@ -130,20 +98,13 @@ let nextTableId = 0;
             @if (notes()?.size) {
               <td>{{ notes()!.get(p.point['id']) }}</td>
             }
-            @if (fromScan()) {
-              <td class="text-right">
-                <button type="button" class="btn btn-dot btn-dot--danger" data-tdot-remove [attr.aria-label]="('Remove' | translate) + ' ' + nameOf(p)" [title]="'Remove' | translate" (click)="removeRow($index, p.key)">
-                  <i c8yIcon="minus-circle"></i>
-                </button>
-              </td>
-            }
           </tr>
         }
       </tbody>
     </table>
-    @if (listed().length > shown().length) {
+    @if (points().length > shown().length) {
       <button type="button" class="btn btn-default btn-sm" (click)="showMore()">
-        {{ 'Show more' | translate }} <span class="text-muted">· {{ shown().length }} {{ 'of' | translate }} {{ listed().length }}</span>
+        {{ 'Show more' | translate }} <span class="text-muted">· {{ shown().length }} {{ 'of' | translate }} {{ points().length }}</span>
       </button>
     }
   `,
@@ -157,21 +118,10 @@ export class NewPointsComponent {
   readonly editable = input(false);
   /** What happens at the ids the device has already, by id. */
   readonly notes = input<ReadonlyMap<string, string>>();
-  /** Points from a namespace file: the ID is a field, each row can go, and IDs to change are marked. */
-  readonly fromScan = input(false);
-  /** Why an ID has to change, by key. */
-  readonly problems = input<ReadonlyMap<string, string>>(new Map());
   readonly kindChange = output<{ key: string; kind: PointKind }>();
-  readonly idChange = output<{ key: string; id: string }>();
-  readonly remove = output<string>();
 
-  readonly tableId = `tdot-new-points-${nextTableId++}`;
   readonly limit = signal(PAGE);
-  readonly onlyProblems = signal(false);
-  /** The row the focus is in: with only the IDs to change, it stays while its ID is fixed. */
-  readonly editing = signal<string | undefined>(undefined);
-  readonly listed = computed(() => listedRows(this.points(), this.problems(), this.onlyProblems(), this.editing()));
-  readonly shown = computed(() => this.listed().slice(0, this.limit()));
+  readonly shown = computed(() => this.points().slice(0, this.limit()));
 
   readonly kindLabel = KIND_LABEL;
   readonly kinds = kindText;
@@ -181,16 +131,6 @@ export class NewPointsComponent {
   readonly valueNeeded = VALUE_NEEDED;
   readonly address = (point: Config) => pointAddress(this.protocol(), point);
 
-  constructor() {
-    // With no ID to change left, all rows show again once the focus leaves the row just fixed: past
-    // the first page of all rows, it would go while the user still types.
-    effect(() => {
-      if (!this.problems().size && !this.editing()) {
-        untracked(() => this.onlyProblems.set(false));
-      }
-    });
-  }
-
   /** The next rows; the focus goes to the first of them, as the button may go. */
   showMore(): void {
     const first = this.shown().length;
@@ -198,7 +138,7 @@ export class NewPointsComponent {
     afterNextRender(
       () => {
         const row = this.host.nativeElement.querySelectorAll<HTMLElement>('tbody tr')[first];
-        const control = row?.querySelector<HTMLElement>('input, select, button');
+        const control = row?.querySelector<HTMLElement>('select');
         if (row && !control) {
           row.tabIndex = -1;
         }
@@ -208,39 +148,7 @@ export class NewPointsComponent {
     );
   }
 
-  /**
-   * Removes a row; the focus goes to the Remove of the row that takes its place, or of the one before.
-   * With only the IDs to change shown, the last of them gone shows all rows: then the row that takes
-   * its place among all.
-   */
-  removeRow(index: number, key: string): void {
-    const filtered = this.onlyProblems();
-    const position = filtered ? this.points().findIndex(p => p.key === key) : index;
-    // A row removed with the focus in it fires no focusout in every browser: it no longer counts as edited.
-    if (this.editing() === key) {
-      this.editing.set(undefined);
-    }
-    this.remove.emit(key);
-    afterNextRender(
-      () => {
-        const buttons = this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[data-tdot-remove]');
-        const at = filtered && !this.onlyProblems() ? position : index;
-        (buttons[at] ?? buttons[Math.min(at, buttons.length) - 1])?.focus();
-      },
-      { injector: this.injector }
-    );
-  }
-
-  /** The focus left a row: unless it went to another field of the row, the row no longer counts as edited. */
-  leaveRow(event: FocusEvent, key: string): void {
-    const next = event.relatedTarget;
-    const row = event.currentTarget as HTMLElement;
-    if (!(next instanceof Node && row.contains(next)) && this.editing() === key) {
-      this.editing.set(undefined);
-    }
-  }
-
-  /** What a row's fields are named after: the point's name, or its proposed ID. */
+  /** What a row's select is named after: the point's name, or its ID. */
   nameOf(p: NewPoint): string {
     return String(p.base['name'] ?? p.base['id'] ?? '');
   }

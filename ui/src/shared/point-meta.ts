@@ -1125,11 +1125,14 @@ export function kindsFromSamples(point: Config): PointKind[] {
 /** A set name or key the flows use verbatim: a plain identifier (ot-parameter-state `isValidSet`). */
 const SET_NAME = /^[A-Za-z0-9_]+$/;
 
+/** Whether the flows take `name` as a set name or literal fragment; they skip any other. */
+export const isSetName = (name: string): boolean => SET_NAME.test(name);
+
 /** Trimmed as the SDKs trim a device type: C's whitespace, not JavaScript's. */
 const trimC = (text: string): string => text.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, '');
 
 /** The names a `set` or `group` option holds: one string or a list, without empty or repeated ones. */
-function namesIn(value: unknown): string[] {
+export function namesIn(value: unknown): string[] {
   const names: string[] = [];
   for (const name of Array.isArray(value) ? value : [value]) {
     if (typeof name === 'string' && name && !names.includes(name)) {
@@ -1140,7 +1143,7 @@ function namesIn(value: unknown): string[] {
 }
 
 /** The set a key `<set>.<key>` names: split at its only dot, both halves non-empty (descriptor.rs `dotted_key`). */
-function dottedSet(key: unknown): string | undefined {
+export function dottedSet(key: unknown): string | undefined {
   if (typeof key !== 'string') {
     return undefined;
   }

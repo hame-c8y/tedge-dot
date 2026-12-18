@@ -569,12 +569,31 @@ a branch says that the scan did not read all of it.
   names the library the point comes from. It is found by its address, however the address is
   written.
 
-The table shows each point's ID, data type and unit, address, and what it becomes in Cumulocity, as
-Add device suggests it. Change the ID or what the point becomes in its row, or remove the point,
-which unticks its node. An ID that is empty, used twice, or one the device has already, also from a
-library, is marked with the reason, and **Add** stays disabled; the number above the table shows
-only these rows. A point set to Alarm says *Value needed*: set its limit in the point's drawer after
-Add. Of more than 100 points, the table shows the first 100 and **Show more**.
+**Points** lists each new point with its ID, data type and address, what it becomes in Cumulocity,
+and its names there. Change the ID in its row, or remove the point, which unticks its node.
+
+- **In Cumulocity** has a toggle per kind: measurement, alarm, event and parameter, in any
+  combination tedge-dot allows. It starts as Add device suggests. Measurement is off for a text
+  value. A point with all kinds off says *Not sent*; a method says *Called from Cumulocity*.
+- **Names** has a line per kind: the measurement's type, fragment and series, the alarm's type,
+  severity and condition, the event's type and condition, and the parameter's set and key. Names the
+  point sets itself are bold. Gray ones come from a library, the device, the file or the defaults.
+  A click on a line opens the fields of the point's drawer for that kind, and what you set there
+  goes into the new point.
+- *To fix*: an ID that is empty, used twice, or one the device has already, also from a library, and
+  a set name, key or fragment with characters other than letters, digits and `_`. **Add** stays
+  disabled while any is left. A click on their number shows only these rows.
+- *Warnings*: an alarm without its limit (*Value needed*), and in grouped output a series that two
+  points write, also with the device's own points, or a key used twice in a set. They don't stop
+  Add. A click on their number shows only these rows.
+
+Of more than 100 points, the list shows the first 100 and **Show more**.
+
+**Preview** shows what Add creates in Cumulocity, nested as Cumulocity stores it: measurements with
+their fragments and series, parameter sets with their keys, and the alarm and event types, each
+with the points that give it. Next to each kind is the JSON of one entry, with the scanned value, or
+`…` without one. With more than one measurement type or set, each is a row to open. A fragment or
+set shows 3 entries and **Show more**.
 
 **Add** writes the points after the device's or library's own, as one edit. Their addresses use the
 numbering of its namespace table, which gets the namespaces it lacks; without a table, it gets the

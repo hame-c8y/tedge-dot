@@ -362,6 +362,7 @@ export class ConnectorFormComponent {
       reads: deviceReads(this.config(), d, this.catalog()),
       ids: deviceIds(this.config(), d, this.catalog()),
       table: namespaceTable(this.config(), d),
+      names: { config: this.config(), device: d, deviceType: this.deviceType(), protocol: this.protocol(), deviceName: name || undefined },
     };
   }
 

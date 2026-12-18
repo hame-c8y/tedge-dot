@@ -189,6 +189,7 @@ export class LibraryFormComponent {
             ids: libraryIds(this.config()),
             table: namespaceTable(this.config(), undefined),
             fileId,
+            names: { config: this.config(), protocol: this.protocol(), deviceType: this.config()['library']?.type },
           }
         : {}),
       returnFocus: () => (added ? this.table()?.focusPoints(added) : this.table()?.focusAdd()),

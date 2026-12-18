@@ -8,7 +8,7 @@
 import type { Config } from '../generated/config-builder';
 import type { LibraryCatalog } from './libraries';
 import type { NamespaceIndex } from './namespace-file';
-import { addressKey, applyChange, pointKey, proposedPoint, translatePoint } from './namespace-points';
+import { addressKey, applyChange, nodeOfKey, pointKey, proposedPoint, translatePoint } from './namespace-points';
 import { libraryTables } from './override-address';
 import type { PointKind } from './point-meta';
 import { deviceRows, libraryRows } from './points-model';
@@ -101,12 +101,12 @@ export function idProblems(points: readonly { key: string; id: string }[], taken
 }
 
 /**
- * The rows the table lists: all, or with only those whose ID has to change, also the row being
- * edited, which stays until the user leaves it, so that a keystroke that fixes its ID doesn't take
+ * The rows the table lists: all, or only the marked ones (to fix, or with warnings), also the row
+ * being edited, which stays until the user leaves it, so that a keystroke that fixes it doesn't take
  * the field away.
  */
-export function listedRows<T extends { key: string }>(points: readonly T[], problems: ReadonlyMap<string, string>, onlyProblems: boolean, editing?: string): readonly T[] {
-  return onlyProblems ? points.filter(p => problems.has(p.key) || p.key === editing) : points;
+export function listedRows<T extends { key: string }>(points: readonly T[], marked: { has(key: string): boolean }, onlyMarked: boolean, editing?: string): readonly T[] {
+  return onlyMarked ? points.filter(p => marked.has(p.key) || p.key === editing) : points;
 }
 
 /**
@@ -116,16 +116,22 @@ export function listedRows<T extends { key: string }>(points: readonly T[], prob
 export class TickedPoint {
   readonly editable = true;
   readonly id: string;
-  private made?: { base: Config; point: Config; kind: PointKind };
+  private made?: { base: Config; point: Config };
 
   constructor(
     private readonly index: NamespaceIndex,
     readonly key: string,
-    proposedId: string,
+    private readonly proposedId: string,
     private readonly givenId: string | undefined,
-    private readonly chosen: PointKind | undefined
+    /** The point's `meta` as the user made it: undefined for the suggestion, null for none. */
+    readonly meta: Config | null | undefined
   ) {
     this.id = givenId ?? proposedId;
+  }
+
+  /** Whether this is the point these would make, so that it is kept and not made again. */
+  sameAs(index: NamespaceIndex, proposedId: string, givenId: string | undefined, meta: Config | null | undefined): boolean {
+    return this.index === index && this.proposedId === proposedId && this.givenId === givenId && this.meta === meta;
   }
 
   get base(): Config {
@@ -136,19 +142,25 @@ export class TickedPoint {
     return this.make().point;
   }
 
-  get kind(): PointKind {
-    return this.make().kind;
+  /** The node's value when it was scanned, as the namespace file writes it. */
+  get scanned(): string | undefined {
+    return this.index.byId.get(nodeOfKey(this.key))?.value;
   }
 
-  private make(): { base: Config; point: Config; kind: PointKind } {
+  private make(): { base: Config; point: Config } {
     if (!this.made) {
       const proposed = proposedPoint(this.index, this.key)!;
       const base = applyChange(proposed, { id: this.givenId });
-      const kind = this.chosen ?? suggestForPoint(proposed);
-      this.made = { base, point: withKind(base, kind), kind };
+      this.made = { base, point: this.meta === undefined ? withKind(base, suggestForPoint(proposed)) : withMeta(base, this.meta) };
     }
     return this.made;
   }
+}
+
+/** The point with `meta` in place of its own; null removes it. */
+function withMeta(point: Config, meta: Config | null): Config {
+  const { meta: _own, ...rest } = point;
+  return meta === null ? rest : { ...rest, meta: structuredClone(meta) };
 }
 
 /** A new point with its address in another table's numbering, made when its row shows. */

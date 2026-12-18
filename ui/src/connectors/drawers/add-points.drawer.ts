@@ -5,6 +5,7 @@ import { CoreModule } from '@c8y/ngx-components';
 import type { Config } from '../../generated/config-builder';
 import type { PointSource } from '../../shared/add-device';
 import type { LibraryCatalog } from '../../shared/libraries';
+import type { NamesContext } from '../../shared/new-point-names';
 import { type ParsedList, leaveOutTaken, parsePointList } from '../../shared/point-list';
 import { type PointRow, libraryClashes, libraryRows } from '../../shared/points-model';
 import type { ReadPoint } from '../../shared/scan-points';
@@ -96,6 +97,8 @@ export class AddPointsDrawerComponent extends EditorDrawer<NewPoints> implements
   table?: readonly string[];
   /** The namespace file to open, in place of the newest of the servers. */
   fileId?: string;
+  /** The file and device the points go to, which name them. */
+  names?: NamesContext;
 
   readonly columns = DRAWER_COLUMNS;
   readonly library = signal<string | undefined>(undefined);
@@ -124,7 +127,7 @@ export class AddPointsDrawerComponent extends EditorDrawer<NewPoints> implements
   /** Whether Add has something to add. The points of a scan are made at Add only: a folder can give 200 000. */
   readonly ready = computed(() => {
     if (this.source === 'server') {
-      return this.scan.points().length > 0 && !this.scan.problems().size;
+      return this.scan.points().length > 0 && !this.scan.toFix().size;
     }
     if (this.source === 'library') {
       return !!this.library();
@@ -136,7 +139,7 @@ export class AddPointsDrawerComponent extends EditorDrawer<NewPoints> implements
   private toAdd(): NewPoints | undefined {
     if (this.source === 'server') {
       const points = this.scan.result();
-      return points.length && !this.scan.problems().size ? { points, namespaces: [...this.scan.namespaces()] } : undefined;
+      return points.length && !this.scan.toFix().size ? { points, namespaces: [...this.scan.namespaces()] } : undefined;
     }
     if (this.source === 'library') {
       const library = this.library();
@@ -152,6 +155,7 @@ export class AddPointsDrawerComponent extends EditorDrawer<NewPoints> implements
       this.scan.reads.set(this.reads);
       this.scan.taken.set(this.ids);
       this.scan.table.set(this.table);
+      this.scan.nameFor(this.names ?? { config: {}, protocol: this.protocol, deviceName: this.of }, this.catalog);
       void this.scan.load(this.fileId);
     }
   }

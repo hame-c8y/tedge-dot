@@ -301,7 +301,7 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
       return true;
     }
     const unread = this.source() === 'list' && !!this.listText().trim() && !this.pointRows().length;
-    const ids = this.source() === 'server' ? this.scan.problems().size : this.duplicateIds().length;
+    const ids = this.source() === 'server' ? this.scan.toFix().size : this.duplicateIds().length;
     return !unread && !ids && (!this.savesLibrary() || !this.libraryNameProblem());
   });
   /** Pasted rows with an error, which Review names once more. */
@@ -403,6 +403,8 @@ export class AddDeviceDrawerComponent extends EditorDrawer<AddDeviceResult> impl
     }
     const endpoint = String(this.connectAddress()['endpoint'] ?? '');
     this.scan.configure(this.protocol(), endpoint ? [endpoint] : [], this.gatewayId);
+    // The new device has no settings of its own yet: its points are named by the file and the defaults.
+    this.scan.nameFor({ config: this.config, protocol: this.protocol(), deviceName: this.name() || undefined }, this.catalog);
     void this.scan.load();
   }
 

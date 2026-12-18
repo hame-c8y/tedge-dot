@@ -46,16 +46,17 @@ take the others. In a library's form, the same SHALL hold for the library's poin
 
 ### Requirement: Points from a namespace file
 In Browse server and in Add device, the table of the points from ticked nodes SHALL show each
-point's ID, data type and unit, address and what it becomes in Cumulocity, and SHALL say how many
-there are. The user SHALL be able to change the ID and what the point becomes, and to remove the
-point, which unticks it in the tree. Unticking a point SHALL drop what the user changed at it.
+point's ID with its data type, unit and address below it, what it becomes in Cumulocity as one
+toggle per kind, and the names it gets there (Requirement "Names of new points"), and SHALL say how
+many there are. The user SHALL be able to change the ID, to turn each kind on or off, and to remove
+the point, which unticks it in the tree. Unticking a point SHALL drop what the user changed at it.
 
 An ID that is empty, that two points in the table have, or that the device has already, also from a
 library, SHALL be marked at its row with the reason, and Add or Next SHALL stay disabled. The number
-of these rows SHALL show above the table, as a button that shows only them. The plugin SHALL not
-change an ID by itself. A point set to Alarm that has no limit or value yet SHALL say Value needed
-and SHALL not keep Add disabled, as the value is entered in the point's drawer. Of more than 100
-points, the table SHALL show the first 100 and offer Show more.
+of rows to fix SHALL show above the table, as a button that shows only them. The plugin SHALL not
+change an ID by itself. An alarm that has no limit or value yet SHALL say Value needed as a warning
+and SHALL not keep Add disabled, as the value can also be entered in the point's drawer later. Of
+more than 100 points, the table SHALL show the first 100 and offer Show more.
 
 #### Scenario: ID in use
 - **WHEN** Pump01 has a point `temperature` that reads another node, and a user ticks a node that gives the ID `temperature`
@@ -67,15 +68,81 @@ points, the table SHALL show the first 100 and offer Show more.
 
 #### Scenario: Two IDs to change among many
 - **WHEN** 130 points are ticked, and the 20th and the 120th have the same ID
-- **THEN** 2 IDs to change stands above the table, and a click on it shows these two rows
+- **THEN** 2 to fix stands above the table, and a click on it shows these two rows
+
+#### Scenario: Last row to fix removed
+- **WHEN** only the rows to fix are shown and the user removes the last of them
+- **THEN** all rows show again, and the focus is on Remove of the row that took its place
 
 #### Scenario: Number set to Alarm
-- **WHEN** a user sets `Pressure` (Double) to Alarm in Browse server and chooses Add
+- **WHEN** a user turns on Alarm for `Pressure` (Double) in Browse server and chooses Add
 - **THEN** its row said Value needed, the point is added, and the file shows 1 problem at that alarm until the limit is set
 
 #### Scenario: Remove a point
 - **WHEN** a user removes `mode` from the table while the tree shows a search that hides its node
 - **THEN** the point is gone, and its node isn't ticked when the search is cleared
+
+### Requirement: Names of new points
+For each kind a point from a ticked node has, its row SHALL show one line with the names it gets in
+Cumulocity: a measurement's type, fragment and series; each alarm's type, severity and condition;
+each event's type and condition; a parameter's set and key for each set, or its fragment. A name the
+point sets itself SHALL stand out from one it inherits or takes by default, as a legend above the
+table says. A point with no kind SHALL say Not sent, and a method point SHALL show Method only.
+
+The kind toggles SHALL allow every combination of measurement, alarm, event and parameter. The
+measurement toggle SHALL be disabled for a value that is neither a number nor a boolean. A line SHALL
+open the fields of its kind as the point's drawer has them, with where each value comes from. What
+the user enters there SHALL be written to the new point's `meta` at Add, never to the device's or
+the connector's settings.
+
+A set name or a parameter fragment that has other characters than letters, digits and `_` SHALL be
+marked at its line and count as to fix, as the flows skip it. Two points that get the same type,
+fragment and series in grouped output, including a point the device has, and two points with the
+same key in one set, SHALL be marked at both lines as warnings that don't keep Add disabled. The
+number of rows with warnings SHALL show above the table next to the rows to fix, as a button that
+shows only them.
+
+#### Scenario: Measurement and alarm
+- **WHEN** a user turns on the alarm toggle of `hydraulics_pressure`, a measurement
+- **THEN** its row has a measurement line and the line `hydraulics_pressure_alarm · major · above`, and Add writes both to the point's `meta`
+
+#### Scenario: Own series
+- **WHEN** a user opens the measurement line of `motor_temperature` and enters the series `Temperature`
+- **THEN** the line shows `Temperature` as the point's own and the type and fragment as inherited or default, each field says where its value comes from, and Add writes only `meta.measurement.series`
+
+#### Scenario: Same series
+- **WHEN** two new points get the series `Temperature` with the same type and fragment
+- **THEN** both lines say the other point writes the same series, 2 warnings stands above the table, and Add stays enabled
+
+#### Scenario: Set name with a space
+- **WHEN** a user enters the set `press line-2` for a parameter
+- **THEN** its line says letters, digits and _ only, 1 to fix stands above the table, and Add is disabled until the name is changed
+
+#### Scenario: Text value
+- **WHEN** the node is a String
+- **THEN** the measurement toggle is disabled and says why, and the alarm, event and parameter toggles can be turned on
+
+### Requirement: Preview of new points
+Beside the table, Preview SHALL show what Add creates in Cumulocity, read-only and nested as
+Cumulocity stores it: measurements by type, each holding its fragments, each holding its series with
+the points they come from; parameter sets holding their keys, and literal fragments; alarm and event
+types as lists with severity or condition. It SHALL say whether a reading gives one measurement per
+point or one per reading. Next to each kind, Preview SHALL show its JSON as Cumulocity stores it for
+the open entry, with the value when scanned where the namespace file has one, and a placeholder
+otherwise.
+
+Two points that write one series SHALL show as one series with both points and a warning. A name to
+fix SHALL show at its entry. With more than one measurement type or parameter set, each SHALL be a
+closed row with its counts and warnings that opens on click, and a fragment or set SHALL show 3
+entries and Show more.
+
+#### Scenario: Two fragments in one measurement
+- **WHEN** in grouped output, two new points have the fragment `press` and one the fragment `Hydraulics`, all of the type `press`
+- **THEN** Preview shows one measurement `press` holding both fragments, and its JSON holds both fragments in one reading
+
+#### Scenario: Many points
+- **WHEN** 161 points are ticked, in 3 measurement types and 2 parameter sets
+- **THEN** Preview shows 5 closed rows with their counts, and opening one shows 3 entries of each fragment or set and Show more
 
 ### Requirement: Choosing a namespace file
 Where nodes are picked, in Browse, Browse server and Add device, the newest namespace file of the

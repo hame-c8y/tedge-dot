@@ -210,6 +210,43 @@ open, also a Modbus one. The card leaves the tab. On the OT connectors page it k
 space, Upload, the gateway column, Create library, Download and Delete. Alternatives: keep it until #27 (two places to scan on one tab), or only hide it for Modbus files
 (still twice for OPC UA).
 
+### D12. Names in the row, and a preview
+
+Concept A of the mock-up "Naming points while browsing a server". Before, the table had one kind per
+point in a select and the names were the defaults: a type, fragment or set had to be fixed in each
+point's drawer after Add.
+
+- **Its own component.** The rows of a scan move from `tdot-new-points` to `tdot-scan-rows`, which
+  keeps the ID field, Remove, paging and the filter of D5. `tdot-new-points` keeps the read-only
+  rows of a library and the kind select of a pasted list in Add device.
+- **The point's meta by key.** `ScanPointsState` keeps what the user changed at a point as its
+  `meta`, by key, where it kept a kind. Without one, the point is the suggestion as before. A point
+  made for a row is kept while its key, ID and meta stay, so a change in one row doesn't make every
+  point again.
+- **Toggles** are `withCard` of point-meta.ts, which the point's drawer switches with, so every
+  combination the drawer allows is allowed here too.
+- **Lines** read what is in force: `measurementNamesInForce` with the file, the device and the new
+  point, the alarm and event defaults, `parameterPaths` with the device type in force. In single
+  output the device and connector levels don't apply, as in the point's drawer.
+- **The fields of a line** are `tdot-point-cards` with one card and no switch. Each open line has
+  its own `FormState`, bound to the new point, so the cards write the point's meta as they do in the
+  drawer, with the same hints of where a value comes from.
+- **Checks** are a plain module, `new-point-names.ts`: a set name or literal fragment that isn't a
+  plain identifier is to fix, as ot-parameter-state skips it; a series twice (as `seriesProblems`
+  compares, also with the device's points) or a key twice in a set is a warning, as is Value
+  needed. They run on the names of each point, made once per point.
+- **Preview** is a model of the same module: measurement types with fragments and series, sets with
+  keys, alarm and event types, and the JSON as Cumulocity stores it (doc/measurement-output.md, the
+  defaults of ot-alarm and ot-event, the twin fragment of contract §5.2). A value is the node's value
+  when scanned, else a placeholder by its kind. Of many entries, rows are closed and lists show 3.
+- **The host gives the context**: the connector form the file, the device and its type in force;
+  the library form the library; Add device the file without the new device, whose names are those of
+  a device without settings of its own.
+
+Alternatives: rules per kind for all points (concept B), not in tedge-dot and dropped; names set for
+many points at once, dropped from the mock-up; a flat table in Preview, which didn't show how series
+group into fragments and measurements.
+
 ## Risks / Trade-offs
 
 - [The change of several points goes away before there is a bulk action in the table] → a device's

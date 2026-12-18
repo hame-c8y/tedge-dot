@@ -185,25 +185,37 @@ describe('ticked points', () => {
   it('have their ID at once and become the point the node proposes, with the suggested kind', () => {
     const p = new TickedPoint(index, TEMP, String(proposed['id']), undefined, undefined);
     expect(p.id).toBe(proposed['id']);
-    const kind = suggestForPoint(proposed);
-    expect(p.kind).toBe(kind);
     expect(p.base).toEqual(proposed);
-    expect(p.point).toEqual(withKind(proposed, kind));
+    expect(p.point).toEqual(withKind(proposed, suggestForPoint(proposed)));
   });
 
-  it('take the ID and the kind the user gave', () => {
-    const p = new TickedPoint(index, TEMP, String(proposed['id']), 'outlet_temp', 'event');
+  it('take the ID and the meta the user gave, also none', () => {
+    const meta = { measurement: false, event: {} };
+    const p = new TickedPoint(index, TEMP, String(proposed['id']), 'outlet_temp', meta);
     expect(p.id).toBe('outlet_temp');
-    expect(p.kind).toBe('event');
     expect(p.base).toEqual(applyChange(proposed, { id: 'outlet_temp' }));
-    expect(p.point).toEqual(withKind(applyChange(proposed, { id: 'outlet_temp' }), 'event'));
+    expect(p.point).toEqual({ ...applyChange(proposed, { id: 'outlet_temp' }), meta });
+    expect(p.point['meta']).not.toBe(meta);
+    expect(new TickedPoint(index, TEMP, 'x', undefined, null).point['meta']).toBeUndefined();
+  });
+
+  it('are the same while key, ID and meta are', () => {
+    const meta = { measurement: false };
+    const p = new TickedPoint(index, TEMP, 'x', undefined, meta);
+    expect(p.sameAs(index, 'x', undefined, meta)).toBe(true);
+    expect(p.sameAs(index, 'x', 'y', meta)).toBe(false);
+    expect(p.sameAs(index, 'x', undefined, { measurement: false })).toBe(false);
+  });
+
+  it('give the value the node had when scanned', () => {
+    expect(new TickedPoint(index, TEMP, 'x', undefined, undefined).scanned).toBe(index.byId.get(TEMP.slice(0, TEMP.lastIndexOf('#')))?.value);
   });
 
   it("show their address in a table's numbering, the rest as they are", () => {
     const p = new TickedPoint(index, CURRENT, 'current', undefined, undefined);
     const to = [UA, 'urn:acme:line'];
     const moved = new MovedPoint(p, index.file.namespaces, [...to]);
-    expect([moved.key, moved.base, moved.kind, moved.editable]).toEqual([p.key, p.base, p.kind, true]);
+    expect([moved.key, moved.base, moved.editable]).toEqual([p.key, p.base, true]);
     expect(moved.point).toEqual(translatePoint(p.point, index.file.namespaces, [...to]));
     expect(moved.point['address']).toEqual({ node_id: 'ns=1;s=Line1.Motor', field: 'Current' });
   });

@@ -93,3 +93,17 @@
   change, as the contract and the checks stay the same
 - [x] 8.3 Release highlight `changes/browse-server-drawer.md`, which says where settings for all
   points of a device are now that the page's change of several points is gone
+
+## 9. Names in the row (design D12)
+
+- [x] 9.1 `new-point-names.ts` with tests: the lines of each kind with what is the point's own, the
+  checks (set names to fix; series, keys and values needed as warnings), the Preview's model and
+  its JSON
+- [x] 9.2 `ScanPointsState` keeps each point's meta by key in place of its kind, keeps made points
+  while their key, ID and meta stay, and takes the names' context from its host
+- [x] 9.3 `tdot-scan-rows`: toggles, lines, a line's fields through `tdot-point-cards` with one card,
+  the legend, to fix and warnings as filters; `tdot-new-points` loses the rows of a scan
+- [x] 9.4 Preview beside Points, with closed rows and Show more for many entries
+- [x] 9.5 Walk the scenarios in the app on the test gateway's scans, in Browse server and Add
+  device; the written TOML accepted by the editor's check and by tedge-dot in a container
+- [x] 9.6 `doc/c8y-connector-files.md` "Browse server", and the release highlight

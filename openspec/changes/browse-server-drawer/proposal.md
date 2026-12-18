@@ -29,6 +29,11 @@ it becomes in Cumulocity. A review of both on 17 December 2026, with scans of a 
 - **The points table can do more**, in both drawers: the ID can be edited, a point can be removed
   from its row, and IDs that are empty or used already are marked at their row and can be shown
   alone.
+- **New points are named in their row.** Each kind is a toggle, so a point can be a measurement and
+  an alarm. Each kind has a line with the names it gets in Cumulocity, which opens its fields as in
+  the point's drawer. A set name the flows would skip is to fix, a series or key used twice a
+  warning. A *Preview* beside the table shows what Add creates, nested as Cumulocity stores it, with
+  its JSON.
 - **Nodes the device reads already are marked**, through its own points or a library's, and can't be
   added again. This is the second part of hame-c8y/tedge-dot#22.
 - **The server's own diagnostics stay out** when a folder above them is ticked. *Server*, where OPC
@@ -58,6 +63,8 @@ Not part of this change:
 - **Tabs on the OT connectors page**, the names of the Namespaces list's parts and the scan dialog
   (hame-c8y/tedge-dot#27).
 - Removing points through the tree: that is done in the points table.
+- Names set for many new points at once, and rules per kind for all points: tedge-dot has no such
+  rules, and Device settings holds the names for all points of a device.
 - Any change on the gateway or to the namespace file format.
 
 ## Capabilities
@@ -81,7 +88,8 @@ first, on 2026-12-18.
 - `ui/`: `namespace-picker.component.ts` (1,122 lines), its two routes, the context it shares with
   the editor and the plain functions only it uses go away. The Add points drawer gets Browse server
   as a source; the scan, tree and table of Add device move into a part both drawers use; the tree
-  gets virtual scrolling. The gateway's tab loses the namespaces card.
+  gets virtual scrolling. The rows of a scan get their own component with kind toggles, name lines
+  and a Preview, reusing the point's drawer's cards. The gateway's tab loses the namespaces card.
 - The gateway: nothing changes. Scans use the operation gateways have today.
 - Files already in the repository or on a gateway: nothing changes.
 - Docs: *Points from a namespace scan* and *Add points* in `doc/c8y-connector-files.md`, which the
