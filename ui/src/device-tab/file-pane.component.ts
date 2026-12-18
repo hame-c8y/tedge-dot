@@ -17,9 +17,10 @@ import { type VersionChanges, installedOf, versionChanges } from '../shared/file
 import { type FileCheckOptions, checkFile } from '../shared/file-checks';
 import { declaresConnectionAlarm } from '../shared/connection-alarm';
 import { deviceNameClashes, effectiveServiceName, offlineSince, serviceNameClash, versionWarnings } from '../shared/gateway-checks';
-import { type GatewayFile, draftIsInstalled } from '../shared/gateway-files';
+import { type GatewayFile, draftIsInstalled, readsOnDiscard } from '../shared/gateway-files';
 import { type Confirmation, type InstallResult, type Step, followPending, install } from '../shared/install-flow';
 import { measurementChanges } from '../shared/measurement-changes';
+import { alertFailure } from '../shared/errors';
 import { readFailure } from '../shared/missing-file';
 import { fileOfType } from '../shared/naming';
 import { PickerContextService } from '../shared/picker-context.service';
@@ -610,10 +611,14 @@ export class FilePaneComponent {
   readonly gatewayText = computed(() => this.files.textOf(this.file().source));
   /** What the change started from: the draft's base, else the gateway's content. */
   readonly base = computed(() => this.file().draft?.base ?? this.gatewayText() ?? '');
-  /** What Changes and Install compare the change with: the gateway's content now, else the base. */
-  readonly before = computed(() => this.gatewayText() ?? this.base());
-  /** What the form marks as not installed yet: the differences from the gateway's content. A new file has no marks. */
-  readonly installed = computed(() => (this.file().draft?.isNew ? undefined : installedOf(this.before(), this.file().changes)));
+  /** Whether the gateway has no file to compare with: a new file, or one Not on gateway. */
+  private readonly noGatewayFile = computed(() => ['new', 'missing'].includes(this.file().status.kind));
+  /** What Changes and Install compare the change with: the gateway's content now, else the base; nothing for a file not on the gateway. */
+  readonly before = computed(() => (this.noGatewayFile() ? '' : (this.gatewayText() ?? this.base())));
+  /** What the form marks as not installed yet: the differences from the gateway's content. A file not on the gateway has no marks. */
+  readonly installed = computed(() =>
+    this.file().draft?.isNew || this.noGatewayFile() ? undefined : installedOf(this.before(), this.file().changes)
+  );
   /** Whether there is something to edit: a draft, or the gateway's content. */
   readonly editable = computed(() => !!this.file().draft || this.gatewayText() !== undefined);
   readonly movedOn = computed(() => {
@@ -799,8 +804,10 @@ export class FilePaneComponent {
     this.text.set(text);
     const f = this.file();
     const draft = this.files.draft(f.file.type);
-    const base = draft?.base ?? this.gatewayText() ?? '';
-    if (!draft?.isNew && text === base) {
+    // A change of a file the gateway no longer supports, such as after a removal, is a new file's.
+    const isNew = draft?.isNew || (f.status.kind === 'new' ? true : undefined);
+    const base = isNew && !draft?.isNew ? '' : (draft?.base ?? this.gatewayText() ?? '');
+    if (!isNew && text === base) {
       this.files.dropDraft(f.file.type);
       return;
     }
@@ -810,7 +817,7 @@ export class FilePaneComponent {
       started: draft?.started ?? new Date().toISOString(),
       kind: f.file.kind,
       protocol: f.file.protocol,
-      isNew: draft?.isNew,
+      isNew,
       source: draft?.source,
       uploaded: draft?.uploaded,
     });
@@ -834,9 +841,9 @@ export class FilePaneComponent {
     if (!ok) {
       return;
     }
-    const wasNew = !!this.files.draft(f.file.type)?.isNew && f.status.kind === 'new';
-    // Declared, but nothing of it known from the gateway, such as after a first install that failed.
-    const unread = !wasNew && !f.source && !['missing', 'reading', 'installing'].includes(f.status.kind);
+    // A file the gateway doesn't support is listed for its change only: without it, it leaves the list.
+    const wasNew = f.status.kind === 'new';
+    const unread = !wasNew && readsOnDiscard(f);
     // The steps of an install that has ended belong to the discarded change. One that waits for the gateway still runs.
     if (this.result() && this.result()?.kind !== 'pending') {
       this.closeSteps();
@@ -1066,7 +1073,7 @@ export class FilePaneComponent {
     try {
       await this.files.removeDeclaration(f.file, confirm);
     } catch (e) {
-      this.alert.addServerFailure(e);
+      alertFailure(this.alert, e);
     }
   }
 

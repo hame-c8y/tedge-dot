@@ -19,7 +19,9 @@ gateway.
   it is, byte for byte.
 - **One edit of a gateway's list at a time.** A declaration or a removal that starts while another
   one of the same gateway runs, such as Add file's Declare during a removal, waits for it, so that
-  neither sends a list without the other's change.
+  neither sends a list without the other's change. Across browsers and users, a declaration or a
+  removal sends nothing when the list was read again since it read it, as the other edit starts so.
+  thin-edge.io replaces the file without a check of its own.
 - **Discard reads a file the tab has no content of.** When Discard drops the change of a declared
   file of which nothing was read from the gateway, the pane reads it, so that a file that isn't
   there shows as Not on gateway, with Remove declaration. A file that is Not on gateway shows

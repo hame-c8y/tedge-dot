@@ -1,5 +1,40 @@
 ## MODIFIED Requirements
 
+### Requirement: Registering a file on a gateway
+To register a connector file `<name>` on a gateway, the UI SHALL request a fresh snapshot of
+`tedge-configuration-plugin`, append one `[[files]]` entry with the path
+`/etc/tedge/plugins/ot/<name>.toml`, the type `tedge-dot-<name>`, user and group `tedge` and mode
+`0o644`, and send the result back. A point library `<protocol>.<name>` SHALL get the path
+`/etc/tedge/plugins/ot/points.d/<protocol>/<name>.toml`, the type
+`tedge-dot-points.<protocol>.<name>`, and additionally `parent_user` and `parent_group` `tedge` and
+`parent_mode` `0o755`. Files registered in one send SHALL be appended in one edit. It SHALL keep the rest of the file unchanged, byte for byte. It
+SHALL show the entry for confirmation before sending. It SHALL refuse when the path is already
+registered under another type. Right before sending, it SHALL refuse, sending nothing, when a newer
+snapshot of `tedge-configuration-plugin` was taken since the one it read, such as for another
+browser's or user's edit, which one of the two sends would otherwise overwrite. The UI SHALL delete the temporary binary when the send of the list
+succeeded or failed, and SHALL keep it while that send is pending, so that a gateway that picks it
+up later still finds it.
+
+#### Scenario: Adding a connector file
+- **WHEN** a user adds the entry `tedge-dot-line-3` to a gateway that does not offer that type
+- **THEN** the gateway's list gains one entry for `/etc/tedge/plugins/ot/line-3.toml`, the gateway offers `tedge-dot-line-3`, and a `c8y_DownloadConfigFile` operation installs the file
+
+#### Scenario: Path registered under another type
+- **WHEN** the gateway's list already has `/etc/tedge/plugins/ot/line-3.toml` with the type `line3`
+- **THEN** the UI refuses to register it, names the existing type, and sends nothing
+
+#### Scenario: File already on the gateway
+- **WHEN** a user registers `modbus` on a gateway with the packaged `modbus.toml`
+- **THEN** the gateway offers `tedge-dot-modbus`, and its snapshot holds the packaged file
+
+#### Scenario: Gateway not picking up the list
+- **WHEN** the gateway doesn't pick up the send of the list while the UI waits
+- **THEN** the temporary binary stays, and the gateway can still download it when it connects
+
+#### Scenario: List read again before the send
+- **WHEN** another browser requests a snapshot of `tedge-configuration-plugin` while the confirmation of `tedge-dot-line-3` is open, and the user confirms
+- **THEN** the UI sends nothing, and says to try again
+
 ### Requirement: OT connectors device tab
 Devices whose `c8y_SupportedConfigurations` contains `tedge-configuration-plugin` SHALL get an "OT
 connectors" tab. Other devices SHALL not get it. The tab SHALL list the files the gateway manages,
@@ -34,8 +69,11 @@ file. Beside Create file, the pane SHALL offer Remove declaration, as "Removing 
 describes; when it is done, the file SHALL leave the list. The pane SHALL offer both while the file
 has no change, also when it has content of the file from an earlier send or snapshot, which it SHALL
 then show below them; a change to that content SHALL be installed like any other, also when it is
-the same as that content, which isn't on the gateway. A change made while the declaration is being
-removed SHALL stay, as a new file that Install declares again. Neither SHALL be available while the
+the same as that content, which isn't on the gateway: Changes SHALL show it as a new file, and the
+change SHALL stay until a send or a read that succeeded says the gateway has its content, also while
+the file is being read. A change of a file whose type the gateway no longer supports, such as one
+made while the declaration was being removed, SHALL stay, as a new file that Install declares again,
+also when the removal's wait for the gateway failed. Neither SHALL be available while the
 declaration is being removed, and Remove declaration SHALL not be while a file is being installed or
 another declaration removed. When Discard drops the change of a declared file of which the tab has
 no content from the gateway, such as after a first Install that declared the file and then failed,
@@ -60,7 +98,11 @@ gateway.
 
 #### Scenario: Same content as last written
 - **WHEN** `opcua2.toml` is Not on gateway with the content last written below, and a user creates it from a start that gives the same content
-- **THEN** the pane shows 1 change, and Install is enabled
+- **THEN** the pane shows 1 change, Changes shows a new file, and Install is enabled
+
+#### Scenario: Read with the same content as last written
+- **WHEN** a user chooses Sync from gateway for that file, and the read reports it missing again
+- **THEN** the change stays while the read runs and after it
 
 #### Scenario: Change during a removal
 - **WHEN** a user changes `opcua2.toml`'s content while its declaration is being removed
@@ -123,7 +165,13 @@ the file unchanged, byte for byte. It SHALL show the entry for confirmation befo
 that no file is deleted. It SHALL refuse, sending nothing, when the type is declared for another
 path or more than once, and when the entry cannot be taken out without changing the rest of the
 list, such as for a list written as an inline array. After the send it SHALL wait until the gateway
-no longer supports the type. A type the gateway no longer supports SHALL count as removed. In one
+no longer supports the type. A type the gateway no longer supports SHALL count as removed. It SHALL
+take an entry's type as thin-edge.io does: its `type`, else, only when it has none, its path. Right
+before sending, it SHALL refuse as "Registering a file on a gateway" does when the list was read
+again. When the wait ends without the gateway dropping the type, it SHALL say that the list no
+longer declares the type; when the list has no entry of a type the gateway still supports, such as
+then, Remove declaration SHALL wait for the gateway again without sending anything. A refusal or a
+failure SHALL show its reason. In one
 browser tab, the declarations and removals of a gateway SHALL run one at a time, on the tab, its
 dialogs and the OT connectors page alike: one that starts while another runs SHALL wait until that
 one has ended, and say so where it shows its steps.
@@ -139,6 +187,10 @@ one has ended, and say so where it shows its steps.
 #### Scenario: Declaration during a removal
 - **WHEN** a user declares `modbus` with Add file while the removal of `opcua2.toml`'s declaration still waits for the gateway
 - **THEN** the declaration starts once the removal has ended, and the gateway's list has the entry of `modbus` and not the one of `opcua2.toml`
+
+#### Scenario: Gateway slow to drop the type
+- **WHEN** the gateway still supports `tedge-dot-line3` when the wait after the send ends, and a user chooses Remove declaration again later
+- **THEN** the first attempt says that the list no longer declares `tedge-dot-line3`, and the second waits for the gateway without a confirmation or a send
 
 #### Scenario: Cancelled
 - **WHEN** a user cancels the confirmation

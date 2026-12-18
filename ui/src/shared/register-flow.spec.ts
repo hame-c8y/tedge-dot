@@ -59,6 +59,19 @@ describe('registerFiles', () => {
     expect(gw.calls).toEqual(['missingTypes', 'requestSnapshot', 'sendList', 'missingTypes']);
   });
 
+  it('sends nothing when the list was read again during the confirmation, such as by another browser', async () => {
+    const gw = fakeGateway(LIST);
+    await expect(
+      registerFiles(gw.steps, [LINE3], {
+        confirm: async () => (await gw.steps.requestSnapshot(), true),
+        progress: () => undefined,
+        snapshotWait: quick,
+      })
+    ).rejects.toThrow('Nothing was sent: try again.');
+    expect(gw.calls).not.toContain('sendList');
+    expect(gw.list()).toBe(LIST);
+  });
+
   it('does nothing when the gateway offers the type already', async () => {
     const gw = fakeGateway(LIST, [LINE3.type]);
     const result = await registerFiles(gw.steps, [LINE3], {
@@ -107,7 +120,7 @@ describe('registerFiles', () => {
     let served = 0;
     const steps: RegistrationSteps = {
       ...gw.steps,
-      latestSnapshotId: async () => 'old',
+      latestSnapshotId: async () => (served < 3 ? 'old' : 'new'),
       latestSnapshot: async () => (++served < 3 ? { id: 'old', text: 'not valid toml [[[' } : { id: 'new', text: LIST }),
     };
     await registerFiles(steps, [LINE3], {
@@ -174,12 +187,44 @@ describe('removeDeclaration', () => {
     expect(gw.list()).toBe(declared);
   });
 
-  it('sends nothing when the list has no entry of the type the gateway supports', async () => {
+  it('waits, sending nothing, for a gateway that supports a type its list no longer has', async () => {
     const gw = fakeGateway(LIST, [ACME.type]);
-    await expect(
-      removeDeclaration(gw.steps, ACME, { confirm: async () => true, progress: () => undefined, snapshotWait: quick })
-    ).rejects.toThrow(`has no entry of the type "${ACME.type}"`);
+    let checks = 0;
+    // The gateway applies the list it got earlier after a while, such as after a removal whose wait timed out.
+    const steps = { ...gw.steps, missingTypes: async (types: readonly string[]) => (++checks > 2 ? [...types] : []) };
+    const confirmed: string[] = [];
+    const result = await removeDeclaration(steps, ACME, {
+      confirm: async block => (confirmed.push(block), true),
+      progress: () => undefined,
+      snapshotWait: quick,
+      typeWait: quick,
+    });
+    expect(result).toBe('removed');
+    expect(confirmed).toEqual([]);
     expect(gw.calls).not.toContain('sendList');
+  });
+
+  it('says that the list was sent when the gateway keeps supporting the type', async () => {
+    const gw = fakeGateway(declared, [ACME.type]);
+    const steps = { ...gw.steps, missingTypes: async () => [] };
+    await expect(
+      removeDeclaration(steps, ACME, { confirm: async () => true, progress: () => undefined, snapshotWait: quick, typeWait: quick })
+    ).rejects.toThrow(`The gateway's list no longer declares ${ACME.type}, but the gateway still supports it.`);
+    expect(gw.calls).toContain('sendList');
+    expect(gw.list()).toBe(LIST);
+  });
+
+  it('sends nothing when the list was read again during the confirmation', async () => {
+    const gw = fakeGateway(declared, [ACME.type]);
+    await expect(
+      removeDeclaration(gw.steps, ACME, {
+        confirm: async () => (await gw.steps.requestSnapshot(), true),
+        progress: () => undefined,
+        snapshotWait: quick,
+      })
+    ).rejects.toThrow('Nothing was sent: try again.');
+    expect(gw.calls).not.toContain('sendList');
+    expect(gw.list()).toBe(declared);
   });
 
   it('sends nothing when the type is declared for another path', async () => {

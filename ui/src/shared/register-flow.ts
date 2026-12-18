@@ -64,6 +64,7 @@ export async function registerFiles(
     if (!(await options.confirm(plan.block))) {
       throw new RegistrationCancelled();
     }
+    await stillLatest(steps, snapshot);
     options.progress('Sending the extended list to the gateway');
     await steps.sendList(plan.text);
   }
@@ -81,7 +82,8 @@ export async function registerFiles(
  * Removes the declaration of `file`, a file the gateway has no file for: a fresh snapshot of the
  * list, the removal of its one entry (see planRemoval), the user's confirmation, the shorter list,
  * then waiting until the gateway no longer supports the type. Sends nothing when the gateway doesn't
- * support the type, or when the user cancels; refuses when the entry isn't this plugin's kind.
+ * support the type, or when the user cancels; refuses when the entry isn't this plugin's kind. A
+ * list without the entry, such as after a removal whose wait timed out, is waited for, not sent.
  */
 export async function removeDeclaration(
   steps: RegistrationSteps,
@@ -96,21 +98,40 @@ export async function removeDeclaration(
   if (plan.kind === 'conflict') {
     throw new Error(plan.message);
   }
-  if (plan.kind === 'absent') {
-    throw new Error(`The gateway's tedge-configuration-plugin.toml has no entry of the type "${file.type}".`);
+  if (plan.kind === 'remove') {
+    if (!(await options.confirm(plan.block))) {
+      throw new RegistrationCancelled();
+    }
+    await stillLatest(steps, snapshot);
+    options.progress('Sending the list without the entry to the gateway');
+    await steps.sendList(plan.text);
   }
-  if (!(await options.confirm(plan.block))) {
-    throw new RegistrationCancelled();
-  }
-  options.progress('Sending the list without the entry to the gateway');
-  await steps.sendList(plan.text);
   options.progress(`Waiting for the gateway to stop supporting ${file.type}`);
-  await waitFor(
-    async () => ((await steps.missingTypes([file.type])).length ? true : undefined),
-    `the gateway to stop supporting ${file.type}`,
-    options.typeWait ?? { timeoutMs: 2 * 60 * 1000 }
-  );
+  try {
+    await waitFor(
+      async () => ((await steps.missingTypes([file.type])).length ? true : undefined),
+      `the gateway to stop supporting ${file.type}`,
+      options.typeWait ?? { timeoutMs: 2 * 60 * 1000 }
+    );
+  } catch (e) {
+    // The list has no entry of the type any more: the gateway has yet to apply it.
+    if (e instanceof Error && e.message.startsWith('Timed out')) {
+      throw new Error(`The gateway's list no longer declares ${file.type}, but the gateway still supports it. Reload later, or choose Remove declaration again.`);
+    }
+    throw e;
+  }
   return 'removed';
+}
+
+/**
+ * Refuses to send a list read as `read` when a newer snapshot of it was taken since: every edit
+ * starts with one, so another browser's or user's edit may be under way, and one of the two sends
+ * would overwrite the other. thin-edge.io replaces the file without a check of its own.
+ */
+async function stillLatest(steps: RegistrationSteps, read: { id: string }): Promise<void> {
+  if ((await steps.latestSnapshotId()) !== read.id) {
+    throw new Error('The list of managed files was read again since, maybe for another change. Nothing was sent: try again.');
+  }
 }
 
 /** Per gateway, when the last edit of its list started in this browser tab has ended. */

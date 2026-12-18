@@ -122,6 +122,21 @@ describe('planRemoval', () => {
       return plan.kind === 'append' ? plan.text : text;
     }, LIST);
 
+  it('reads an empty type as thin-edge.io does: an empty type, not the path', () => {
+    const path = `/etc/tedge/plugins/ot/${ACME.name}.toml`;
+    const byPath = { ...ACME, type: path, path };
+    expect(planRemoval(`${LIST}\n[[files]]\npath = '${path}'\ntype = ''\n`, byPath)).toEqual({ kind: 'absent' });
+    expect(planRemoval(`${LIST}\n[[files]]\npath = '${path}'\n`, byPath).kind).toBe('remove');
+  });
+
+  it('takes out an entry whose table name is quoted', () => {
+    const quoted = declared(ACME, LINE3).replace(/\[\[files\]\]/g, (_, i: number) => (i % 2 ? `[["files"]]` : `[['files']]`));
+    const plan = planRemoval(quoted, ACME);
+    expect(plan.kind).toBe('remove');
+    expect(plan.kind === 'remove' && plan.text).not.toContain(ACME.type);
+    expect(plan.kind === 'remove' && plan.text).toContain(LINE3.type);
+  });
+
   it('takes out the entry the plugin appended, so the list reads as before', () => {
     const plan = planRemoval(declared(ACME), ACME);
     expect(plan).toEqual({ kind: 'remove', block: registrationBlock(ACME).trimEnd(), text: LIST });

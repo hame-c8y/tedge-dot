@@ -43,7 +43,8 @@ export function registeredFiles(text: string): RegisteredFile[] {
     .filter(f => typeof f['path'] === 'string')
     .map(f => {
       const path = f['path'] as string;
-      const type = typeof f['type'] === 'string' && f['type'] ? (f['type'] as string) : path;
+      // As thin-edge.io does: the path when the entry has no type; an empty type stays empty.
+      const type = typeof f['type'] === 'string' ? f['type'] : path;
       return { path, type };
     });
 }
@@ -138,8 +139,8 @@ export type RemovalPlan =
   /** Take `block` out of the list; `text` is the whole new list. */
   | { kind: 'remove'; block: string; text: string };
 
-/** A `[[files]]` table header, with a comment after it or not. */
-const FILES_HEADER = /^\s*\[\[\s*files\s*\]\]\s*(#[^\r\n]*)?\s*$/;
+/** A `[[files]]` table header, its key bare or quoted, with a comment after it or not. */
+const FILES_HEADER = /^\s*\[\[\s*(?:files|"files"|'files')\s*\]\]\s*(#[^\r\n]*)?\s*$/;
 /** Any table header: the end of the table before it. */
 const TABLE_HEADER = /^\s*\[/;
 
@@ -165,7 +166,7 @@ export function planRemoval(text: string, file: ManagedFile): RemovalPlan {
     if (typeof entry !== 'object' || entry === null || typeof entry['path'] !== 'string') {
       return [];
     }
-    const type = typeof entry['type'] === 'string' && entry['type'] ? entry['type'] : entry['path'];
+    const type = typeof entry['type'] === 'string' ? entry['type'] : entry['path'];
     return type === file.type ? [{ index: i, path: entry['path'] }] : [];
   });
   if (!matches.length) {

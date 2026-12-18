@@ -587,7 +587,8 @@ shows its status:
 - **Not on gateway**: the file is declared, but the gateway has no file at its path. The pane shows
   the path and offers **Create file** and **Remove declaration**. Content the tab has from an
   earlier send or snapshot stays below them: change it and *Install* to create the file again. A
-  change made while the declaration is being removed stays, as a new file.
+  change made while the declaration is being removed stays, as a new file, also when the removal
+  fails while waiting for the gateway.
 - **Not read**: Cumulocity has no content for the file yet. Selecting it reads it.
 - **1 change**, **2 changes** and so on: unsent changes in this browser.
 
@@ -744,8 +745,10 @@ the plugin:
    first library of that protocol arrives (thin-edge.io 2.1). Every file the send needs is in one
    entry list and one confirmation.
 
-4. sends the extended list back, leaving everything else in it unchanged byte for byte, and
-   removes the temporary upload once the send succeeded or failed;
+4. stops, sending nothing, if a newer snapshot of the list was taken since step 1, such as for a
+   change from another browser, and otherwise sends the extended list back, leaving everything else
+   in it unchanged byte for byte, and removes the temporary upload once the send succeeded or
+   failed;
 5. waits until the gateway supports every new type. Then the tab's install, or a send from the OT
    connectors page or the editor, sends the libraries and the file.
 
@@ -759,7 +762,9 @@ unchanged byte for byte. It stops, sending nothing, if the type is declared for 
 than once, or if the list is written in a way it can't take the entry out of cleanly, such as an
 inline array; change such a list by hand. No file on the gateway is deleted. In one browser tab,
 declarations and removals of a gateway run one at a time: one that starts while another runs waits
-for it.
+for it. Across browsers, both stop as in step 4 when the list was read again. If the gateway still
+supports the type when the wait ends, the tab says so; **Remove declaration** again later waits for
+the gateway without sending anything.
 
 ## Moving from a file declared by hand
 
