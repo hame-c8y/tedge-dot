@@ -72,18 +72,30 @@ export function scanChoices(stored: readonly StoredScan[], protocol: string, end
 export interface LibraryUser {
   name: string;
   endpoint?: string;
+  /** On a gateway's tab: whether the gateway's files have the device, which a scan needs; false for one only in an unsent change. */
+  installed?: boolean;
 }
 
-/** The devices that use the library `name` of `protocol`, in the order of the connector files `configs` and their devices. */
-export function devicesUsing(configs: readonly Config[], protocol: string | undefined, name: string): LibraryUser[] {
+/**
+ * The devices that use the library `name` of `protocol`, in the order of the connector files
+ * `configs` and their devices. With `installed`, the names of the devices the gateway has, each
+ * says whether it is one of them.
+ */
+export function devicesUsing(configs: readonly Config[], protocol: string | undefined, name: string, installed?: ReadonlySet<string>): LibraryUser[] {
   return configs
     .filter(c => c['connector']?.['protocol'] === protocol)
     .flatMap(c => (Array.isArray(c['device']) ? (c['device'] as Config[]) : []))
     .filter(d => referencedLibraries({ device: [d] }).includes(name))
     .map(d => {
       const endpoint = d['protocol_address']?.['endpoint'];
-      return { name: String(d['name'] ?? ''), ...(typeof endpoint === 'string' && endpoint ? { endpoint } : {}) };
+      const device = String(d['name'] ?? '');
+      return { name: device, ...(typeof endpoint === 'string' && endpoint ? { endpoint } : {}), ...(installed ? { installed: installed.has(device) } : {}) };
     });
+}
+
+/** Whether a scan can find `devices`' only device: not when it is only in an unsent change. */
+export function scanInstalled(devices: readonly LibraryUser[]): boolean {
+  return devices.length !== 1 || devices[0].installed !== false;
 }
 
 /** The devices' endpoints, in their order and without repeats. */

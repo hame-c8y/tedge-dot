@@ -62,6 +62,12 @@ const FINISHED = new Set(['SUCCESSFUL', 'FAILED']);
 /** How far back a finished send still gets its uploads cleaned up when the tab sees it. */
 const CLEAN_UP_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/** The names of a connector file's devices. */
+function deviceNames(config: Config | undefined): string[] {
+  const devices = config?.['device'];
+  return Array.isArray(devices) ? (devices as Config[]).map(d => String(d['name'] ?? '')) : [];
+}
+
 /**
  * The files a gateway manages, as its OT connectors tab shows them: the gateway, its newest
  * configuration operations and snapshots, the user's unsent drafts, and the files' contents, kept
@@ -288,10 +294,28 @@ export class GatewayFilesService {
     });
   }
 
-  /** The devices here that use the library `f`, unsent changes included: Browse opens their servers' namespace files. */
+  /**
+   * The devices here that use the library `f`, unsent changes included: Browse opens their servers'
+   * namespace files. Each says whether the gateway's files have it, which a scan needs.
+   */
   devicesOfLibrary(f: GatewayFile): LibraryUser[] {
-    const configs = this.files().flatMap(o => (o.file.kind === 'connector' ? [this.configOf(o) ?? {}] : []));
-    return f.file.kind === 'library' ? devicesUsing(configs, f.file.protocol, f.file.name) : [];
+    if (f.file.kind !== 'library') {
+      return [];
+    }
+    const connectors = this.files().filter(o => o.file.kind === 'connector');
+    const configs = connectors.map(o => this.configOf(o) ?? {});
+    const installed = new Set(connectors.flatMap(o => deviceNames(this.installedConfigOf(o))));
+    return devicesUsing(configs, f.file.protocol, f.file.name, installed);
+  }
+
+  /** A file as the gateway has it, parsed; undefined when it has none or it can't be read. */
+  private installedConfigOf(f: GatewayFile): Config | undefined {
+    const text = this.textOf(f.source);
+    try {
+      return text === undefined ? undefined : parseToml(text);
+    } catch {
+      return undefined;
+    }
   }
 
   /** A file's newest text parsed, the unsent change first; undefined when there is none or it can't be read. */

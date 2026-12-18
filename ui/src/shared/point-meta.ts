@@ -1194,7 +1194,8 @@ export function parameterPaths(point: Config, deviceType: string | undefined, pr
   }
   const key = typeof options['key'] === 'string' && options['key'] ? options['key'] : id;
   const inSet = dottedSet(key) === undefined ? key : key.slice(key.indexOf('.') + 1);
-  return parameterSets(point, deviceType, protocol).map(set => `${set}.${inSet}`);
+  // A key the flows can't publish under gives way to the point's ID (ot-parameter-state `keyName`).
+  return parameterSets(point, deviceType, protocol).map(set => `${set}.${SET_NAME.test(inSet) ? inSet : id}`);
 }
 
 /** What each field of the Parameter card is for. */

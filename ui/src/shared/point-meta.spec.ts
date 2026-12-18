@@ -567,6 +567,12 @@ describe('parameterPaths', () => {
   it('gives a literal fragment alone', () => {
     expect(paths('{ parameter = { fragment = "pump_speed", set = "pump", key = "speed" } }')).toEqual(['pump_speed']);
   });
+
+  it('takes the point id for a key the flows cannot publish under', () => {
+    expect(paths('{ parameter = { key = "bad key", set = "pump" } }')).toEqual(['pump.p']);
+    expect(paths('{ parameter = { key = "firmware.bad key" } }')).toEqual(['firmware.p']);
+    expect(paths('{ parameter = { key = "a.b.c", set = "pump" } }')).toEqual(['pump.p']);
+  });
 });
 
 describe('parameterFieldUnused', () => {

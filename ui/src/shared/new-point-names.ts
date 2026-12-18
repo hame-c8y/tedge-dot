@@ -100,6 +100,8 @@ export const NO_NAMES: UsedNames = { series: new Map(), keys: new Map() };
 /** A set name or literal fragment the flows would skip. */
 export const SET_NAME_PROBLEM = 'Set: letters, digits and _ only';
 export const FRAGMENT_NAME_PROBLEM = 'Fragment: letters, digits and _ only';
+/** A key the flows can't publish under, so they take the point's ID (ot-parameter-state `keyName`). */
+export const KEY_NAME_PROBLEM = 'Key: letters, digits and _, or set.key';
 
 const OP_TEXT: Readonly<Record<Condition['op'], string>> = {
   true: 'while true',
@@ -109,8 +111,15 @@ const OP_TEXT: Readonly<Record<Condition['op'], string>> = {
   not_equals: 'not equals',
 };
 
-/** "above 280", "equals 1, 2", "while true"; an event without a condition is raised "on change". */
-export function conditionText(when: Condition | undefined, event = false): string {
+/**
+ * "above 280", "equals 1, 2", "while true"; an event without a condition is raised "on change".
+ * An event with `every` is raised for each sample that meets its condition (flows/ot-event `onSample`):
+ * "every sample", "every sample above 280".
+ */
+export function conditionText(when: Condition | undefined, event = false, every = false): string {
+  if (event && every) {
+    return when ? `every sample ${conditionText(when)}` : 'every sample';
+  }
   if (!when) {
     return 'on change';
   }
@@ -157,8 +166,19 @@ export function parameterNameProblem(point: Config): { field: 'set' | 'key' | 'f
     return isSetName(card.fragment) ? undefined : { field: 'fragment', message: FRAGMENT_NAME_PROBLEM };
   }
   const dotted = card.key === undefined ? undefined : dottedSet(card.key);
+  if (dotted !== undefined && !isSetName(dotted)) {
+    return { field: 'key', message: SET_NAME_PROBLEM };
+  }
+  if (card.key !== undefined) {
+    // The part after the set of a key that names it, else the whole key: one dot more, or none
+    // after it, and the flows publish under the point's ID instead.
+    const name = dotted !== undefined ? String(card.key).slice(dotted.length + 1) : String(card.key);
+    if (!isSetName(name)) {
+      return { field: 'key', message: KEY_NAME_PROBLEM };
+    }
+  }
   if (dotted !== undefined) {
-    return isSetName(dotted) ? undefined : { field: 'key', message: SET_NAME_PROBLEM };
+    return undefined;
   }
   return namesIn(card.set).some(name => !isSetName(name)) ? { field: 'set', message: SET_NAME_PROBLEM } : undefined;
 }
@@ -221,7 +241,7 @@ export function pointNames(ctx: NamesContext, point: Config): PointNames {
       index,
       parts: [
         { text: event.type ?? eventDefaults(id, event.when).type, own: event.type !== undefined },
-        { text: conditionText(event.when, true), own: event.when !== undefined },
+        { text: conditionText(event.when, true, event.every === true), own: event.when !== undefined || event.every === true },
       ],
     };
     const warning = eventWarning(event);
@@ -486,7 +506,7 @@ export function previewOf(ctx: NamesContext, points: readonly PreviewPoint[]): P
       const type = event.type ?? defaults.type;
       const entry = pushTo<PreviewEvent>(events, type, () => ({
         type,
-        condition: conditionText(event.when, true),
+        condition: conditionText(event.when, true, event.every === true),
         text: renderText(event.text ?? defaults.text, id, sampleValue(point, scanned), unit, ctx.deviceName),
         points: [],
       }));

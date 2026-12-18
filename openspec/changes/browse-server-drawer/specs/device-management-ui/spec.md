@@ -85,9 +85,9 @@ more than 100 points, the table SHALL show the first 100 and offer Show more.
 ### Requirement: Names of new points
 For each kind a point from a ticked node has, its row SHALL show one line with the names it gets in
 Cumulocity: a measurement's type, fragment and series; each alarm's type, severity and condition;
-each event's type and condition; a parameter's set and key for each set, or its fragment. A name the
-point sets itself SHALL stand out from one it inherits or takes by default, as a legend above the
-table says. A point with no kind SHALL say Not sent, and a method point SHALL show Method only.
+each event's type and condition, or that it is raised for every sample; a parameter's set and key
+for each set, or its fragment. A name the point sets itself SHALL stand out from one it inherits or
+takes by default, as a legend above the table says. A point with no kind SHALL say Not sent, and a method point SHALL show Method only.
 
 The kind toggles SHALL allow every combination of measurement, alarm, event and parameter. The
 measurement toggle SHALL be disabled for a value that is neither a number nor a boolean. A line SHALL
@@ -96,7 +96,9 @@ the user enters there SHALL be written to the new point's `meta` at Add, never t
 the connector's settings.
 
 A set name or a parameter fragment that has other characters than letters, digits and `_` SHALL be
-marked at its line and count as to fix, as the flows skip it. Two points that get the same type,
+marked at its line and count as to fix, as the flows skip it. So SHALL a key whose name in the set,
+the whole key or its part after the set, has other characters or another dot, as the flows publish
+it under the point's ID instead. Two points that get the same type,
 fragment and series in grouped output, including a point the device has, and two points with the
 same key in one set, SHALL be marked at both lines as warnings that don't keep Add disabled. The
 number of rows with warnings SHALL show above the table next to the rows to fix, as a button that
@@ -117,6 +119,14 @@ shows only them.
 #### Scenario: Set name with a space
 - **WHEN** a user enters the set `press line-2` for a parameter
 - **THEN** its line says letters, digits and _ only, 1 to fix stands above the table, and Add is disabled until the name is changed
+
+#### Scenario: Key with a space
+- **WHEN** a user enters the key `pump.bad key` for a parameter
+- **THEN** its line and the Key field say which characters a key may have, 1 to fix stands above the table, and Add is disabled until the key is changed
+
+#### Scenario: Event for every sample
+- **WHEN** a user turns on Every sample in the event fields of `door_open`
+- **THEN** its event line and Preview say every sample in place of on change
 
 #### Scenario: Text value
 - **WHEN** the node is a String
@@ -169,13 +179,15 @@ On a gateway's tab, Browse and Browse server SHALL offer to scan: Scan the devic
 its server, and Scan again beside the date of the open one. The scan dialog SHALL start with the
 device the open file was made from, when that gateway made it, else with the open device, and for a
 library that several devices use, with none. In place of the scan, it SHALL say to install the
-device first when the gateway's file doesn't have it, and that the gateway can't scan when it
+device first when the gateway's files don't have it, also when it is the only device that uses a
+library, and that the gateway can't scan when it
 doesn't announce `c8y_ScanAddressSpace`. Users who may not send operations SHALL get no offer to
 scan, and under Management and in Add device there SHALL be none.
 
 The new file SHALL open. After Scan again, the ticks and changes at nodes it still has SHALL stay.
 When the user closed the scan dialog before the scan ended, the new file SHALL only be listed, and
-the open one SHALL stay open and in the list, also when the new one replaced it.
+the open one, or the one opening, SHALL stay open and in the list, also when the new one replaced
+it. A file the new one replaced SHALL leave the list once the user opens another file.
 
 #### Scenario: First scan
 - **WHEN** a user opens Browse server for Pump01, which is installed and has no namespace file, chooses Scan the device and waits for the scan to succeed
@@ -192,6 +204,18 @@ the open one SHALL stay open and in the list, also when the new one replaced it.
 #### Scenario: Gateway that can't scan
 - **WHEN** the gateway doesn't announce `c8y_ScanAddressSpace`
 - **THEN** the drawer says that it can't scan, and offers the stored namespace files and Upload
+
+#### Scenario: Library of a device not installed yet
+- **WHEN** Pump02, added to `opcua-pump.toml` before Install, is the only device that uses the library `pump-v2`, and a user opens Browse server in the library's form
+- **THEN** the drawer says to install Pump02 first, and offers no scan
+
+#### Scenario: Scan ends while a picked file opens
+- **WHEN** a user closes the scan dialog, picks the file of Line2, and the scan ends while that file is still being read
+- **THEN** Line2's file opens, and the new file is only listed
+
+#### Scenario: Leave a replaced file
+- **WHEN** Scan again ended with its dialog closed, so the replaced file stays open and listed, and the user then opens the new file
+- **THEN** the replaced file is no longer in the list
 
 #### Scenario: Scan in a library
 - **WHEN** Pump01 and Pump02 use the library `pump-v2`, the open namespace file was made from Pump02, and a user chooses Scan again in the library's form

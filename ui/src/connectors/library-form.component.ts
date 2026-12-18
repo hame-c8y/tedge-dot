@@ -8,7 +8,7 @@ import type { PointSource } from '../shared/add-device';
 import { type Installed, changedKeys } from '../shared/file-changes';
 import type { FileCheckOptions } from '../shared/file-checks';
 import { addLibraryPoint } from '../shared/form-model';
-import { type LibraryUser, endpointsOf } from '../shared/namespace-match';
+import { type LibraryUser, endpointsOf, scanInstalled } from '../shared/namespace-match';
 import { exportPointList } from '../shared/point-list';
 import { type PointView, contextOf, pointView } from '../shared/point-views';
 import { libraryRows, namespaceTable, removalText, withNewLibraryPoints, withScannedPoints, withoutLibraryPoints } from '../shared/points-model';
@@ -184,6 +184,7 @@ export class LibraryFormComponent {
             endpoints: endpointsOf(users),
             gateway: this.gateway(),
             scanDevice: users.length === 1 ? users[0].name : undefined,
+            installed: scanInstalled(users),
             ofLibrary: true,
             reads: libraryReads(this.config()),
             ids: libraryIds(this.config()),

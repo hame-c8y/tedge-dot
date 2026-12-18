@@ -29,6 +29,8 @@ export class ScanChoiceState {
   private readonly intents = new OpenIntents();
   /** What the list was read for: it is read again only for other servers. */
   private listedFor?: string;
+  /** The IDs of every stored file at the last read: a file a newer scan replaced is not one of them. */
+  private stored: ReadonlySet<string> = new Set();
 
   readonly protocol = signal('opcua');
   /** The servers whose files come first, in this order. */
@@ -90,6 +92,7 @@ export class ScanChoiceState {
       return false;
     }
     const stored = entries.map(e => ({ id: String(e.mo.id), meta: e.meta, lastUpdated: e.mo['lastUpdated'] }));
+    this.stored = new Set(stored.map(s => s.id));
     const choices = scanChoices(stored, this.protocol(), this.endpoints(), this.gatewayId());
     const open = this.openChoice();
     this.choices.set(open && !choices.some(c => c.id === open.id) ? [open, ...choices] : choices);
@@ -113,6 +116,9 @@ export class ScanChoiceState {
 
   private async readFile(id: string, latest: () => boolean): Promise<void> {
     const before = this.index();
+    // The file left stays listed only while it is stored: one a newer scan replaced is deleted, and
+    // opening it again would fail.
+    this.choices.update(choices => choices.filter(c => c.id === id || this.stored.has(c.id)));
     this.fileId.set(id);
     this.index.set(undefined);
     this.fileError.set(undefined);
@@ -140,8 +146,8 @@ export class ScanChoiceState {
   }
 
   /**
-   * A scan made a new file: it opens when the user still watched the dialog or nothing is open;
-   * else it is only listed, and the open file stays.
+   * A scan made a new file: it opens when the user still watched the dialog or no file is open or
+   * opening; else it is only listed, and the open file, or the one opening, stays.
    */
   async scanned(id: string, watching: boolean): Promise<void> {
     // Watched, the file opens as a new scan, also when the dialog's button asks for it meanwhile.
@@ -149,9 +155,14 @@ export class ScanChoiceState {
     if (!(await this.list().catch(() => false)) || !counts()) {
       return;
     }
-    if (watching || !this.index()) {
+    if (watching || !this.occupied()) {
       await this.open(id);
     }
+  }
+
+  /** Whether a file is open, or opening: one that failed to open leaves room for another. */
+  private occupied(): boolean {
+    return !!this.index() || (!!this.fileId() && !this.fileError());
   }
 
   /** An uploaded file, or one the scan dialog offers instead: listed and opened. */

@@ -2,6 +2,7 @@ import { type Config, parseToml } from '../generated/config-builder';
 import { LibraryCatalog } from './libraries';
 import {
   FRAGMENT_NAME_PROBLEM,
+  KEY_NAME_PROBLEM,
   NO_NAMES,
   type NamesContext,
   SET_NAME_PROBLEM,
@@ -90,6 +91,17 @@ describe('the names of a new point', () => {
     expect(names.keys).toEqual([]);
     expect(pointNames(grouped, point('setpoint', { meta: { parameter: { key: 'a b.x' } } })).error).toBe(SET_NAME_PROBLEM);
     expect(pointNames(grouped, point('setpoint', { meta: { parameter: { fragment: 'pump speed' } } })).error).toBe(FRAGMENT_NAME_PROBLEM);
+  });
+
+  it('take a key the flows publish under the point ID instead as to fix', () => {
+    const keyed = (key: string) => pointNames(grouped, point('setpoint', { meta: { measurement: false, parameter: { key } } }));
+    for (const key of ['bad key', 'a.b.c', 'pump.bad key', 'pump.', '.speed']) {
+      expect([key, keyed(key).error]).toEqual([key, KEY_NAME_PROBLEM]);
+    }
+    expect(keyed('pump.bad key').lines[0].error).toBe(KEY_NAME_PROBLEM);
+    expect(keyed('pump.speed').error).toBeUndefined();
+    expect(texts(keyed('pump.speed').lines[0])).toEqual(['*pump.speed']);
+    expect(keyed('speed_2').error).toBeUndefined();
   });
 
   it('say Not sent without a kind, and Method for a method', () => {
@@ -198,6 +210,15 @@ describe('helpers', () => {
     expect(conditionText({ op: 'true' }, true)).toBe('becomes true');
     expect(conditionText({ op: 'equals', values: [1, 2] })).toBe('equals 1, 2');
     expect(conditionText({ op: 'above' })).toBe('above');
+  });
+
+  it('write an event raised for every sample', () => {
+    expect(conditionText(undefined, true, true)).toBe('every sample');
+    expect(conditionText({ op: 'above', value: 280 }, true, true)).toBe('every sample above 280');
+    expect(conditionText({ op: 'true' }, true, true)).toBe('every sample while true');
+    const every = point('door', { datatype: 'bool', meta: { event: { every: true } } });
+    expect(texts(pointNames(single, every).lines.find(l => l.kind === 'event')!)).toEqual(['door_event', '*every sample']);
+    expect(previewOf(single, [{ id: 'door', point: every }]).events[0].condition).toBe('every sample');
   });
 
   it('read a scanned value by the point value', () => {

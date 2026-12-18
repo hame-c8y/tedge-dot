@@ -576,8 +576,9 @@ and its names there. Change the ID in its row, or remove the point, which untick
   combination tedge-dot allows. It starts as Add device suggests. Measurement is off for a text
   value. A point with all kinds off says *Not sent*; a method says *Called from Cumulocity*.
 - **Names** has a line per kind: the measurement's type, fragment and series, the alarm's type,
-  severity and condition, the event's type and condition, and the parameter's set and key. Names the
-  point sets itself are bold. Gray ones come from a library, the device, the file or the defaults.
+  severity and condition, the event's type and condition, or *every sample*, and the parameter's
+  set and key. Names the point sets itself are bold. Gray ones come from a library, the device,
+  the file or the defaults.
   A click on a line opens the fields of the point's drawer for that kind, and what you set there
   goes into the new point.
 - *To fix*: an ID that is empty, used twice, or one the device has already, also from a library, and
