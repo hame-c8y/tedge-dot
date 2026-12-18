@@ -1,4 +1,4 @@
-import { Latest, LatestLoad, stillListed } from './choices';
+import { Latest, LatestLoad, OpenIntents, stillListed } from './choices';
 
 describe('Latest', () => {
   it("keeps the later choice's answer, whichever comes first", async () => {
@@ -90,6 +90,54 @@ describe('LatestLoad', () => {
     back.finish();
     await b;
     expect([first.results, other.results, back.results]).toEqual([[false], [false], [true]]);
+  });
+});
+
+describe('OpenIntents', () => {
+  it('lets only the latest reason open its file', () => {
+    const intents = new OpenIntents();
+    const first = intents.next();
+    const second = intents.next();
+    expect(first()).toBe(false);
+    expect(second()).toBe(true);
+  });
+
+  it('lets an upload give way to a file picked while the list loads', () => {
+    const intents = new OpenIntents();
+    const upload = intents.next();
+    intents.pick();
+    expect(upload()).toBe(false);
+  });
+
+  it('lets a scan the user did not watch open a file only while nothing newer came', () => {
+    const intents = new OpenIntents();
+    const quiet = intents.unchanged();
+    expect(quiet()).toBe(true);
+    const upload = intents.next();
+    expect(quiet()).toBe(false);
+    expect(upload()).toBe(true);
+  });
+
+  it("keeps a watched scan's file a new scan when the dialog asks for it before the list is read", () => {
+    const intents = new OpenIntents();
+    const scan = intents.scanned('new');
+    const button = intents.next();
+    expect(scan()).toBe(false);
+    expect(button()).toBe(true);
+    expect(intents.isRescan('new')).toBe(true);
+    expect(intents.isRescan('other')).toBe(false);
+  });
+
+  it('ends a new scan once its file opened, or once the user picks a file', () => {
+    const intents = new OpenIntents();
+    intents.scanned('new');
+    intents.done('other');
+    expect(intents.isRescan('new')).toBe(true);
+    intents.done('new');
+    expect(intents.isRescan('new')).toBe(false);
+    intents.scanned('new');
+    intents.pick();
+    expect(intents.isRescan('new')).toBe(false);
   });
 });
 

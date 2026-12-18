@@ -4,7 +4,7 @@ import { CoreModule, Permissions } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
-import { Latest, LatestLoad } from '../../shared/choices';
+import { Latest, LatestLoad, OpenIntents } from '../../shared/choices';
 import { errorText } from '../../shared/errors';
 import { type NamespaceIndex, indexNamespace } from '../../shared/namespace-file';
 import { type ScanChoice, sameEndpoint, scanChoices } from '../../shared/namespace-match';
@@ -26,6 +26,7 @@ export class ScanChoiceState {
   private readonly loads = new Latest();
   private readonly lists = new Latest();
   private readonly openings = new LatestLoad();
+  private readonly intents = new OpenIntents();
   /** What the list was read for: it is read again only for other servers. */
   private listedFor?: string;
 
@@ -61,10 +62,11 @@ export class ScanChoiceState {
     this.listedFor = key;
     // Another load, such as for the endpoint typed next, takes over the list's state.
     const latest = this.loads.next();
+    const counts = this.intents.next();
     this.loading.set(true);
     this.listError.set(undefined);
     try {
-      if ((await this.list()) && latest()) {
+      if ((await this.list()) && latest() && counts()) {
         await this.open(id ?? this.choices()[0]?.id);
       }
     } catch (e) {
@@ -101,7 +103,9 @@ export class ScanChoiceState {
    */
   async open(id: string | undefined): Promise<void> {
     if (!id || (id === this.fileId() && this.index())) {
-      this.again = false;
+      if (id) {
+        this.intents.done(id);
+      }
       return;
     }
     return this.openings.start(id, latest => this.readFile(id, latest));
@@ -115,7 +119,7 @@ export class ScanChoiceState {
     try {
       const index = indexNamespace(await this.files.read(id));
       if (latest()) {
-        const same = !!before && sameEndpoint(before.file.server.endpoint, index.file.server.endpoint) && this.again;
+        const same = !!before && sameEndpoint(before.file.server.endpoint, index.file.server.endpoint) && this.intents.isRescan(id);
         this.opened(index, same ? before : undefined);
         this.index.set(index);
       }
@@ -125,30 +129,35 @@ export class ScanChoiceState {
         this.fileError.set(errorText(e));
       }
     } finally {
-      this.again = false;
+      this.intents.done(id);
     }
   }
 
-  /** Set while the file of a new scan opens: it is the same server's, not another choice. */
-  private again = false;
+  /** A file picked from the list: it wins over every file still waiting for the list to open. */
+  choose(id: string): Promise<void> {
+    this.intents.pick();
+    return this.open(id);
+  }
 
   /**
    * A scan made a new file: it opens when the user still watched the dialog or nothing is open;
    * else it is only listed, and the open file stays.
    */
   async scanned(id: string, watching: boolean): Promise<void> {
-    if (!(await this.list().catch(() => false))) {
+    // Watched, the file opens as a new scan, also when the dialog's button asks for it meanwhile.
+    const counts = watching ? this.intents.scanned(id) : this.intents.unchanged();
+    if (!(await this.list().catch(() => false)) || !counts()) {
       return;
     }
     if (watching || !this.index()) {
-      this.again = true;
       await this.open(id);
     }
   }
 
   /** An uploaded file, or one the scan dialog offers instead: listed and opened. */
   async show(id: string): Promise<void> {
-    if (await this.list().catch(() => false)) {
+    const counts = this.intents.next();
+    if ((await this.list().catch(() => false)) && counts()) {
       await this.open(id);
     }
   }
@@ -178,7 +187,7 @@ export class ScanChoiceState {
           <div class="form-group m-b-0 flex-grow" style="min-width: 240px; max-width: 720px">
             <label [for]="selectId">{{ 'Namespace file' | translate }}</label>
             <div class="c8y-select-wrapper">
-              <select class="form-control" [id]="selectId" (change)="state.open($any($event.target).value)">
+              <select class="form-control" [id]="selectId" (change)="state.choose($any($event.target).value)">
                 @for (c of state.choices(); track c.id) {
                   <option [value]="c.id" [selected]="c.id === state.fileId()">{{ c.name }} · {{ c.endpoint }}{{ c.scannedAt ? ' · ' : '' }}{{ c.scannedAt | c8yDate }}</option>
                 }

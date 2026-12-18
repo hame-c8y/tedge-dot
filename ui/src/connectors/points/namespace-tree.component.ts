@@ -144,14 +144,14 @@ function placed(rows: readonly PickRow[]): TreeItem[] {
         (mousedown)="$event.preventDefault()"
         (click)="clickRow(i, row)"
       >
-        <span class="tdot-chevron" aria-hidden="true" (click)="row.hasChildren && toggle(row); $event.stopPropagation(); setCursor(i)">
+        <span class="tdot-chevron" aria-hidden="true" (click)="row.hasChildren && toggle(row); $event.stopPropagation(); touch(i)">
           @if (row.hasChildren) {
             <i [c8yIcon]="row.expanded ? 'chevron-down' : 'chevron-right'"></i>
           }
         </span>
         @if (mode() === 'check') {
           @let c = checkOf(row.id);
-          <span class="c8y-checkbox" aria-hidden="true" (click)="$event.stopPropagation(); setCursor(i); !disabled(row) && check(row.id)">
+          <span class="c8y-checkbox" aria-hidden="true" (click)="$event.stopPropagation(); touch(i); !disabled(row) && check(row.id)">
             <input type="checkbox" tabindex="-1" aria-hidden="true" style="pointer-events: none" [checked]="c.state === 'all'" [indeterminate]="c.state === 'some'" [disabled]="!c.taken || c.taken === c.read" />
             <span></span>
           </span>
@@ -389,10 +389,18 @@ export class NamespaceTreeComponent {
     this.viewport()?.elementRef.nativeElement.focus({ preventScroll: true });
   }
 
-  /** A click on the row's name picks or ticks it, or opens it when it has nothing of its own. */
-  clickRow(i: number, row: PickRow): void {
+  /**
+   * A click on a row, its arrow or its tick box: the cursor and the focus go there. A press on a row
+   * doesn't move the focus by itself, so a click would leave it in the search or the file's list.
+   */
+  touch(i: number): void {
     this.setCursor(i);
     this.focus();
+  }
+
+  /** A click on the row's name picks or ticks it, or opens it when it has nothing of its own. */
+  clickRow(i: number, row: PickRow): void {
+    this.touch(i);
     if (this.mode() === 'pick') {
       row.key ? this.pick.emit(row.key) : row.hasChildren && this.toggle(row);
     } else if (pointKeysOf(this.index(), row.id).length) {

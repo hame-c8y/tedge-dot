@@ -182,9 +182,10 @@ export class NewPointsComponent {
   readonly address = (point: Config) => pointAddress(this.protocol(), point);
 
   constructor() {
-    // With no ID to change left, all rows show again.
+    // With no ID to change left, all rows show again once the focus leaves the row just fixed: past
+    // the first page of all rows, it would go while the user still types.
     effect(() => {
-      if (!this.problems().size) {
+      if (!this.problems().size && !this.editing()) {
         untracked(() => this.onlyProblems.set(false));
       }
     });
