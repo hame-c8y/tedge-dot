@@ -22,6 +22,9 @@ import {
   measurementCard,
   needsValue,
   parameterCard,
+  PARAMETER_FIELD_HINTS,
+  parameterFieldUnused,
+  parameterPaths,
   parameterSets,
   parseValues,
   startCondition,
@@ -77,9 +80,10 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
     } @else {
       <div class="row d-flex flex-wrap">
         <!-- Measurement -->
-        <div [class]="measurement().on ? 'col-xs-12' : cardColumns">
+        @if (shows('measurement')) {
+        <div [class]="measurement().on || only() ? 'col-xs-12' : cardColumns">
           <div class="card m-b-8" [class.tdot-new]="added()?.kinds?.has('measurement')"><div class="card-block p-8">
-            <div class="d-flex a-i-center gap-8">
+            <div class="d-flex a-i-center gap-8" [class.hidden]="!!only()">
               <label class="c8y-switch" [title]="measurement().available ? '' : ('Not a number or a boolean' | translate)">
                 <input type="checkbox" [checked]="measurement().on" [disabled]="readonly() || !measurement().available" (change)="toggle('measurement', $any($event.target).checked)" />
                 <span></span>
@@ -89,11 +93,11 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
                 <span class="tag tag--warning">{{ 'New' | translate }}</span>
               }
             </div>
-            @if (measurement().on && measurement().implicit) {
+            @if (measurement().on && measurement().implicit && !only()) {
               <p class="text-muted small m-t-4 m-b-0">{{ 'On by default' | translate }}</p>
             }
             @if (measurement().on) {
-              <div class="row d-flex flex-wrap m-t-8">
+              <div class="row d-flex flex-wrap" [class.m-t-8]="!only()">
                 <tdot-input [label]="'Type' | translate" [value]="ownNames().type" [placeholder]="names().type.value" [hint]="nameHint('type')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ type: $any($event) })" />
                 <tdot-input [label]="'Fragment' | translate" [value]="ownNames().fragment ?? ownNames().group" [placeholder]="names().fragment.value" [hint]="nameHint('fragment')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ fragment: $any($event) })" />
                 <tdot-input [label]="'Series' | translate" [value]="ownNames().series" [placeholder]="names().series.value" [hint]="nameHint('series')" [error]="state.error(base() + '/meta/measurement/series')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setMeasurement({ series: $any($event) })" />
@@ -104,11 +108,13 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
             }
           </div></div>
         </div>
+        }
 
         <!-- Alarm -->
-        <div [class]="alarms().length ? 'col-xs-12' : cardColumns">
+        @if (shows('alarm')) {
+        <div [class]="alarms().length || only() ? 'col-xs-12' : cardColumns">
           <div class="card m-b-8" [class.tdot-new]="isNew('alarm', alarms())"><div class="card-block p-8">
-            <div class="d-flex a-i-center gap-8">
+            <div class="d-flex a-i-center gap-8" [class.hidden]="!!only()">
               <label class="c8y-switch">
                 <input type="checkbox" [checked]="alarms().length > 0" [disabled]="readonly()" (change)="toggle('alarm', $any($event.target).checked)" />
                 <span></span>
@@ -147,10 +153,12 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
             }
           </div></div>
         </div>
+        }
         <!-- Event -->
-        <div [class]="events().length ? 'col-xs-12' : cardColumns">
+        @if (shows('event')) {
+        <div [class]="events().length || only() ? 'col-xs-12' : cardColumns">
           <div class="card m-b-8" [class.tdot-new]="isNew('event', events())"><div class="card-block p-8">
-            <div class="d-flex a-i-center gap-8">
+            <div class="d-flex a-i-center gap-8" [class.hidden]="!!only()">
               <label class="c8y-switch">
                 <input type="checkbox" [checked]="events().length > 0" [disabled]="readonly()" (change)="toggle('event', $any($event.target).checked)" />
                 <span></span>
@@ -196,11 +204,13 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
             }
           </div></div>
         </div>
+        }
 
         <!-- Parameter -->
-        <div [class]="parameter().on ? 'col-xs-12' : cardColumns">
+        @if (shows('parameter')) {
+        <div [class]="parameter().on || only() ? 'col-xs-12' : cardColumns">
           <div class="card m-b-8" [class.tdot-new]="added()?.kinds?.has('parameter')"><div class="card-block p-8">
-            <div class="d-flex a-i-center gap-8">
+            <div class="d-flex a-i-center gap-8" [class.hidden]="!!only()">
               <label class="c8y-switch">
                 <input type="checkbox" [checked]="parameter().on" [disabled]="readonly()" (change)="toggle('parameter', $any($event.target).checked)" />
                 <span></span>
@@ -210,19 +220,28 @@ const EVENT_WHEN: Readonly<Record<Op, string>> = { ...WHEN, true: gettext('Becom
                 <span class="tag tag--warning">{{ 'New' | translate }}</span>
               }
             </div>
-            @if (parameter().on && parameter().implicit) {
+            @if (parameter().on && parameter().implicit && !only()) {
               <p class="text-muted small m-t-4 m-b-0">{{ 'On because access is' | translate }} {{ point()['access'] }}</p>
+            }
+            @if (parameter().on && paths().length) {
+              <p class="small m-t-4 m-b-0">
+                <span class="text-muted">{{ 'Published as' | translate }}</span>
+                @for (path of paths(); track path) {
+                  <code class="m-l-4">{{ path }}</code>
+                }
+              </p>
             }
             @if (parameter().on) {
               <div class="row d-flex flex-wrap m-t-8">
-                <tdot-input [label]="'Set' | translate" kind="list" [value]="ownOptions().set" [placeholder]="sets().join(', ')" [hint]="optionHint('set')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ set: $any($event) })" />
+                <tdot-input [label]="'Set' | translate" kind="list" [value]="ownOptions().set" [placeholder]="sets().join(', ')" [hint]="optionHint('set')" [error]="state.error(base() + '/meta/parameter/set')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ set: $any($event) })" />
                 <tdot-input [label]="'Group' | translate" kind="list" [value]="ownOptions().group" [placeholder]="listText(parameter().group ?? 'control')" [hint]="optionHint('group')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ group: $any($event) })" />
-                <tdot-input [label]="'Key' | translate" [value]="ownOptions().key" [placeholder]="parameter().key ?? id()" [hint]="optionHint('key')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ key: $any($event) })" />
-                <tdot-input [label]="'Fragment' | translate" [value]="ownOptions().fragment" [placeholder]="parameter().fragment" [hint]="optionHint('fragment') ?? ('Instead of the set' | translate)" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ fragment: $any($event) })" />
+                <tdot-input [label]="'Key' | translate" [value]="ownOptions().key" [placeholder]="parameter().key ?? id()" [hint]="optionHint('key')" [error]="state.error(base() + '/meta/parameter/key')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ key: $any($event) })" />
+                <tdot-input [label]="'Fragment' | translate" [value]="ownOptions().fragment" [placeholder]="parameter().fragment" [hint]="optionHint('fragment')" [error]="state.error(base() + '/meta/parameter/fragment')" [readonly]="readonly()" [columns]="fieldColumns" (valueChange)="setParameter({ fragment: $any($event) })" />
               </div>
             }
           </div></div>
         </div>
+        }
       </div>
     }
   `,
@@ -247,6 +266,8 @@ export class PointCardsComponent {
   readonly readonly = input(false);
   /** The kinds, alarms and events that are not installed yet: their cards say New. */
   readonly added = input<NewKinds>();
+  /** One card alone, without its switch: the fields of a line in Browse server's rows. */
+  readonly only = input<CardKind>();
 
   readonly kinds = KINDS;
   readonly cardColumns = CARD_COLUMNS;
@@ -265,6 +286,7 @@ export class PointCardsComponent {
   private readonly eventWhens = new ChoiceMemories<HeldWhen>();
 
   readonly id = computed(() => String(this.point()['id'] ?? ''));
+  readonly shows = (kind: CardKind): boolean => !this.only() || this.only() === kind;
   /** What the point's value is, which decides the conditions it can meet. */
   readonly valueKind = computed(() => valueKind(this.point()));
   readonly isMethod = computed(() => this.point()['access'] === 'call_method' || (kindsOf(this.point()).length === 1 && kindsOf(this.point())[0] === 'method'));
@@ -274,6 +296,8 @@ export class PointCardsComponent {
   readonly events = computed<EventSpec[]>(() => eventsOf(this.point()));
   readonly parameter = computed(() => parameterCard(this.point()));
   readonly sets = computed(() => parameterSets(this.point(), this.deviceType(), this.protocol()));
+  /** Where the parameter is published: each set with its key, or the fragment alone. */
+  readonly paths = computed(() => parameterPaths(this.point(), this.deviceType(), this.protocol(), this.id()));
   readonly alarmDefault = computed(() => alarmDefaults(this.id()));
   readonly eventDefault = computed(() => eventDefaults(this.id()));
   readonly eventDefaults = eventDefaults;
@@ -307,10 +331,17 @@ export class PointCardsComponent {
     return this.ownNames()[key] === undefined ? hintFor(this.names()[key]) : undefined;
   }
 
-  /** Where an option of the parameter comes from that the point doesn't set itself. */
-  optionHint(key: 'set' | 'group' | 'key' | 'fragment'): string | undefined {
+  /**
+   * A field of the parameter: that another field leaves it out, else where it comes from when the
+   * point doesn't set it itself, else what it is for.
+   */
+  optionHint(key: 'set' | 'group' | 'key' | 'fragment'): string {
+    const unused = parameterFieldUnused(key, this.parameter());
+    if (unused) {
+      return unused;
+    }
     const inherited = this.ownOptions()[key] === undefined && this.parameter()[key] !== undefined;
-    return inherited ? hintFor({ value: undefined, source: 'library', library: this.context().library }) : undefined;
+    return inherited ? hintFor({ value: undefined, source: 'library', library: this.context().library }) : PARAMETER_FIELD_HINTS[key];
   }
 
   toggle(kind: CardKind, on: boolean): void {

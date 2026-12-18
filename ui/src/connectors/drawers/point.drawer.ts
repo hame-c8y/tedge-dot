@@ -8,7 +8,7 @@ import { newKinds } from '../../shared/file-changes';
 import { displayValue, exampleIn, extraKeys } from '../../shared/form-model';
 import { type PointContext, deviceTypeInForce, hintFor, isGrouped, libraryValue, pollInterval, samplingInterval } from '../../shared/in-force';
 import type { LastValue } from '../../shared/last-values';
-import { type LibraryUser, endpointsOf, serverTypeKey, withBrowsedNode } from '../../shared/namespace-match';
+import { type LibraryUser, endpointsOf, scanInstalled, serverTypeKey, withBrowsedNode } from '../../shared/namespace-match';
 import { linkSecurity } from '../../shared/opcua-security';
 import { type OverriddenAddress, libraryNamespaces, withBrowsedAddress, withOverriddenAddress } from '../../shared/override-address';
 import { deprecatedMetaKeys, isMethod, kindsFromSamples, otherMetaKeys, publishesSamples, samplesByDefault } from '../../shared/point-meta';
@@ -83,7 +83,7 @@ const READ_BY: InputOption[] = [
       @if (browsing()) {
         <div role="region" tabindex="-1" style="outline: none" [attr.aria-label]="'Browse' | translate" #browseRegion>
           <p class="legend form-block">{{ 'Browse' | translate }}</p>
-          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [device]="scanDevice()" [gateway]="gateway" [method]="method()" [point]="row()?.point" [pointNamespaces]="addressNamespaces()" />
+          <tdot-node-browser [protocol]="protocol()" [endpoints]="endpoints()" [ofLibrary]="device === undefined" [device]="scanDevice()" [installed]="device === undefined ? libraryInstalled() : !!installed" [gateway]="gateway" [method]="method()" [point]="row()?.point" [pointNamespaces]="addressNamespaces()" />
         </div>
       } @else {
         <!-- Another point gets new fields: none keeps what was typed for the last one. -->
@@ -243,6 +243,8 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   valuesOf?: (key: string) => readonly LastValue[];
   /** The device's rows in the installed file, for New on the cards; undefined: no marks. */
   installed?: readonly PointRow[];
+  /** The name the gateway's file gives the device, which a scan finds it by, also after an unsent rename. */
+  installedName?: string;
   /** The data types the server reports for nodes taken with Browse, by node (serverTypeKey). */
   serverTypes: WritableSignal<ReadonlyMap<string, string>> = signal(new Map());
 
@@ -287,10 +289,12 @@ export class PointDrawerComponent extends SettingsDrawer implements OnInit {
   /** The device Browse would scan: the point's, or the only one that uses the library. */
   readonly scanDevice = computed<string | undefined>(() => {
     if (this.device !== undefined) {
-      return String(getAt(this.copy(), `/device/${this.device}/name`) ?? '') || undefined;
+      return (this.installed ? this.installedName : undefined) ?? (String(getAt(this.copy(), `/device/${this.device}/name`) ?? '') || undefined);
     }
     return this.libraryDevices.length === 1 ? this.libraryDevices[0].name : undefined;
   });
+  /** In a library: whether a scan can find the only device that uses it, not one in an unsent change only. */
+  readonly libraryInstalled = computed(() => scanInstalled(this.libraryDevices));
   /** The namespace table the address is numbered in: the library's while an override keeps its address. */
   readonly addressNamespaces = computed<string[] | undefined>(() => {
     const row = this.row();
