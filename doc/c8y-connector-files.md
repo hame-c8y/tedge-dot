@@ -724,10 +724,10 @@ Besides the editor's checks, the tab knows the gateway's other files and softwar
 - When Cumulocity reports the gateway as unavailable, the pane says since when it is offline, and an
   install waits for it to connect.
 
-Below the list and the pane, **Namespaces** lists the namespace files this gateway's scans produced,
-with **Scan address space** when the gateway supports it ([Points from a namespace
-scan](#points-from-a-namespace-scan)). **Add points**, **Browse server** in the pane's editor adds
-points from them in a drawer, without leaving the tab, and scans a device that has no file yet.
+**Add points**, **Browse server** in the pane's editor adds points from the gateway's [namespace
+files](#points-from-a-namespace-scan) in a drawer, without leaving the tab. It also scans a device
+that has no file yet, or scans one again. The tab doesn't list the namespace files: the OT
+connectors page does, with Create library, Download and Delete.
 
 ## Declaring a file on a gateway
 

@@ -7,7 +7,6 @@ import { SharedRepositoryModule } from '@c8y/ngx-components/repository/shared';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
 import { EditorDrawersService } from '../connectors/drawers/editor-drawer';
-import { NamespacesCardComponent } from '../namespaces/namespaces-card.component';
 import { ConnectorOperationsService } from '../shared/connector-operations.service';
 import type { GatewayFile } from '../shared/gateway-files';
 import type { ManagedFile } from '../shared/naming';
@@ -27,7 +26,7 @@ const OWN_ADDRESS = 'tdot-own-address';
  */
 @Component({
   selector: 'tdot-device-tab',
-  imports: [CoreModule, SharedRepositoryModule, NamespacesCardComponent, FilePaneComponent],
+  imports: [CoreModule, SharedRepositoryModule, FilePaneComponent],
   providers: [ConnectorOperationsService, GatewayFilesService],
   template: `
     <c8y-action-bar-item [placement]="'right'">
@@ -101,9 +100,6 @@ const OWN_ADDRESS = 'tdot-own-address';
         </div>
       </div>
     </div>
-    @if (device().id) {
-      <tdot-namespaces-card [gateway]="device()" />
-    }
   `,
   styles: [
     `

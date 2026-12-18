@@ -42,6 +42,9 @@ it becomes in Cumulocity. A review of both on 17 December 2026, with scans of a 
   current node's path, description and value show below it.
 - **Create library** replaces *Create from namespace* in the Namespaces list: it opens a new library
   in the editor, with the drawer open on that namespace file.
+- **The Namespaces list leaves the gateway's tab.** Browse server lists the gateway's namespace
+  files and scans there. The list, with Create library, Download and Delete, stays on the OT
+  connectors page.
 - **The page *Create from namespace* goes away**, with its target choice, its filters by node class,
   data type and access, and its change of several points. To add to a library or device that exists,
   open its file. Old links to the page lead to the OT connectors page.
@@ -52,8 +55,8 @@ Not part of this change:
   one in its drawer. For all points of a device, Device settings already holds the sampling
   interval, the cyclic read rate and the measurement type and fragment. A bulk action in the
   editor's points table, for existing points too, is a change of its own.
-- **Where the Namespaces list is**, its names and the scan dialog (hame-c8y/tedge-dot#27). Until
-  then, the list stays below the files on a gateway's tab.
+- **Tabs on the OT connectors page**, the names of the Namespaces list's parts and the scan dialog
+  (hame-c8y/tedge-dot#27).
 - Removing points through the tree: that is done in the points table.
 - Any change on the gateway or to the namespace file format.
 
@@ -67,8 +70,8 @@ None.
 
 - `device-management-ui`: Browse server becomes a drawer; new requirements for that drawer, for
   choosing a namespace file and for a library made from one; the namespace tree, its selection rules
-  and its keyboard use hold for every place that shows it; the requirements for the page *Create
-  from namespace* go away.
+  and its keyboard use hold for every place that shows it; the gateway's tab loses the Namespaces
+  list; the requirements for the page *Create from namespace* go away.
 
 This change modifies requirements that `opcua-namespace-browser` added. That change was archived
 first, on 2026-12-18.
@@ -78,7 +81,7 @@ first, on 2026-12-18.
 - `ui/`: `namespace-picker.component.ts` (1,122 lines), its two routes, the context it shares with
   the editor and the plain functions only it uses go away. The Add points drawer gets Browse server
   as a source; the scan, tree and table of Add device move into a part both drawers use; the tree
-  gets virtual scrolling.
+  gets virtual scrolling. The gateway's tab loses the namespaces card.
 - The gateway: nothing changes. Scans use the operation gateways have today.
 - Files already in the repository or on a gateway: nothing changes.
 - Docs: *Points from a namespace scan* and *Add points* in `doc/c8y-connector-files.md`, which the

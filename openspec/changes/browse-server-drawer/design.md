@@ -32,7 +32,8 @@ belongs to a server), `points-model.ts` (a device's points with those of its lib
 
 - Changing several points at once, and changing or removing points that exist: the points table and
   the point's drawer do that.
-- Where the Namespaces list is and what its parts are called (hame-c8y/tedge-dot#27).
+- Tabs on the OT connectors page, and what the parts of the Namespaces list are called
+  (hame-c8y/tedge-dot#27). Only the step D11 describes is part of this change.
 - New operations, or a scan of a device that isn't installed.
 
 ## Decisions
@@ -200,6 +201,14 @@ Cancel leads there.
 
 Their tests go with them, except where a case holds for the new code (numbering, matching,
 selection).
+
+### D11. No Namespaces list on a gateway's tab
+
+Browse server lists the gateway's namespace files, opens the newest of the device's server and scans
+from where the nodes are picked. The list below the tab's files would repeat that, whichever file is
+open, also a Modbus one. The card leaves the tab. On the OT connectors page it keeps Scan address
+space, Upload, the gateway column, Create library, Download and Delete. Alternatives: keep it until #27 (two places to scan on one tab), or only hide it for Modbus files
+(still twice for OPC UA).
 
 ## Risks / Trade-offs
 

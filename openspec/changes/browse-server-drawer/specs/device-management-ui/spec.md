@@ -198,6 +198,32 @@ the device type.
 - **WHEN** a user chooses Create library for a scan of `gw-1` in the Namespaces list of the OT connectors page, and Cancel in the drawer and in the editor
 - **THEN** the user is on the OT connectors page
 
+### Requirement: OT connectors device tab
+Devices whose `c8y_SupportedConfigurations` contains `tedge-configuration-plugin` SHALL get an "OT
+connectors" tab. Other devices SHALL not get it. The tab SHALL list the files the gateway manages,
+its `tedge-dot-` types: connector files, then point libraries, each with its file name, protocol
+and status. It SHALL open the selected file in an editor pane beside the list, the way Device
+Management's Configuration tab shows a device's file, without a repository half. The tab SHALL
+offer Add file and Reload. It SHALL not list the gateway's namespace files: Browse server lists and
+scans them there. It SHALL work on this gateway only: sending a file to several gateways stays on
+the OT connectors page, and the tab SHALL offer no action that removes a file from the gateway.
+
+#### Scenario: Device without thin-edge.io
+- **WHEN** a device's supported configurations do not contain `tedge-configuration-plugin`
+- **THEN** the device has no "OT connectors" tab
+
+#### Scenario: Gateway without connector files
+- **WHEN** a thin-edge.io gateway supports no `tedge-dot-` type
+- **THEN** the tab shows an empty list with Add file
+
+#### Scenario: Files and pane
+- **WHEN** a gateway supports `tedge-dot-opcua-pump` and `tedge-dot-points.modbus.energy-meter`, and a user selects `opcua-pump.toml`
+- **THEN** the list shows `opcua-pump.toml` under Connector files and `energy-meter.toml` under Point libraries, and the pane shows `opcua-pump.toml` with the path `/etc/tedge/plugins/ot/opcua-pump.toml`
+
+#### Scenario: Namespace files of the gateway
+- **WHEN** scans of `gw-1` made namespace files of Pump01 and Mixer, and a user opens the tab of `gw-1`
+- **THEN** the tab shows no Namespaces list, and Browse server for Pump01 offers both files
+
 ### Requirement: Editing a file on the tab
 The pane SHALL show the selected file in the editor's form and TOML views, with the editor's checks
 (see "Validation before saving") and the file name fixed. A change SHALL stay unsent until Install,
@@ -689,8 +715,7 @@ its outline, and a word for a screen reader.
 The OT connectors page SHALL list, in a third list, the `tedge-dot-namespace` binaries with their
 device, protocol, server endpoint, gateway, node count, whether the scan was truncated, and scan
 time.
-It SHALL offer *Create library*, *Download* and *Delete*. The gateway's OT connectors tab
-SHALL list the namespace files of its scans the same way.
+It SHALL offer *Create library*, *Download* and *Delete*.
 
 #### Scenario: Page with namespace files
 - **WHEN** Cumulocity holds a namespace file of `plc-7` with 1200 nodes
@@ -699,6 +724,21 @@ SHALL list the namespace files of its scans the same way.
 #### Scenario: Download
 - **WHEN** a user downloads a namespace file
 - **THEN** the browser saves the binary unchanged, as a `.json.gz` file
+
+### Requirement: Scan from the plugin
+The Namespaces list SHALL offer *Scan address space* for gateways that announce
+`c8y_ScanAddressSpace`; on a gateway's tab, Browse and Browse server scan instead. The dialog SHALL
+ask for the gateway, one of its OPC UA child devices, and the scope (root, depth, include and
+exclude patterns, node classes, child limit), send the operation, show its progress, and show the
+new namespace file in the list when the operation succeeds, or show its failure reason.
+
+#### Scenario: Successful scan
+- **WHEN** a user scans `plc-7` with the include pattern `Objects/Factory/**`
+- **THEN** a `c8y_ScanAddressSpace` operation with `device = "plc-7"` and that pattern goes to `plc-7`'s gateway, and when it succeeds the new namespace file appears in the list
+
+#### Scenario: Gateway without the operation
+- **WHEN** a gateway does not announce `c8y_ScanAddressSpace`
+- **THEN** the dialog does not list it, and Browse server on its tab says that it can't scan
 
 ### Requirement: Scanning a device that has a namespace file
 When the user picks a device that already has a namespace file from that gateway, the scan dialog

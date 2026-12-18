@@ -19,6 +19,8 @@ edit.
   with the arrow keys, Home, End and Space, also with 200,000 nodes.
 - **Create library** in the Namespaces list opens a new library in the editor with the drawer on
   that scan. It replaces *Create from namespace*, whose links now open the OT connectors page.
+- A gateway's OT connectors tab no longer lists its namespace files below the files, as Browse
+  server lists and scans them. The list stays on the OT connectors page.
 
 The page's change of several points at once is gone. Settings for all points of a device, such as
 the sampling interval, the cyclic read rate and the measurement type and fragment, are in Device

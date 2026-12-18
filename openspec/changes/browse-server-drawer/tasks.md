@@ -61,6 +61,9 @@
   keep the test cases that hold for the new code
 - [x] 6.3 Redirect `ot-connectors/namespace` and `ot-connectors/namespace/:id` to `ot-connectors`;
   check that `hookRoute` takes a redirect, and else use a guard
+- [x] 6.4 Remove the Namespaces card from the gateway's tab (design D11), and its gateway-only
+  branches from the card; the guide, the release highlight and the scan section of
+  `doc/namespace-files.md` follow
 
 ## 7. Checks
 

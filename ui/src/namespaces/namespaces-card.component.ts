@@ -1,6 +1,5 @@
-import { Component, OnInit, inject, input, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { IManagedObject } from '@c8y/client';
 import { AlertService, CoreModule, ModalService, Permissions, Status } from '@c8y/ngx-components';
 import { gettext } from '@c8y/ngx-components/gettext';
 import { BsModalService } from 'ngx-bootstrap/modal';
@@ -9,7 +8,6 @@ import { protocolInfo } from '../generated/config-builder';
 import { newLibraryRoute } from '../shared/editor-context';
 import { scanProtocol } from '../shared/namespace-match';
 import { newLibraryText } from '../shared/namespace-points';
-import { canScan } from '../shared/namespace-scan';
 import { type NamespaceEntry, NamespaceService } from '../shared/namespace.service';
 import { fileNameFrom } from '../shared/naming';
 import { PendingFileService } from '../shared/pending-file.service';
@@ -18,8 +16,8 @@ import { ScanDialogComponent } from './scan-dialog.component';
 import { UploadNamespaceComponent } from './upload-namespace.component';
 
 /**
- * The namespace files: scans of OPC UA address spaces stored in Cumulocity. On the OT connectors
- * page every file; on a gateway's tab (`gateway` set) the files its scans produced.
+ * The namespace files: scans of OPC UA address spaces stored in Cumulocity, on the OT connectors
+ * page. A gateway's tab has none: Browse server lists and scans there (browse-server-drawer).
  */
 @Component({
   selector: 'tdot-namespaces-card',
@@ -29,12 +27,12 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
       <div class="card-header separator d-flex a-i-center flex-wrap">
         <!-- On a phone the actions wrap below the title rather than squeeze it. -->
         <div class="card-title flex-grow text-nowrap">{{ 'Namespaces' | translate }}</div>
-        @if (scanAllowed()) {
+        @if (scanAllowed) {
           <button class="btn btn-link btn-sm" type="button" (click)="scan()">
             <i c8yIcon="search"></i> {{ 'Scan address space' | translate }}
           </button>
         }
-        @if (canAdd && !gateway()) {
+        @if (canAdd) {
           <button class="btn btn-link btn-sm" type="button" (click)="upload()">
             <i c8yIcon="upload"></i> {{ 'Upload namespace file' | translate }}
           </button>
@@ -44,7 +42,7 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
         <c8y-ui-empty-state
           [icon]="'sitemap'"
           [title]="'No namespace files.' | translate"
-          [subtitle]="emptyText() | translate"
+          [subtitle]="emptyText | translate"
           [horizontal]="true"
         ></c8y-ui-empty-state>
       } @else {
@@ -55,9 +53,7 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
                 <th>{{ 'Device' | translate }}</th>
                 <th>{{ 'Protocol' | translate }}</th>
                 <th>{{ 'Server' | translate }}</th>
-                @if (!gateway()) {
-                  <th>{{ 'Gateway' | translate }}</th>
-                }
+                <th>{{ 'Gateway' | translate }}</th>
                 <th class="text-right">{{ 'Nodes' | translate }}</th>
                 <th class="text-right">{{ 'Points' | translate }}</th>
                 <th>{{ 'Scanned' | translate }}</th>
@@ -80,9 +76,7 @@ import { UploadNamespaceComponent } from './upload-namespace.component';
                       <div class="text-muted small">{{ e.meta?.productName }}</div>
                     }
                   </td>
-                  @if (!gateway()) {
-                    <td>{{ e.meta?.gateway }}</td>
-                  }
+                  <td>{{ e.meta?.gateway }}</td>
                   <td class="text-right">
                     {{ e.meta?.nodes }}
                     @if (e.meta?.truncated) {
@@ -118,29 +112,13 @@ export class NamespacesCardComponent implements OnInit {
   private readonly alert = inject(AlertService);
   private readonly permissions = inject(Permissions);
 
-  /** On a gateway's tab: the gateway. */
-  readonly gateway = input<IManagedObject | undefined>(undefined);
-
   readonly entries = signal<NamespaceEntry[]>([]);
   readonly loading = signal(true);
   /** The namespace file Create library is reading. */
   readonly creating = signal<string | number | undefined>(undefined);
   readonly canAdd = canAddEntries(roles => this.permissions.hasAnyRole(roles));
-  readonly scanAllowed = () => {
-    const gateway = this.gateway();
-    return this.permissions.hasAnyRole(['ROLE_DEVICE_CONTROL_ADMIN']) && (!gateway || canScan(gateway));
-  };
-
-  /** What to do next, for the context: the page, a gateway that can scan, or one that cannot. */
-  readonly emptyText = () => {
-    const gateway = this.gateway();
-    if (!gateway) {
-      return 'Scan an OPC UA device from a gateway, or upload a file from opcua-scan, then pick nodes to build a point library.';
-    }
-    return canScan(gateway)
-      ? 'Scan an OPC UA device of this gateway, then pick nodes to build a point library.'
-      : 'This gateway cannot scan yet: it needs a tedge-dot version with the c8y_ScanAddressSpace operation, and opcua-scan.';
-  };
+  readonly scanAllowed = this.permissions.hasAnyRole(['ROLE_DEVICE_CONTROL_ADMIN']);
+  readonly emptyText = gettext('Scan an OPC UA device from a gateway, or upload a file from opcua-scan, then pick nodes to build a point library.');
 
   /** The protocol's name as the forms show it, e.g. "OPC UA"; files without metadata are OPC UA scans. */
   protocolLabel(protocol: string | undefined): string {
@@ -154,7 +132,7 @@ export class NamespacesCardComponent implements OnInit {
   async load(): Promise<void> {
     this.loading.set(true);
     try {
-      this.entries.set(await this.namespaces.list(this.gateway()?.id === undefined ? undefined : String(this.gateway()!.id)));
+      this.entries.set(await this.namespaces.list());
     } catch (e) {
       this.alert.addServerFailure(e);
     } finally {
@@ -177,7 +155,7 @@ export class NamespacesCardComponent implements OnInit {
       const protocol = scanProtocol(listed?.meta);
       const fileName = fileNameFrom(listed?.meta?.device ?? file.server.product_name ?? '') || 'library';
       this.pending.hand({ kind: 'library', fileName, text: newLibraryText([], file.namespaces, { protocol }), browse: id });
-      const route = newLibraryRoute(listed?.meta?.gatewayId, !this.gateway());
+      const route = newLibraryRoute(listed?.meta?.gatewayId, true);
       void this.router.navigate(route.commands, { queryParams: route.queryParams });
     } catch (e) {
       this.alert.addServerFailure(e);
@@ -189,7 +167,6 @@ export class NamespacesCardComponent implements OnInit {
   scan(): void {
     this.bsModal.show(ScanDialogComponent, {
       initialState: {
-        gateway: this.gateway(),
         onScanned: () => void this.load(),
         openLabel: gettext('Create library'),
         onOpen: this.canAdd ? (id: string) => void this.createLibrary(id) : undefined,
