@@ -208,13 +208,24 @@ export class NewPointsComponent {
     );
   }
 
-  /** Removes a row; the focus goes to the Remove of the row that takes its place, or of the one before. */
+  /**
+   * Removes a row; the focus goes to the Remove of the row that takes its place, or of the one before.
+   * With only the IDs to change shown, the last of them gone shows all rows: then the row that takes
+   * its place among all.
+   */
   removeRow(index: number, key: string): void {
+    const filtered = this.onlyProblems();
+    const position = filtered ? this.points().findIndex(p => p.key === key) : index;
+    // A row removed with the focus in it fires no focusout in every browser: it no longer counts as edited.
+    if (this.editing() === key) {
+      this.editing.set(undefined);
+    }
     this.remove.emit(key);
     afterNextRender(
       () => {
         const buttons = this.host.nativeElement.querySelectorAll<HTMLButtonElement>('button[data-tdot-remove]');
-        (buttons[index] ?? buttons[index - 1])?.focus();
+        const at = filtered && !this.onlyProblems() ? position : index;
+        (buttons[at] ?? buttons[Math.min(at, buttons.length) - 1])?.focus();
       },
       { injector: this.injector }
     );
